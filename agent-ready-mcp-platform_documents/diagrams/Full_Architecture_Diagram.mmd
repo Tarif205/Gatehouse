@@ -1,0 +1,108 @@
+%% Unified architecture: developer side + platform + analysis worker + customer side
+flowchart TB
+    %% ===== People =====
+    DEV(["Developer<br/>[Person]<br/>sets up and publishes"])
+    CUST(["Customer<br/>[Person] e.g. Alice, Bob<br/>uses the app via an assistant"])
+    %% ===== Developer-side outside systems =====
+    GH["GitHub<br/>[External system]<br/>holds the app's code; read-only GitHub App"]
+    AIP["AI model provider<br/>[External system]<br/>helps propose tools (structured output)"]
+    EMAIL["Email service<br/>[External system]<br/>delivers notices"]
+    %% ===== Our platform =====
+    subgraph PLATFORM["OUR PLATFORM [Software system] - one shared, service-agnostic MCP platform"]
+        direction TB
+        subgraph DEVSIDE["Developer-facing containers"]
+            DASH["Developer dashboard<br/>[Container: web app - React/TypeScript]<br/>setup, review, access settings, publishing"]
+            RH["Request handler<br/>[Container: API service - NestJS]<br/>answers at once; creates jobs, saves review<br/>decisions, publishes versions, sends notices"]
+        end
+        subgraph WORKER["Analysis worker [Container: background program] - the only part that uses AI"]
+            direction TB
+            W1["1. Job runner (fixed)<br/>picks up submitted job, marks it running;<br/>saves progress; stops at time and cost limits"]
+            W2["2. Code fetcher (fixed)<br/>gets the chosen code version from GitHub"]
+            W3["3. API and code reader (fixed)<br/>reads the OpenAPI description; for TypeScript/JS<br/>also routes, functions, schema; never runs code"]
+            W4["4. Discovery agent (AI)<br/>work list, evidence, drafts capability records;<br/>unknown if unsure; comments are data"]
+            W5["5. Validator (fixed)<br/>valid inputs, identity not an input,<br/>links to real code"]
+            W6["6. Proposal writer (fixed)<br/>saves proposal + findings;<br/>job ready for review"]
+        end
+        subgraph SHARED["Shared containers"]
+            STORE["Storage<br/>[Container: PostgreSQL]<br/>projects, jobs, proposals, findings, capability records,<br/>versions, access settings, connections,<br/>action records, request IDs - every record belongs to one project"]
+            VAULT["Secret vault<br/>[Container: managed secret store]<br/>GitHub pass, app keys, sign-in signing keys"]
+            MON["Logs and monitoring<br/>[Container: OpenTelemetry]<br/>logs, metrics, alerts from every container"]
+        end
+        subgraph CUSTSIDE["Customer-facing containers"]
+            SIGNIN["Sign-in service<br/>[Container: OAuth authorization server]<br/>sends customers to the app's own login;<br/>issues and cancels passes"]
+            subgraph RUNTIME["Tool runtime [Container: MCP service - official TypeScript MCP SDK, Streamable HTTP] - no AI"]
+                RT1["MCP endpoint per app link<br/>initialize, tools/list, tools/call;<br/>tool list built from live capability records"]
+                RT2["C6 Five checks, in order:<br/>1 pass valid  2 tool live  3 allowed now<br/>4 inputs correct, identity from pass  5 confirm if needed<br/>any no: clear refusal, nothing reaches the app"]
+                RT3["Call the app and record<br/>API call as the customer; real result back;<br/>action record + request ID; rate limits"]
+            end
+        end
+    end
+    %% ===== Customer-side outside systems =====
+    AGENT["Customer's agent app<br/>[External system]<br/>e.g. Claude or ChatGPT"]
+    subgraph APPBOX["Developer's running app [External system] - any service: support (HelpDesk), CRM, e-commerce, ERP, healthcare, ..."]
+        APPLOGIN["App's own login<br/>confirms who the customer is"]
+        APPAPI["App's HTTP API (OpenAPI described)<br/>business rules and data stay in the app"]
+    end
+    %% ===== Connections =====
+    DEV -->|"① grant read-only access to one repo"| GH
+    DEV -->|"uses: ② analyze · ⑧ review + access · ⑨ publish"| DASH
+    DASH -->|"calls"| RH
+    RH -->|"⑤ accepted, job #12 · ⑦ proposal · ⑩ MCP link"| DASH
+    RH -->|"② save job first · ⑧ save draft version · ⑨ mark version live"| STORE
+    STORE -->|"⑦ read proposal"| RH
+    RH -->|"⑧ write app keys"| VAULT
+    RH -.->|"proposal ready / access lost (optional)"| EMAIL
+    STORE -->|"hand over: worker claims the submitted job (#13 after a fix)"| W1
+    W1 -->|"job status, saved progress"| STORE
+    W1 --> W2
+    W2 --> W3
+    W3 --> W4
+    W4 --> W5
+    W5 --> W6
+    W5 -->|"problems: fix (limited tries)"| W4
+    VAULT -->|"GitHub pass"| W2
+    W2 -->|"③ ask for code (one version)"| GH
+    GH -->|"④ code, or denied"| W2
+    W4 <-->|"AI judgment (step 4 only)"| AIP
+    W6 -->|"⑥ proposal saved; job ready for review"| STORE
+    STORE -->|"⑨ live version loaded"| RT1
+    CUST -->|"C1 adds the MCP link · asks for actions"| AGENT
+    AGENT -->|"C2 connect · C5 tools/list · C6 tools/call, with the pass"| RT1
+    RT1 -->|"C2 sign in first · C5 tool list · C8 real result"| AGENT
+    AGENT -->|"C3 sign in"| SIGNIN
+    SIGNIN -->|"C3 app login"| APPLOGIN
+    APPLOGIN -->|"C3 confirms: this is Alice"| SIGNIN
+    SIGNIN -->|"C4 pass (no password inside)"| AGENT
+    SIGNIN -->|"connection records"| STORE
+    RT1 --> RT2
+    RT2 -->|"C5 / C6 pass valid?"| SIGNIN
+    RT2 -->|"C5 live tools + access, read fresh"| STORE
+    RT2 -->|"all checks pass"| RT3
+    VAULT -->|"C7 app key"| RT3
+    RT3 -->|"C7 act as the customer"| APPAPI
+    APPAPI -->|"C8 result (app applies its own rules)"| RT3
+    RT3 -->|"C9 action record + request ID"| STORE
+    DASH -.->|"logs, metrics"| MON
+    RH -.->|"logs, metrics"| MON
+    W1 -.->|"logs, metrics"| MON
+    SIGNIN -.->|"logs, metrics"| MON
+    RT3 -.->|"logs, metrics"| MON
+    STORE -.->|"logs, metrics"| MON
+    VAULT -.->|"logs, metrics"| MON
+    classDef ours fill:#dae8fc,stroke:#1f6feb,color:#111
+    classDef core fill:#cfe2ff,stroke:#1f6feb,stroke-width:3px,color:#111
+    classDef ext fill:#ffffff,stroke:#777,stroke-dasharray:5 4,color:#111
+    classDef person fill:#ffffff,stroke:#777,color:#111
+    classDef ai fill:#fff3cd,stroke:#b58900,stroke-width:2px,color:#111
+    classDef memo fill:#f6f6f6,stroke:#999,stroke-dasharray:3 3,color:#111
+    class DASH,RH,W1,W2,W3,W5,W6,STORE,VAULT,MON,SIGNIN,RT1,RT3 ours
+    class RT2 core
+    class W4 ai
+    class GH,AIP,EMAIL,AGENT,APPLOGIN,APPAPI ext
+    class DEV,CUST person
+    linkStyle 0,1,2,3,4,5,6,7,8,16,17,18,19,20,21 stroke:#1f6feb,stroke-width:2px
+    linkStyle 22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37 stroke:#2da44e,stroke-width:2px
+    linkStyle 9,10,11,12,13,14,15 stroke:#555,stroke-width:1.5px
+    linkStyle 38,39,40,41,42,43,44 stroke:#999,stroke-width:1px
+    style RUNTIME fill:#e6f1fb,stroke:#1f6feb,stroke-width:4px,color:#0c447c
+    style WORKER fill:#fff3cd,stroke:#b58900,stroke-width:4px,color:#633806

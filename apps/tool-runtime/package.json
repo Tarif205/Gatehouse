@@ -1,0 +1,28 @@
+{
+  "name": "@apps/tool-runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/server.ts",
+    "db:push": "tsx src/db/push.ts",
+    "seed": "tsx src/db/seed-helpdesk.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "@packages/shared": "workspace:*",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "drizzle-orm": "^0.44.0",
+    "jose": "^6.1.0",
+    "postgres": "^3.4.5",
+    "undici": "^7.17.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@fixtures/dev-pass": "workspace:*",
+    "tsx": "^4.20.0",
+    "vitest": "^3.2.0"
+  }
+}

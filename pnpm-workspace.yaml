@@ -1,0 +1,10 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "fixtures/*"
+
+dangerouslyAllowAllBuilds: false
+
+onlyBuiltDependencies:
+  - esbuild
+  - "@biomejs/biome"

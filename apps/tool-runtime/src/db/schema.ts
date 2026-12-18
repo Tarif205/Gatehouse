@@ -1,0 +1,80 @@
+/**
+ * The records slice 1 needs, from blueprint section 11.
+ * Five of the eleven kinds; the rest arrive with the slices that need them.
+ * Every table carries its project, so one developer's data never mixes with another's
+ * (blueprint section 12, "Keeping developers' projects apart").
+ */
+import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+
+/** One connected app. The MCP link is the main address + this slug. */
+export const projects = pgTable("project", {
+  slug: text("slug").primaryKey(),
+  name: text("name").notNull(),
+  /** Where the app's API lives. */
+  apiBaseUrl: text("api_base_url").notNull(),
+  /** The NAME of the vault secret, never the secret itself (blueprint section 11). */
+  appKeySecretName: text("app_key_secret_name").notNull(),
+});
+
+/** A set of approved records: draft, live or old. Exactly one live per project. */
+export const versions = pgTable(
+  "version",
+  {
+    id: text("id").primaryKey(),
+    projectSlug: text("project_slug").notNull().references(() => projects.slug),
+    number: integer("number").notNull(),
+    status: text("status", { enum: ["draft", "live", "old"] }).notNull(),
+    publishedAt: timestamp("published_at"),
+  },
+  (t) => [index("version_project_status_idx").on(t.projectSlug, t.status)],
+);
+
+/** One tool. What differs per app is this DATA, never the runtime's code. */
+export const capabilityRecords = pgTable(
+  "capability_record",
+  {
+    id: text("id").primaryKey(),
+    projectSlug: text("project_slug").notNull().references(() => projects.slug),
+    versionId: text("version_id").notNull().references(() => versions.id),
+    toolName: text("tool_name").notNull(),
+    description: text("description").notNull(),
+    inputSchema: jsonb("input_schema").notNull(),
+    /** Phase 2 (blueprint 16.4). Default http keeps every existing record valid. */
+    connectionType: text("connection_type", { enum: ["http", "adapter"] }).notNull().default("http"),
+    apiMethod: text("api_method", { enum: ["GET", "POST", "PATCH", "PUT", "DELETE"] }).notNull(),
+    apiPath: text("api_path").notNull(),
+    identityMechanism: jsonb("identity_mechanism").notNull(),
+    effect: text("effect").notNull(),
+    needsConfirmation: boolean("needs_confirmation").notNull().default(false),
+    safeToRepeat: boolean("safe_to_repeat").notNull().default(false),
+    status: text("status", { enum: ["draft", "approved"] }).notNull(),
+  },
+  (t) => [uniqueIndex("capability_version_tool_idx").on(t.versionId, t.toolName)],
+);
+
+/** Who may use a tool. Read FRESH on every request (blueprint F3). */
+export const accessSettings = pgTable(
+  "access_setting",
+  {
+    id: text("id").primaryKey(),
+    versionId: text("version_id").notNull().references(() => versions.id),
+    customerId: text("customer_id").notNull(),
+    toolName: text("tool_name").notNull(),
+    allowed: boolean("allowed").notNull(),
+  },
+  (t) => [uniqueIndex("access_unique_idx").on(t.versionId, t.customerId, t.toolName)],
+);
+
+/** Who did what, when, and the result of each of the five checks. */
+export const actionRecords = pgTable("action_record", {
+  id: text("id").primaryKey(),
+  projectSlug: text("project_slug").notNull(),
+  customerId: text("customer_id"),
+  toolName: text("tool_name").notNull(),
+  versionId: text("version_id"),
+  checks: jsonb("checks").notNull(),
+  outcome: text("outcome", { enum: ["success", "refused", "app_error", "unavailable"] }).notNull(),
+  detail: text("detail"),
+  appCalled: boolean("app_called").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});

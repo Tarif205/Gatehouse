@@ -1,0 +1,267 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1680 1010" width="1680" height="1010" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">
+<defs><marker id="eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1f6feb"/></marker><marker id="sb" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f6feb"/></marker><marker id="eg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2da44e"/></marker><marker id="sg" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2da44e"/></marker><marker id="ey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b58900"/></marker><marker id="sy" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b58900"/></marker><marker id="ek" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker><marker id="sk" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker></defs>
+<rect width="100%" height="100%" fill="#fff"/>
+<text x="105" y="30" text-anchor="middle" font-size="14" font-weight="bold" fill="#1f6feb">DEVELOPER SIDE</text>
+<text x="1550" y="30" text-anchor="middle" font-size="14" font-weight="bold" fill="#2da44e">CUSTOMER SIDE</text>
+<rect x="255" y="45" width="1050" height="905" rx="12" fill="#fffdf2" stroke="#c9b458" stroke-width="1.5"/>
+<text x="780" y="70" text-anchor="middle" font-size="15" font-weight="bold" fill="#111">OUR PLATFORM — one shared MCP platform for any service</text>
+<rect x="270" y="300" width="275" height="580" rx="6" fill="#fffaf0" stroke="#b58900" stroke-width="1.2" stroke-dasharray="3 3"/>
+<text x="280" y="872" text-anchor="start" font-size="12.5" font-weight="bold" fill="#b58900">Analysis worker  (background program)</text>
+<rect x="1030" y="205" width="265" height="440" rx="6" fill="#eef4ff" stroke="#1f6feb" stroke-width="1.2" stroke-dasharray="3 3"/>
+<text x="1040" y="638" text-anchor="start" font-size="12.5" font-weight="bold" fill="#1f6feb">Tool runtime (MCP, no AI)</text>
+<rect x="20" y="80" width="170" height="50" rx="25.0" fill="#ffffff" stroke="#444" stroke-width="1.5"/>
+<text x="105.0" y="102.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Developer</text>
+<text x="105.0" y="117.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">(person)</text>
+<rect x="75" y="200" width="115" height="56" rx="6" fill="#ffffff" stroke="#777" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="132.5" y="225.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Email service</text>
+<text x="132.5" y="240.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">notices</text>
+<rect x="20" y="430" width="170" height="70" rx="6" fill="#ffffff" stroke="#777" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="105.0" y="462.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">GitHub</text>
+<text x="105.0" y="477.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">the app's code</text>
+<rect x="20" y="605" width="170" height="70" rx="6" fill="#ffffff" stroke="#777" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="105.0" y="637.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">AI model provider</text>
+<text x="105.0" y="652.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">used by step 4 only</text>
+<rect x="310" y="88" width="220" height="52" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="420.0" y="111.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Developer dashboard</text>
+<text x="420.0" y="126.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">web app</text>
+<rect x="310" y="180" width="220" height="80" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="420.0" y="209.5" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Request handler</text>
+<text x="420.0" y="225.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">creates jobs, saves review,</text>
+<text x="420.0" y="240.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">publishes versions</text>
+<rect x="310" y="338" width="220" height="58" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="420.0" y="364.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">1  Job runner</text>
+<text x="420.0" y="379.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">picks up the job, tracks limits</text>
+<rect x="310" y="428" width="220" height="58" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="420.0" y="454.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">2  Code fetcher</text>
+<text x="420.0" y="469.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">gets one code version</text>
+<rect x="310" y="518" width="220" height="58" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="420.0" y="544.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">3  API and code reader</text>
+<text x="420.0" y="559.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">reads OpenAPI + code, never runs it</text>
+<rect x="310" y="608" width="220" height="58" rx="6" fill="#fff3cd" stroke="#b58900" stroke-width="2.5"/>
+<text x="420.0" y="634.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">4  Discovery agent  (AI)</text>
+<text x="420.0" y="649.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">drafts one tool record at a time</text>
+<rect x="310" y="698" width="220" height="58" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="420.0" y="724.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">5  Validator</text>
+<text x="420.0" y="739.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">checks every draft</text>
+<rect x="310" y="788" width="220" height="58" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="420.0" y="814.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">6  Proposal writer</text>
+<text x="420.0" y="829.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">saves proposal + findings</text>
+<polyline points="420,396 420,428" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="420,396 420,428" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#ek)"/>
+<polyline points="420,486 420,518" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="420,486 420,518" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#ek)"/>
+<polyline points="420,576 420,608" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="420,576 420,608" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#ek)"/>
+<polyline points="420,666 420,698" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="420,666 420,698" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#ek)"/>
+<polyline points="420,756 420,788" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="420,756 420,788" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#ek)"/>
+<polyline points="310,727 287,727 287,652 310,652" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="310,727 287,727 287,652 310,652" fill="none" stroke="#555" stroke-width="1.8" marker-end="url(#ek)"/>
+<rect x="680" y="180" width="220" height="380" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="790.0" y="297.5" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Storage</text>
+<text x="790.0" y="313.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">database</text>
+<text x="790.0" y="328.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333"></text>
+<text x="790.0" y="344.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">projects · jobs</text>
+<text x="790.0" y="359.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">proposals · findings</text>
+<text x="790.0" y="375.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">tool records (capability records)</text>
+<text x="790.0" y="390.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">versions · access settings</text>
+<text x="790.0" y="406.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">connections</text>
+<text x="790.0" y="421.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">action records · request IDs</text>
+<text x="790.0" y="437.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333"></text>
+<text x="790.0" y="452.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">every record belongs to one project</text>
+<rect x="680" y="622" width="220" height="66" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="790.0" y="644.5" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Secret vault</text>
+<text x="790.0" y="660.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">GitHub pass · app keys</text>
+<text x="790.0" y="675.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">sign-in keys</text>
+<rect x="680" y="880" width="220" height="56" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="790.0" y="905.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Logs and monitoring</text>
+<text x="790.0" y="920.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">every part reports here</text>
+<rect x="1045" y="88" width="240" height="70" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="1165.0" y="112.5" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Sign-in service</text>
+<text x="1165.0" y="128.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">issues and cancels</text>
+<text x="1165.0" y="143.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">customer passes</text>
+<rect x="1045" y="240" width="235" height="70" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="1162.5" y="264.5" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">MCP endpoint</text>
+<text x="1162.5" y="280.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">one link per app;</text>
+<text x="1162.5" y="295.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">tool list from live records</text>
+<rect x="1045" y="345" width="235" height="135" rx="6" fill="#cfe2ff" stroke="#1f6feb" stroke-width="2.5"/>
+<text x="1162.5" y="378.75" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Five checks, every call</text>
+<text x="1162.5" y="394.25" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">1  pass valid</text>
+<text x="1162.5" y="409.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">2  tool is live</text>
+<text x="1162.5" y="425.25" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">3  customer allowed right now</text>
+<text x="1162.5" y="440.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">4  inputs correct (identity from pass)</text>
+<text x="1162.5" y="456.25" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">5  confirmation if needed</text>
+<text x="1050" y="500" text-anchor="start" font-size="11" fill="#a33">any “no”: refuse,</text>
+<text x="1050" y="513" text-anchor="start" font-size="11" fill="#a33">app is not called</text>
+<rect x="1045" y="520" width="235" height="80" rx="6" fill="#dae8fc" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="1162.5" y="549.5" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Call the app + record</text>
+<text x="1162.5" y="565.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">calls the app as the customer;</text>
+<text x="1162.5" y="580.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">saves record + request ID</text>
+<polyline points="1162,310 1162,345" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1162,310 1162,345" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<polyline points="1230,480 1230,520" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1230,480 1230,520" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<rect x="1445" y="85" width="215" height="80" rx="6" fill="#ffffff" stroke="#777" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1552.5" y="114.5" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Developer's running app</text>
+<text x="1552.5" y="130.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">its own login page</text>
+<text x="1552.5" y="145.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">(any service)</text>
+<rect x="1445" y="235" width="215" height="110" rx="6" fill="#ffffff" stroke="#777" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1552.5" y="287.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Customer's agent app</text>
+<text x="1552.5" y="302.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">e.g. Claude, ChatGPT</text>
+<rect x="1475" y="410" width="155" height="50" rx="25.0" fill="#ffffff" stroke="#444" stroke-width="1.5"/>
+<text x="1552.5" y="432.25" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Customer</text>
+<text x="1552.5" y="447.75" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">(person)</text>
+<rect x="1445" y="520" width="215" height="80" rx="6" fill="#ffffff" stroke="#777" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1552.5" y="549.5" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#111">Developer's running app</text>
+<text x="1552.5" y="565.0" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">its API — the real data</text>
+<text x="1552.5" y="580.5" text-anchor="middle" font-size="11.5" font-weight="normal" fill="#333">and business rules</text>
+<polyline points="40,130 40,430" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="40,130 40,430" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="190,98 310,106" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="190,98 310,106" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="310,124 190,118" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="310,124 190,118" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="420,140 420,180" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="420,140 420,180" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-start="url(#sb)" marker-end="url(#eb)"/>
+<polyline points="310,238 250,238 190,228" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="310,238 250,238 190,228" fill="none" stroke="#1f6feb" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#eb)"/>
+<polyline points="530,198 680,198" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="530,198 680,198" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="680,245 530,245" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="680,245 530,245" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="420,260 420,338" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="420,260 420,338" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="530,367 680,367" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="530,367 680,367" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-start="url(#sb)" marker-end="url(#eb)"/>
+<polyline points="680,655 600,655 600,465 530,465" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="680,655 600,655 600,465 530,465" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="530,250 565,250 565,640 680,640" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="530,250 565,250 565,640 680,640" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="310,447 190,447" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="310,447 190,447" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="190,478 310,478" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="190,478 310,478" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="310,625 190,625" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="310,625 190,625" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-start="url(#sb)" marker-end="url(#eb)"/>
+<polyline points="530,817 640,817 640,530 680,530" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="530,817 640,817 640,530 680,530" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="900,268 1045,268" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="900,268 1045,268" fill="none" stroke="#1f6feb" stroke-width="1.8" marker-end="url(#eb)"/>
+<polyline points="1552,410 1552,345" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1552,410 1552,345" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<polyline points="1445,262 1280,262" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1445,262 1280,262" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<polyline points="1280,295 1445,295" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1280,295 1445,295" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<polyline points="1500,235 1500,195 1330,195 1330,140 1285,140" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1500,235 1500,195 1330,195 1330,140 1285,140" fill="none" stroke="#2da44e" stroke-width="1.8" marker-start="url(#sg)" marker-end="url(#eg)"/>
+<polyline points="1285,112 1445,112" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1285,112 1445,112" fill="none" stroke="#2da44e" stroke-width="1.8" marker-start="url(#sg)" marker-end="url(#eg)"/>
+<polyline points="1150,240 1150,158" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1150,240 1150,158" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<polyline points="1045,412 900,412" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1045,412 900,412" fill="none" stroke="#2da44e" stroke-width="1.8" marker-start="url(#sg)" marker-end="url(#eg)"/>
+<polyline points="1045,575 900,575" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1045,575 900,575" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<polyline points="900,668 1262,668 1262,600" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="900,668 1262,668 1262,600" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<polyline points="1280,545 1445,545" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1280,545 1445,545" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<polyline points="1445,580 1280,580" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1445,580 1280,580" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<polyline points="1045,150 960,150 960,215 900,215" fill="none" stroke="#fff" stroke-width="7"/>
+<polyline points="1045,150 960,150 960,215 900,215" fill="none" stroke="#2da44e" stroke-width="1.8" marker-end="url(#eg)"/>
+<line x1="30" y1="985" x2="60" y2="985" stroke="#1f6feb" stroke-width="2.5"/>
+<text x="68" y="989" font-size="13">blue numbers = developer setup steps, in order</text>
+<line x1="436.59999999999997" y1="985" x2="466.59999999999997" y2="985" stroke="#2da44e" stroke-width="2.5"/>
+<text x="474.59999999999997" y="989" font-size="13">green numbers = customer use steps, in order</text>
+<rect x="829.0" y="977" width="30" height="16" fill="#fff3cd" stroke="#b58900" stroke-width="2"/>
+<text x="867.0" y="989" font-size="13">uses AI</text>
+<rect x="958.7" y="977" width="30" height="16" fill="#fff" stroke="#777" stroke-dasharray="4 3"/>
+<text x="996.7" y="989" font-size="13">someone else's system</text>
+<rect x="271.65" y="680.25" width="30.700000000000003" height="19.5" rx="3" fill="#fff" stroke="#555" stroke-width="0.8" opacity="0.97"/>
+<text x="287" y="693.75" text-anchor="middle" font-size="12" fill="#333">fix</text>
+<rect x="1197.4" y="490.25" width="65.2" height="19.5" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="1230" y="503.75" text-anchor="middle" font-size="12" fill="#2da44e">all pass</text>
+<rect x="44.8" y="325.75" width="120.4" height="48.5" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="105" y="339.25" text-anchor="middle" font-size="12" fill="#1f6feb">① grant</text>
+<text x="105" y="353.75" text-anchor="middle" font-size="12" fill="#1f6feb">read-only access</text>
+<text x="105" y="368.25" text-anchor="middle" font-size="12" fill="#1f6feb">to one repo</text>
+<rect x="177.3" y="47.0" width="141.4" height="34.0" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="248" y="60.5" text-anchor="middle" font-size="12" fill="#1f6feb">② request analysis</text>
+<text x="248" y="75.0" text-anchor="middle" font-size="12" fill="#1f6feb">⑧ review ⑨ publish</text>
+<rect x="199.9" y="141.75" width="110.2" height="48.5" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="255" y="155.25" text-anchor="middle" font-size="12" fill="#1f6feb">⑤ job accepted</text>
+<text x="255" y="169.75" text-anchor="middle" font-size="12" fill="#1f6feb">⑦ proposal</text>
+<text x="255" y="184.25" text-anchor="middle" font-size="12" fill="#1f6feb">⑩ MCP link</text>
+<rect x="220.85" y="246.25" width="58.300000000000004" height="19.5" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="250" y="259.75" text-anchor="middle" font-size="12" fill="#1f6feb">notices</text>
+<rect x="529.2" y="133.75" width="151.6" height="48.5" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="605" y="147.25" text-anchor="middle" font-size="12" fill="#1f6feb">② save job first</text>
+<text x="605" y="161.75" text-anchor="middle" font-size="12" fill="#1f6feb">⑧ save draft version</text>
+<text x="605" y="176.25" text-anchor="middle" font-size="12" fill="#1f6feb">⑨ mark version live</text>
+<rect x="546.45" y="252.25" width="117.10000000000001" height="19.5" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="605" y="265.75" text-anchor="middle" font-size="12" fill="#1f6feb">⑦ read proposal</text>
+<rect x="397.55" y="273.0" width="154.9" height="34.0" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="475" y="286.5" text-anchor="middle" font-size="12" fill="#1f6feb">hand over job</text>
+<text x="475" y="301.0" text-anchor="middle" font-size="12" fill="#1f6feb">(new job after a fix)</text>
+<rect x="551.7" y="323.0" width="106.60000000000001" height="34.0" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="605" y="336.5" text-anchor="middle" font-size="12" fill="#1f6feb">job status,</text>
+<text x="605" y="351.0" text-anchor="middle" font-size="12" fill="#1f6feb">saved progress</text>
+<rect x="557.05" y="590.25" width="85.9" height="19.5" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="600" y="603.75" text-anchor="middle" font-size="12" fill="#1f6feb">GitHub pass</text>
+<rect x="532.4" y="543.0" width="65.2" height="34.0" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="565" y="556.5" text-anchor="middle" font-size="12" fill="#1f6feb">⑧ save</text>
+<text x="565" y="571.0" text-anchor="middle" font-size="12" fill="#1f6feb">app keys</text>
+<rect x="198.35" y="401.0" width="103.30000000000001" height="34.0" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="250" y="414.5" text-anchor="middle" font-size="12" fill="#1f6feb">③ ask for one</text>
+<text x="250" y="429.0" text-anchor="middle" font-size="12" fill="#1f6feb">code version</text>
+<rect x="213.95" y="491.0" width="72.1" height="34.0" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="250" y="504.5" text-anchor="middle" font-size="12" fill="#1f6feb">④ code,</text>
+<text x="250" y="519.0" text-anchor="middle" font-size="12" fill="#1f6feb">or denied</text>
+<rect x="207.05" y="596.25" width="85.9" height="19.5" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="250" y="609.75" text-anchor="middle" font-size="12" fill="#1f6feb">AI judgment</text>
+<rect x="574.55" y="750.75" width="130.9" height="48.5" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="640" y="764.25" text-anchor="middle" font-size="12" fill="#1f6feb">⑥ proposal saved;</text>
+<text x="640" y="778.75" text-anchor="middle" font-size="12" fill="#1f6feb">job ready</text>
+<text x="640" y="793.25" text-anchor="middle" font-size="12" fill="#1f6feb">for review</text>
+<rect x="916.9" y="223.0" width="110.2" height="34.0" rx="3" fill="#fff" stroke="#1f6feb" stroke-width="0.8" opacity="0.97"/>
+<text x="972" y="236.5" text-anchor="middle" font-size="12" fill="#1f6feb">⑨ live version</text>
+<text x="972" y="251.0" text-anchor="middle" font-size="12" fill="#1f6feb">loaded</text>
+<rect x="1493.45" y="366.0" width="117.10000000000001" height="34.0" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="1552" y="379.5" text-anchor="middle" font-size="12" fill="#2da44e">① add MCP link,</text>
+<text x="1552" y="394.0" text-anchor="middle" font-size="12" fill="#2da44e">ask for tasks</text>
+<rect x="1310.35" y="207.75" width="103.30000000000001" height="48.5" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="1362" y="221.25" text-anchor="middle" font-size="12" fill="#2da44e">② connect</text>
+<text x="1362" y="235.75" text-anchor="middle" font-size="12" fill="#2da44e">⑤ list tools</text>
+<text x="1362" y="250.25" text-anchor="middle" font-size="12" fill="#2da44e">⑥ call a tool</text>
+<rect x="1296.55" y="303.75" width="130.9" height="48.5" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="1362" y="317.25" text-anchor="middle" font-size="12" fill="#2da44e">② "sign in first"</text>
+<text x="1362" y="331.75" text-anchor="middle" font-size="12" fill="#2da44e">⑤ tool list</text>
+<text x="1362" y="346.25" text-anchor="middle" font-size="12" fill="#2da44e">⑧ real result</text>
+<rect x="1344.3" y="185.25" width="141.4" height="19.5" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="1415" y="198.75" text-anchor="middle" font-size="12" fill="#2da44e">③ sign in · ④ pass</text>
+<rect x="1294.45" y="67.0" width="141.1" height="34.0" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="1365" y="80.5" text-anchor="middle" font-size="12" fill="#2da44e">③ login confirms</text>
+<text x="1365" y="95.0" text-anchor="middle" font-size="12" fill="#2da44e">who the customer is</text>
+<rect x="1057.05" y="182.0" width="85.9" height="34.0" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="1100" y="195.5" text-anchor="middle" font-size="12" fill="#2da44e">is the</text>
+<text x="1100" y="210.0" text-anchor="middle" font-size="12" fill="#2da44e">pass valid?</text>
+<rect x="894.4" y="366.0" width="155.20000000000002" height="34.0" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="972" y="379.5" text-anchor="middle" font-size="12" fill="#2da44e">⑤ ⑥ access settings,</text>
+<text x="972" y="394.0" text-anchor="middle" font-size="12" fill="#2da44e">read fresh</text>
+<rect x="913.45" y="528.0" width="117.10000000000001" height="34.0" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="972" y="541.5" text-anchor="middle" font-size="12" fill="#2da44e">⑨ action record</text>
+<text x="972" y="556.0" text-anchor="middle" font-size="12" fill="#2da44e">+ request ID</text>
+<rect x="992.15" y="658.25" width="75.7" height="19.5" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="1030" y="671.75" text-anchor="middle" font-size="12" fill="#2da44e">⑦ app key</text>
+<rect x="1315.6" y="498.0" width="92.80000000000001" height="34.0" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="1362" y="511.5" text-anchor="middle" font-size="12" fill="#2da44e">⑦ act as</text>
+<text x="1362" y="526.0" text-anchor="middle" font-size="12" fill="#2da44e">the customer</text>
+<rect x="1281.1" y="601.0" width="161.8" height="34.0" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="1362" y="614.5" text-anchor="middle" font-size="12" fill="#2da44e">⑧ result (the app</text>
+<text x="1362" y="629.0" text-anchor="middle" font-size="12" fill="#2da44e">applies its own rules)</text>
+<rect x="917.05" y="172.25" width="85.9" height="19.5" rx="3" fill="#fff" stroke="#2da44e" stroke-width="0.8" opacity="0.97"/>
+<text x="960" y="185.75" text-anchor="middle" font-size="12" fill="#2da44e">connections</text>
+</svg>

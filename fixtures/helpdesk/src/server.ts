@@ -1,0 +1,106 @@
+/**
+ * ============================================================================
+ *  DEV-ONLY TEST FIXTURE - NOT PART OF THE PRODUCT
+ * ============================================================================
+ * A minimal stand-in for "the developer's running app" (Sara's HelpDesk).
+ * It exists so slice 1 has a real HTTP API to call. It is never shipped,
+ * never deployed, and nothing in apps/ may import it.
+ *
+ * It deliberately holds a planted ownership gap for the findings path later
+ * (see GET /tickets/:id below) - blueprint section 15, risk row 2.
+ * ============================================================================
+ */
+import { createServer } from "node:http";
+
+if (process.env.NODE_ENV === "production") {
+  throw new Error("HelpDesk fixture must never run in production. It is a test fixture.");
+}
+
+const PORT = Number(process.env.HELPDESK_PORT ?? 4001);
+/** The app key Sara gave the platform. The platform holds it; HelpDesk verifies it. */
+const APP_KEY = process.env.HELPDESK_APP_KEY ?? "helpdesk-test-app-key";
+
+type Ticket = { id: number; owner: string; title: string; description: string; createdAt: string };
+
+const tickets: Ticket[] = [];
+let nextId = 881;
+
+/** Every request HelpDesk receives. Tests assert this stays EMPTY when a check refuses. */
+export const requestLog: { method: string; path: string; customer: string | null }[] = [];
+
+/** Lets tests simulate "the app is down" (acceptance criterion 5). */
+let failNextWrites = false;
+
+const json = (res: import("node:http").ServerResponse, code: number, body: unknown) => {
+  const payload = JSON.stringify(body);
+  res.writeHead(code, { "content-type": "application/json" });
+  res.end(payload);
+};
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
+  const path = url.pathname;
+
+  // --- test-only controls, not part of any real app -------------------------
+  if (path === "/__test/reset") {
+    tickets.length = 0;
+    requestLog.length = 0;
+    nextId = 881;
+    failNextWrites = false;
+    return json(res, 200, { ok: true });
+  }
+  if (path === "/__test/requests") return json(res, 200, requestLog);
+  if (path === "/__test/tickets") return json(res, 200, tickets);
+  if (path === "/__test/fail") {
+    failNextWrites = url.searchParams.get("on") === "1";
+    return json(res, 200, { failNextWrites });
+  }
+  if (path === "/openapi.json") {
+    const spec = await import("node:fs/promises").then((fs) =>
+      fs.readFile(new URL("./openapi.json", import.meta.url), "utf8"),
+    );
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end(spec);
+  }
+
+  // --- the real surface -----------------------------------------------------
+  const auth = req.headers.authorization;
+  const customer = (req.headers["x-customer-id"] as string | undefined) ?? null;
+  requestLog.push({ method: req.method ?? "", path, customer });
+
+  if (auth !== `Bearer ${APP_KEY}`) return json(res, 401, { error: "bad app key" });
+  if (!customer) return json(res, 400, { error: "missing customer identity" });
+
+  if (path === "/tickets" && req.method === "POST") {
+    if (failNextWrites) return json(res, 503, { error: "HelpDesk is unavailable" });
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const parsed = JSON.parse(body || "{}") as { title?: string; description?: string };
+    if (!parsed.title) return json(res, 422, { error: "title is required" });
+    const ticket: Ticket = {
+      id: nextId++,
+      owner: customer, // HelpDesk's own rule: the ticket belongs to the caller
+      title: parsed.title,
+      description: parsed.description ?? "",
+      createdAt: new Date().toISOString(),
+    };
+    tickets.push(ticket);
+    return json(res, 201, ticket);
+  }
+
+  if (path === "/tickets" && req.method === "GET") {
+    return json(res, 200, tickets.filter((t) => t.owner === customer));
+  }
+
+  // PLANTED GAP (on purpose): reads any ticket without comparing owner to caller.
+  // Slice 2 and the discovery agent's findings path (slice 7) are meant to catch this.
+  const m = path.match(/^\/tickets\/(\d+)$/);
+  if (m && req.method === "GET") {
+    const found = tickets.find((t) => t.id === Number(m[1]));
+    return found ? json(res, 200, found) : json(res, 404, { error: "not found" });
+  }
+
+  return json(res, 404, { error: "no such operation" });
+});
+
+server.listen(PORT, () => console.log(`[fixture] HelpDesk listening on http://localhost:${PORT}`));

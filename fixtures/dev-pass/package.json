@@ -1,0 +1,10 @@
+{
+  "name": "@fixtures/dev-pass",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "DEV-ONLY. Stands in for the sign-in service while slice 1 is built. Never shipped.",
+  "scripts": { "mint": "tsx src/mint.ts" },
+  "dependencies": { "jose": "^6.1.0" },
+  "devDependencies": { "tsx": "^4.20.0" }
+}

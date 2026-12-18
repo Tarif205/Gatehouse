@@ -1,0 +1,106 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+import { join } from "node:path";
+import { createRuntime } from "../src/server.js";
+import { makeDb } from "../src/db/client.js";
+
+export const HELPDESK_PORT = 4101;
+export const APP_KEY = "helpdesk-test-app-key";
+
+export async function startHelpDesk(): Promise<ChildProcess> {
+  const repoRoot = join(import.meta.dirname, "..", "..", "..");
+  const tsx = join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
+  const entry = join(repoRoot, "fixtures", "helpdesk", "src", "server.ts");
+
+  const child = spawn(process.execPath, [tsx, entry], {
+    env: { ...process.env, HELPDESK_PORT: String(HELPDESK_PORT), HELPDESK_APP_KEY: APP_KEY },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  // Keep the child's own errors: a silent failure here wasted a test run once.
+  let childErr = "";
+  child.stderr?.on("data", (c) => {
+    childErr += String(c);
+  });
+  child.on("error", (e) => {
+    childErr += e.message;
+  });
+
+  for (let i = 0; i < 60; i++) {
+    if (child.exitCode !== null) {
+      throw new Error(`HelpDesk fixture exited with ${child.exitCode}: ${childErr || "(no output)"}`);
+    }
+    try {
+      const r = await fetch(`http://localhost:${HELPDESK_PORT}/__test/tickets`);
+      if (r.ok) return child;
+    } catch {}
+    await sleep(250);
+  }
+  child.kill();
+  throw new Error(`HelpDesk fixture did not start: ${childErr || "(no output)"}`);
+}
+
+export const hd = {
+  reset: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/reset`).then((r) => r.json()),
+  tickets: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/tickets`).then((r) => r.json()),
+  requests: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/requests`).then((r) => r.json()),
+  fail: (on: boolean) =>
+    fetch(`http://localhost:${HELPDESK_PORT}/__test/fail?on=${on ? 1 : 0}`).then((r) => r.json()),
+};
+
+export function runtime() {
+  const { db, sql } = makeDb();
+  const { fetchHandler, close } = createRuntime({ db });
+  return { db, sql, fetchHandler, close };
+}
+
+/** One MCP tools/call over Streamable HTTP, as an assistant would send it. */
+export async function callTool(
+  fetchHandler: (r: Request) => Promise<Response>,
+  opts: { app: string; pass?: string; tool: string; args: Record<string, unknown> },
+) {
+  const req = new Request(`http://localhost:8080/${opts.app}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...(opts.pass ? { authorization: `Bearer ${opts.pass}` } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: opts.tool, arguments: opts.args },
+    }),
+  });
+  const res = await fetchHandler(req);
+  const text = await res.text();
+  let payload: unknown = null;
+  if (text.startsWith("event:") || text.includes("data:")) {
+    const line = text.split("\n").find((l) => l.startsWith("data:"));
+    payload = line ? JSON.parse(line.slice(5).trim()) : null;
+  } else if (text) {
+    payload = JSON.parse(text);
+  }
+  return { status: res.status, payload: payload as Record<string, unknown> | null, raw: text };
+}
+
+export async function listTools(
+  fetchHandler: (r: Request) => Promise<Response>,
+  opts: { app: string; pass: string },
+) {
+  const req = new Request(`http://localhost:8080/${opts.app}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${opts.pass}`,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+  });
+  const res = await fetchHandler(req);
+  const text = await res.text();
+  const line = text.split("\n").find((l) => l.startsWith("data:"));
+  const payload = line ? JSON.parse(line.slice(5).trim()) : text ? JSON.parse(text) : null;
+  return { status: res.status, payload };
+}
