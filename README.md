@@ -29,6 +29,7 @@ Full index: [`agent-ready-mcp-platform_documents/README.md`](agent-ready-mcp-pla
 | [04_Tool_Runtime_Guide.md](agent-ready-mcp-platform_documents/docs/04_Tool_Runtime_Guide.md) | How the MCP side and the tool runtime work |
 | [05_Slice_Map.md](agent-ready-mcp-platform_documents/docs/05_Slice_Map.md) | Build order as vertical slices |
 | [development_process.md](development_process.md) | The working method this project follows |
+| [HANDOVER.md](HANDOVER.md) | **Takeover packet** — current state, what is and is not built, open decisions, next action |
 
 ---
 
