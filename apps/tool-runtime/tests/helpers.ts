@@ -25,6 +25,7 @@ export async function startHelpDesk(): Promise<ChildProcess> {
   const child = spawn(process.execPath, [tsx, entry], {
     env: {
       ...process.env,
+      PORT: undefined,
       HELPDESK_PORT: String(HELPDESK_PORT),
       HELPDESK_APP_KEY: APP_KEY,
       // HelpDesk verifies the signature; it does not trust a header (identity mode A).
@@ -78,6 +79,7 @@ export async function startRequestHandler(): Promise<ChildProcess> {
   const child = spawn(process.execPath, [tsx, entry], {
     env: {
       ...process.env,
+      PORT: undefined,
       REQUEST_HANDLER_PORT: String(REQUEST_HANDLER_PORT),
       ALLOW_UNAUTHENTICATED_ACCESS_API: "yes-local-only",
     },

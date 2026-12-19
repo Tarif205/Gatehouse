@@ -66,11 +66,11 @@ Two terminals:
 
 ```bash
 pnpm dev:helpdesk             # the fixture app        -> http://localhost:4001
-pnpm dev:runtime              # the tool runtime       -> see the port note below
-pnpm dev:access               # the access write path  -> http://localhost:4102
+pnpm dev:runtime              # the tool runtime       -> http://localhost:8420
+pnpm dev:access               # the access write path  -> http://localhost:8421
 ```
 
-Then mint a pass and point an MCP client at `http://localhost:4555/helpdesk`:
+Then mint a pass and point an MCP client at `http://localhost:8420/helpdesk`:
 
 ```bash
 pnpm --filter @fixtures/dev-pass mint alice helpdesk
@@ -78,23 +78,27 @@ pnpm --filter @fixtures/dev-pass mint alice helpdesk
 
 ### Ports
 
-| Port | What | Why this one |
+| Port | What | Override with |
 |---|---|---|
-| **4555** | Tool runtime (MCP endpoint) | The chosen permanent dev port. **See the warning below.** |
-| 4102 | Access write path (request handler) | dev-only; has no developer sign-in yet |
-| 4001 | HelpDesk fixture | dev-only |
+| **8420** | Tool runtime (MCP endpoint) | `PORT`, or `TOOL_RUNTIME_PORT` |
+| **8421** | Access write path (request handler) | `PORT`, or `REQUEST_HANDLER_PORT` |
+| 4001 | HelpDesk fixture | `HELPDESK_PORT` |
 | 4101 | HelpDesk fixture, under test | kept apart from 4001 so a dev server and a test run cannot collide |
-| 5433 | PostgreSQL | mapped off 5432 to avoid clashing with a local install |
+| 4102 | Access write path, under test | as above |
+| 5433 | PostgreSQL | `docker-compose.yml` |
 
-Override with `TOOL_RUNTIME_PORT`, `HELPDESK_PORT`, `REQUEST_HANDLER_PORT`.
+`PORT` wins over an app's own variable, so a host that sets `PORT` needs no other change.
+Each app prints the port it chose **and where that came from** on startup.
 
-> **Windows reserved ports.** On 19 Dec, 4555 began failing with `EACCES`: Windows had
-> reserved 4490-4589 for Hyper-V. These ranges are assigned at boot and move, so any fixed
-> port can be taken away. Check yours with
-> `netsh interface ipv4 show excludedportrange protocol=tcp`, and pick a port outside every
-> range listed. The tests are unaffected - they call the runtime's handler directly and only
-> the fixtures listen - but `pnpm dev:runtime` needs a working port. **This makes 4555 a
-> decision worth revisiting.**
+> **If a port will not open, the app says why.** It names the port, whether it is in use or
+> blocked, and the command to run next — it never fails with a bare `EACCES`.
+>
+> On Windows, Hyper-V reserves blocks of ports at boot and **those blocks move**: 4555 was
+> agreed as the permanent dev port on 18 Dec and was unusable by 19 Dec, with no change of
+> ours. So no fixed number is permanently safe. List the ranges with
+> `netsh interface ipv4 show excludedportrange protocol=tcp` and pick a port outside every
+> one of them. Tests are unaffected — they call the runtime's handler directly, and only the
+> fixtures listen.
 
 ---
 
@@ -104,8 +108,8 @@ Override with `TOOL_RUNTIME_PORT`, `HELPDESK_PORT`, `REQUEST_HANDLER_PORT`.
 pnpm test
 ```
 
-43 tests: **36 acceptance** (the observable outcomes of slices 1-3 and of the identity
-work) and **7 architecture**. The architecture tests check the things that are easy to lose
+49 tests: **36 acceptance** (the observable outcomes of slices 1-3 and of the identity
+work), **7 architecture** and **6 covering port selection and its error messages**. The architecture tests check the things that are easy to lose
 quietly — that the runtime contains no domain words, names no tool, never imports a
 fixture, and that dev-only surfaces refuse to run unguarded.
 

@@ -16,13 +16,14 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
+import { resolvePort, startListening } from "@packages/shared";
 import { callApp } from "./app-caller.js";
 import { makeDb } from "./db/client.js";
 import { runFiveChecks } from "./five-checks.js";
 import { identityJwks } from "./identity-token.js";
 import { saveActionRecord } from "./recorder.js";
 import { checkPass } from "./sign-in-check.js";
-import { loadLiveTools, loadLiveVersion, loadProject } from "./tool-loader.js";
+import { isAllowedNow, loadLiveTools, loadLiveVersion, loadProject } from "./tool-loader.js";
 import { getAppKey } from "./vault.js";
 
 const jsonSchemaValidator = new AjvJsonSchemaValidator();
@@ -41,13 +42,17 @@ export function createRuntime(deps = { db: makeDb().db }) {
     const version = project ? await loadLiveVersion(db, appSlug) : undefined;
     const records = project ? await loadLiveTools(db, appSlug) : [];
 
-    // EVERY live tool is registered, including ones this customer may not use.
+    // EVERY live tool is REGISTERED, and the list is FILTERED separately (see below).
     //
-    // Filtering the list was tried and reverted: an unregistered tool makes the SDK answer
-    // tools/call with "unknown tool" before our handler runs, so there is no clear refusal
-    // and - worse - no action record. The blueprint requires a record for every attempt
-    // (CLAUDE.md), and an attempt we cannot see is worse than a tool we showed and refused.
-    // Whether the list should instead be filtered is an open product question.
+    // Both are needed and they pull in opposite directions:
+    //  - blueprint C5 wants the list to show only what this customer may use;
+    //  - CLAUDE.md wants a clear refusal and an action record for EVERY attempt.
+    //
+    // Simply not registering a tool satisfies the first and breaks the second: the SDK
+    // answers tools/call with "Tool X not found" before our handler runs, so the attempt
+    // leaves no trace. The SDK's own `enabled` flag has the same hole - it answers
+    // "Tool X disabled" from the same place. So we register everything, which keeps
+    // tools/call reaching the five checks, and replace the tools/list handler instead.
     for (const record of records) {
       server.registerTool(
         record.toolName,
@@ -137,6 +142,29 @@ export function createRuntime(deps = { db: makeDb().db }) {
         },
       );
     }
+
+    // Blueprint C5: the list shows only what this customer is allowed RIGHT NOW, read
+    // fresh like check 3. Registering the tool above is what keeps a call to a tool that
+    // is NOT in this list arriving at the five checks, so it is refused in words and
+    // written to an action record rather than vanishing as a protocol error.
+    //
+    // This replaces the handler the SDK installed when the first tool was registered.
+    // `setRequestHandler` overwrites by design; `assertCanSetRequestHandler` is a separate
+    // opt-in guard the SDK uses internally, and we are deliberately not using it.
+    server.server.setRequestHandler("tools/list", async () => {
+      const tools = [];
+      for (const record of records) {
+        if (!(await isAllowedNow(db, record.versionId, customerId, record.toolName))) continue;
+        tools.push({
+          name: record.toolName,
+          description: record.description,
+          // The record's own JSON Schema, which is what the SDK would have emitted.
+          inputSchema: record.inputSchema as { [k: string]: unknown; type: "object" },
+        });
+      }
+      return { tools };
+    });
+
     return server;
   });
 
@@ -199,7 +227,7 @@ export function createRuntime(deps = { db: makeDb().db }) {
 }
 
 /** Node http -> web standard Request, so the SDK's fetch face can serve it. */
-export function listen(port: number, fetchHandler: (r: Request) => Promise<Response>) {
+export function buildNodeServer(fetchHandler: (r: Request) => Promise<Response>) {
   const server = createServer(async (req, res) => {
     const url = `http://${req.headers.host ?? "localhost"}${req.url ?? "/"}`;
     const chunks: Buffer[] = [];
@@ -223,13 +251,29 @@ export function listen(port: number, fetchHandler: (r: Request) => Promise<Respo
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(response.body ? Buffer.from(await response.arrayBuffer()) : undefined);
   });
-  server.listen(port, () => console.log(`[tool-runtime] listening on http://localhost:${port}`));
   return server;
 }
 
+/** Starts the runtime, saying clearly what went wrong if the port will not open. */
+export async function listen(port: number, fetchHandler: (r: Request) => Promise<Response>) {
+  return await startListening(buildNodeServer(fetchHandler), {
+    port,
+    envName: "TOOL_RUNTIME_PORT",
+    label: "tool-runtime",
+    onReady: (p) => console.log(`[tool-runtime] listening on http://localhost:${p}`),
+  });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { port, from } = resolvePort({ fallbackEnvName: "TOOL_RUNTIME_PORT", default: 8420 });
+  console.log(`[tool-runtime] port ${port} (from ${from})`);
   const { fetchHandler } = createRuntime();
-  listen(Number(process.env.TOOL_RUNTIME_PORT ?? 4555), fetchHandler);
+  try {
+    await listen(port, fetchHandler);
+  } catch (err) {
+    console.error(`\n${(err as Error).message}\n`);
+    process.exit(1);
+  }
 }
 
 export { randomUUID };

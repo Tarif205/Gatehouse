@@ -10,6 +10,7 @@
  */
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
+import { resolvePort, startListening } from "@packages/shared";
 import { accessChangeRequestSchema, listAccess, listAccessChanges, setAccess } from "./access.js";
 import { makeSql, type Sql } from "./db.js";
 
@@ -62,8 +63,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       "The access API has no developer sign-in yet. Set ALLOW_UNAUTHENTICATED_ACCESS_API=yes-local-only to run it locally.",
     );
   }
-  const port = Number(process.env.REQUEST_HANDLER_PORT ?? 4556);
-  createAccessApi(makeSql()).listen(port, () =>
-    console.log(`[request-handler] access API on http://localhost:${port}`),
-  );
+  const { port, from } = resolvePort({ fallbackEnvName: "REQUEST_HANDLER_PORT", default: 8421 });
+  console.log(`[request-handler] port ${port} (from ${from})`);
+  try {
+    await startListening(createAccessApi(makeSql()), {
+      port,
+      envName: "REQUEST_HANDLER_PORT",
+      label: "request-handler",
+      onReady: (p) => console.log(`[request-handler] access API on http://localhost:${p}`),
+    });
+  } catch (err) {
+    console.error(`\n${(err as Error).message}\n`);
+    process.exit(1);
+  }
 }

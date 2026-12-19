@@ -19,7 +19,7 @@ file — fix it here rather than working around it.
 | Branch | `main` |
 | Commit | see `git log -1`; the last feature commit is slice 3's |
 | Remote | https://github.com/Tarif205/Gatehouse — pushed, local and remote in step |
-| Tests | **43 passing** (11 slice 1, 9 slice 2, 8 slice 3, 8 identity, 7 architecture) |
+| Tests | **49 passing** (11 slice 1, 9 slice 2, 9 slice 3, 8 identity, 7 architecture, 5 ports) |
 | Typecheck | clean |
 | Deployed anywhere? | **No.** Nothing has ever been deployed. Verified in test only. |
 
@@ -83,19 +83,21 @@ pnpm install
 cp .env.example .env            # fill in the two dev values
 docker compose up -d            # PostgreSQL on 5433
 pnpm db:push && pnpm seed
-pnpm test                       # expect 43 passing; it loads .env itself
+pnpm test                       # expect 49 passing; it loads .env itself
 ```
 
 To run it by hand: `pnpm dev:helpdesk` (4001), `pnpm dev:runtime`, and if you need the
 access path `pnpm dev:access` (4102). Then `pnpm --filter @fixtures/dev-pass mint alice
 helpdesk`.
 
-> **Port warning (19 Dec).** 4555, chosen as the permanent dev port, now fails with
-> `EACCES`: Windows reserved 4490-4589 for Hyper-V. These ranges are assigned at boot and
-> move, so no fixed port is safe. Check with
-> `netsh interface ipv4 show excludedportrange protocol=tcp` and set `TOOL_RUNTIME_PORT`
-> to something outside every range. **The 4555 decision needs revisiting.** Tests are
-> unaffected: they call the handler directly and only the fixtures listen.
+> **Ports (settled 19 Dec).** The runtime is **8420**, the access path **8421**. `PORT`
+> overrides both, and each app prints the port it chose and where that came from. If a port
+> will not open, the app explains why and what to run next instead of failing with `EACCES`.
+>
+> This replaced 4555, which was agreed on 18 Dec and unusable by 19 Dec: Windows reserved
+> 4490-4589 for Hyper-V. Those blocks are assigned at boot and **move**, so treat any fixed
+> port as temporary. List them with
+> `netsh interface ipv4 show excludedportrange protocol=tcp`.
 
 Read in this order: `agent-ready-mcp-platform_documents/CLAUDE.md`, then
 `docs/01_Blueprint.md`, then `docs/05_Slice_Map.md`, then `development_process.md`.
@@ -135,11 +137,14 @@ Each needs the project owner. None can be decided by an agent.
 (CIMD). `03_Tech_Stack.md` §11 now states CIMD as a requirement for whichever provider is
 chosen. The runtime implements no client registration yet, so nothing is broken.
 
-**Open product question raised by slice 3:** `tools/list` shows every live tool, including
-ones this customer may not use; the call is then refused. Hiding them was tried and
-reverted — an unregistered tool is rejected by the SDK before our checks run, so the
-attempt gets no clear refusal and **no action record**. Auditability was judged more
-important than a tidy list. The owner should confirm that trade-off.
+**Settled 19 Dec — `tools/list` does both.** The list is filtered to what the customer may
+use (blueprint C5), *and* a call to a tool missing from that list still reaches the five
+checks, so it is refused in words and written to an action record. The way this works
+matters if anyone touches it: **every live tool is registered** with the SDK (that is what
+keeps `tools/call` arriving at our handler) and the SDK's own `tools/list` handler is then
+**replaced** with ours. Not registering a tool, or using the SDK's `enabled` flag, both make
+the SDK answer `tools/call` itself — "not found" or "disabled" — before our checks run, so
+the attempt leaves no trace. A test covers exactly that case.
 
 ---
 

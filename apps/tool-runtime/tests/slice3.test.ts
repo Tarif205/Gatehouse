@@ -168,7 +168,7 @@ describe("slice 3 - Sara sets who may use a tool", () => {
     expect((await hd.tickets()) as unknown[]).toHaveLength(1);
   });
 
-  it("4. OURS: removal still lists the tool, and refuses it with a record (a known trade-off)", async () => {
+  it("4. OURS: removal hides the tool from the list (C5)", async () => {
     const namesOf = (p: unknown) =>
       (((p as { result?: { tools?: { name: string }[] } })?.result?.tools ?? []) as { name: string }[]).map(
         (t) => t.name,
@@ -183,26 +183,44 @@ describe("slice 3 - Sara sets who may use a tool", () => {
       changedBy: "sara",
     });
 
-    // Hiding it was tried and reverted: an unregistered tool is rejected by the SDK before
-    // our checks run, so the attempt gets no clear refusal and no action record. Showing it
-    // and refusing it keeps the audit trail, which the blueprint requires. Whether the list
-    // should instead be filtered is an open product question, not a settled one.
     const after = (await listTools(rt.fetchHandler, { app: "helpdesk", pass: alicePass })).payload;
-    expect(namesOf(after)).toContain("create_ticket");
+    expect(namesOf(after)).not.toContain("create_ticket");
+    expect(namesOf(after)).toContain("list_my_tickets"); // her other access is untouched
+  });
+
+  it("4b. OURS: calling a tool that is NOT in her list is still refused AND recorded", async () => {
+    // The point of registering every tool while filtering the list: a client that calls a
+    // tool it cannot see must get our refusal and leave a trace, not a bare protocol error.
+    await sara.set("helpdesk", {
+      customerId: "alice",
+      toolName: "create_ticket",
+      allowed: false,
+      changedBy: "sara",
+    });
+    await hd.clearLog();
 
     const res = await callTool(rt.fetchHandler, {
       app: "helpdesk",
       pass: alicePass,
-      tool: "create_ticket",
-      args: { title: "Listed but refused", description: "x" },
+      tool: "create_ticket", // hidden from her list, called anyway
+      args: { title: "Hidden", description: "x" },
     });
+
+    // A refusal in words, not "tool not found".
     expect(isError(res.payload)).toBe(true);
     expect(shown(res.payload)).toMatch(/do not have permission/i);
+    expect(res.raw).not.toMatch(/not found|disabled/i);
 
+    // The app was never called, and the attempt is written down with all five checks.
+    expect(await hd.requests()).toHaveLength(0);
     const rows = await rt.sql`
-      select outcome, app_called from action_record
+      select outcome, app_called, checks from action_record
       where tool_name = 'create_ticket' order by created_at desc limit 1`;
-    expect(rows[0]).toMatchObject({ outcome: "refused", app_called: false });
+    const row = rows[0] as { outcome: string; app_called: boolean; checks: unknown };
+    expect(row.outcome).toBe("refused");
+    expect(row.app_called).toBe(false);
+    const checks = row.checks as { check: string; passed: boolean }[];
+    expect(checks.find((c) => c.check === "customer_allowed")?.passed).toBe(false);
   });
 
   it("5. OURS: every change is written down - who, what, from what, and why", async () => {
