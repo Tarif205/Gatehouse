@@ -182,7 +182,7 @@ export function listen(port: number, fetchHandler: (r: Request) => Promise<Respo
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { fetchHandler } = createRuntime();
-  listen(Number(process.env.TOOL_RUNTIME_PORT ?? 8080), fetchHandler);
+  listen(Number(process.env.TOOL_RUNTIME_PORT ?? 4555), fetchHandler);
 }
 
 export { randomUUID };

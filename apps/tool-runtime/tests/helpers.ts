@@ -59,7 +59,7 @@ export async function callTool(
   fetchHandler: (r: Request) => Promise<Response>,
   opts: { app: string; pass?: string; tool: string; args: Record<string, unknown> },
 ) {
-  const req = new Request(`http://localhost:8080/${opts.app}`, {
+  const req = new Request(`http://localhost:4555/${opts.app}`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -89,7 +89,7 @@ export async function listTools(
   fetchHandler: (r: Request) => Promise<Response>,
   opts: { app: string; pass: string },
 ) {
-  const req = new Request(`http://localhost:8080/${opts.app}`, {
+  const req = new Request(`http://localhost:4555/${opts.app}`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
