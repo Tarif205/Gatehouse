@@ -2,12 +2,13 @@
  * Slice 1 acceptance criteria (slice map section 4).
  * Each test fails if the feature is absent - "no feature, no bug".
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
 import type { ChildProcess } from "node:child_process";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mintPass } from "../../../fixtures/dev-pass/src/mint.js";
 import { push } from "../src/db/push.js";
 import { seed } from "../src/db/seed-helpdesk.js";
-import { APP_KEY, HELPDESK_PORT, callTool, hd, listTools, runtime, startHelpDesk } from "./helpers.js";
+import { APP_KEY, callTool, HELPDESK_PORT, hd, listTools, runtime, startHelpDesk } from "./helpers.js";
 
 let helpdesk: ChildProcess;
 let rt: ReturnType<typeof runtime>;
@@ -173,8 +174,18 @@ describe("slice 1 - Alice creates a ticket as herself", () => {
   });
 
   it("6. writes an action record with all five check results for every attempt", async () => {
-    await callTool(rt.fetchHandler, { app: "helpdesk", pass: alice, tool: "create_ticket", args: { title: "A" } });
-    await callTool(rt.fetchHandler, { app: "helpdesk", pass: bob, tool: "create_ticket", args: { title: "B" } });
+    await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: alice,
+      tool: "create_ticket",
+      args: { title: "A" },
+    });
+    await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: bob,
+      tool: "create_ticket",
+      args: { title: "B" },
+    });
 
     const rows = await actions();
     expect(rows).toHaveLength(2);
@@ -195,9 +206,24 @@ describe("slice 1 - Alice creates a ticket as herself", () => {
   });
 
   it("7. HelpDesk's own tickets and our action records agree", async () => {
-    await callTool(rt.fetchHandler, { app: "helpdesk", pass: alice, tool: "create_ticket", args: { title: "One" } });
-    await callTool(rt.fetchHandler, { app: "helpdesk", pass: alice, tool: "create_ticket", args: { title: "Two" } });
-    await callTool(rt.fetchHandler, { app: "helpdesk", pass: bob, tool: "create_ticket", args: { title: "No" } });
+    await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: alice,
+      tool: "create_ticket",
+      args: { title: "One" },
+    });
+    await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: alice,
+      tool: "create_ticket",
+      args: { title: "Two" },
+    });
+    await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: bob,
+      tool: "create_ticket",
+      args: { title: "No" },
+    });
 
     const tickets = (await hd.tickets()) as unknown[];
     const rows = await actions();
@@ -210,7 +236,12 @@ describe("slice 1 - Alice creates a ticket as herself", () => {
   });
 
   it("8. access removed takes effect on the very next request (F3)", async () => {
-    await callTool(rt.fetchHandler, { app: "helpdesk", pass: alice, tool: "create_ticket", args: { title: "Before" } });
+    await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: alice,
+      tool: "create_ticket",
+      args: { title: "Before" },
+    });
     expect(await hd.tickets()).toHaveLength(1);
 
     await rt.sql`UPDATE access_setting SET allowed=false WHERE customer_id='alice' AND tool_name='create_ticket'`;

@@ -21,7 +21,9 @@ export const versions = pgTable(
   "version",
   {
     id: text("id").primaryKey(),
-    projectSlug: text("project_slug").notNull().references(() => projects.slug),
+    projectSlug: text("project_slug")
+      .notNull()
+      .references(() => projects.slug),
     number: integer("number").notNull(),
     status: text("status", { enum: ["draft", "live", "old"] }).notNull(),
     publishedAt: timestamp("published_at"),
@@ -34,13 +36,19 @@ export const capabilityRecords = pgTable(
   "capability_record",
   {
     id: text("id").primaryKey(),
-    projectSlug: text("project_slug").notNull().references(() => projects.slug),
-    versionId: text("version_id").notNull().references(() => versions.id),
+    projectSlug: text("project_slug")
+      .notNull()
+      .references(() => projects.slug),
+    versionId: text("version_id")
+      .notNull()
+      .references(() => versions.id),
     toolName: text("tool_name").notNull(),
     description: text("description").notNull(),
     inputSchema: jsonb("input_schema").notNull(),
     /** Phase 2 (blueprint 16.4). Default http keeps every existing record valid. */
-    connectionType: text("connection_type", { enum: ["http", "adapter"] }).notNull().default("http"),
+    connectionType: text("connection_type", { enum: ["http", "adapter"] })
+      .notNull()
+      .default("http"),
     apiMethod: text("api_method", { enum: ["GET", "POST", "PATCH", "PUT", "DELETE"] }).notNull(),
     apiPath: text("api_path").notNull(),
     identityMechanism: jsonb("identity_mechanism").notNull(),
@@ -57,7 +65,9 @@ export const accessSettings = pgTable(
   "access_setting",
   {
     id: text("id").primaryKey(),
-    versionId: text("version_id").notNull().references(() => versions.id),
+    versionId: text("version_id")
+      .notNull()
+      .references(() => versions.id),
     customerId: text("customer_id").notNull(),
     toolName: text("tool_name").notNull(),
     allowed: boolean("allowed").notNull(),

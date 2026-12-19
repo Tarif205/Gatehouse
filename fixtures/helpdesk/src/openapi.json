@@ -24,7 +24,11 @@
         },
         "responses": { "201": { "description": "Created" } }
       },
-      "get": { "operationId": "listMyTickets", "summary": "List my tickets", "responses": { "200": { "description": "OK" } } }
+      "get": {
+        "operationId": "listMyTickets",
+        "summary": "List my tickets",
+        "responses": { "200": { "description": "OK" } }
+      }
     }
   }
 }

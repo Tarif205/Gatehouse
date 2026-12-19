@@ -51,10 +51,9 @@ describe("the runtime is service-agnostic", () => {
 
 describe("dev-only fixtures never become product", () => {
   it("nothing in apps/ or packages/ imports a fixture", () => {
-    const productFiles = [
-      ...filesUnder(join(REPO, "apps")),
-      ...filesUnder(join(REPO, "packages")),
-    ].filter((f) => !f.includes("tests"));
+    const productFiles = [...filesUnder(join(REPO, "apps")), ...filesUnder(join(REPO, "packages"))].filter(
+      (f) => !f.includes("tests"),
+    );
 
     for (const file of productFiles) {
       const text = readFileSync(file, "utf8");
