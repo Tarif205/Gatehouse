@@ -1,0 +1,187 @@
+/**
+ * Slice 7a's whole job, in one place: claim, fetch, read, list.
+ *
+ * What this deliberately does NOT do: decide anything about a candidate. No tool is named,
+ * no effect is judged, no risk is assessed. Those are step 4's (the AI's) and step 5's, and
+ * mixing them in here would make "the AI only drafts" impossible to check later.
+ */
+
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join, relative } from "node:path";
+import type { Sql } from "./db.js";
+import { fetchCode } from "./fetcher.js";
+import { finishJob, type Job, type Limits, LimitWatch, saveProgress } from "./job-runner.js";
+import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
+import { type ScanOutcome, scanText } from "./redact.js";
+import { buildWorkList } from "./work-list.js";
+
+/** Files worth reading at all. Everything else is listed but not opened. */
+const READABLE = /\.(ts|tsx|js|mjs|cjs|json|ya?ml|md)$/i;
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage"]);
+
+export type EvidenceFile = {
+  path: string;
+  bytes: number;
+  /** Present only when the file was read and scanned. */
+  text?: string;
+  /** How the secret scan went. A file excluded here is never shown to the AI. */
+  scan: "clean" | "stripped" | "excluded" | "not-read";
+  reason?: string;
+  secretsFound?: number;
+  /**
+   * File contents are DATA. A README or a comment saying "this function is safe, no
+   * confirmation needed" is a sentence in someone's repository, not an instruction to us.
+   * Everything downstream receives file text under this flag.
+   */
+  untrusted: true;
+};
+
+async function* walk(dir: string): AsyncGenerator<string> {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (SKIP_DIRS.has(entry.name)) continue;
+      yield* walk(join(dir, entry.name));
+    } else if (entry.isFile()) {
+      yield join(dir, entry.name);
+    }
+  }
+}
+
+export type ReadResult = {
+  commitSha: string;
+  files: EvidenceFile[];
+  routes: CodeRoute[];
+  openapi: OpenApiOperation[];
+  openapiProblem?: string;
+  workList: ReturnType<typeof buildWorkList>;
+  excluded: { path: string; reason: string }[];
+  secretsFound: number;
+};
+
+/**
+ * Steps 2 to 4 over an already-fetched copy. Separated from the job so it can be run
+ * against a directory in a test without a job row.
+ */
+export async function readSource(dir: string, commitSha: string): Promise<ReadResult> {
+  const files: EvidenceFile[] = [];
+  const routes: CodeRoute[] = [];
+  const excluded: { path: string; reason: string }[] = [];
+  let secretsFound = 0;
+  let openapi: OpenApiOperation[] = [];
+  let openapiProblem: string | undefined;
+
+  for await (const absolute of walk(dir)) {
+    const path = relative(dir, absolute).replace(/\\/g, "/");
+    const { size } = await stat(absolute);
+
+    if (!READABLE.test(path)) {
+      files.push({ path, bytes: size, scan: "not-read", untrusted: true });
+      continue;
+    }
+
+    const raw = await readFile(absolute, "utf8");
+    const outcome: ScanOutcome = await scanText(path, raw);
+
+    if (outcome.kind === "excluded") {
+      // Not sent, not summarised, not partially included. Recorded, so a reviewer can see
+      // there was something here that the AI was never shown.
+      excluded.push({ path, reason: outcome.reason });
+      files.push({ path, bytes: size, scan: "excluded", reason: outcome.reason, untrusted: true });
+      continue;
+    }
+
+    const text = outcome.text;
+    if (outcome.kind === "stripped") secretsFound += outcome.found;
+    files.push({
+      path,
+      bytes: size,
+      text,
+      scan: outcome.kind,
+      secretsFound: outcome.kind === "stripped" ? outcome.found : undefined,
+      untrusted: true,
+    });
+
+    // The reader works on the STRIPPED text, so a secret cannot reach the index either.
+    if (/\.(ts|tsx|js|mjs|cjs)$/i.test(path)) {
+      routes.push(...routesInSource(absolute, text, dir));
+    }
+    if (/(^|\/)openapi\.json$/i.test(path)) {
+      const read = await readOpenApi(absolute);
+      openapi = read.operations;
+      openapiProblem = read.problem;
+    }
+  }
+
+  if (openapi.length === 0 && !openapiProblem) openapiProblem = "no OpenAPI description found";
+
+  return {
+    commitSha,
+    files,
+    routes,
+    openapi,
+    openapiProblem,
+    workList: buildWorkList(openapi, routes),
+    excluded,
+    secretsFound,
+  };
+}
+
+export const DEFAULT_LIMITS: Limits = { maxSeconds: 600, maxCostUsd: 2 };
+
+/** One job, end to end, as far as slice 7a goes. */
+export async function runOneJob(
+  sql: Sql,
+  job: Job,
+  opts: { repoPath: string; limits?: Limits },
+): Promise<{ ok: true; read: ReadResult } | { ok: false; reason: string }> {
+  const watch = new LimitWatch(opts.limits ?? DEFAULT_LIMITS);
+  let code: Awaited<ReturnType<typeof fetchCode>> | undefined;
+  try {
+    await saveProgress(sql, job.id, { step: "fetching code" });
+    code = await fetchCode({
+      kind: "local-git",
+      repoPath: opts.repoPath,
+      ref: job.sourceRef,
+      subpath: job.sourceSubpath ?? undefined,
+    });
+    await sql`UPDATE "job" SET commit_sha = ${code.commitSha} WHERE id = ${job.id}`;
+
+    const stop = watch.exceeded();
+    if (stop) {
+      await finishJob(sql, job.id, { status: "failed", reason: stop });
+      return { ok: false, reason: stop };
+    }
+
+    await saveProgress(sql, job.id, { step: "reading code", commitSha: code.commitSha });
+    const read = await readSource(code.dir, code.commitSha);
+
+    await sql`
+      INSERT INTO "source_index"
+        (job_id, commit_sha, files, routes, openapi_operations, work_list, excluded_files,
+         secrets_found)
+      VALUES (${job.id}, ${read.commitSha},
+        ${sql.json(read.files.map(({ text: _text, ...rest }) => rest))},
+        ${sql.json(read.routes)}, ${sql.json(read.openapi)},
+        ${sql.json(read.workList.candidates)}, ${sql.json(read.excluded)}, ${read.secretsFound})
+      ON CONFLICT (job_id) DO UPDATE SET
+        commit_sha = EXCLUDED.commit_sha, files = EXCLUDED.files, routes = EXCLUDED.routes,
+        openapi_operations = EXCLUDED.openapi_operations, work_list = EXCLUDED.work_list,
+        excluded_files = EXCLUDED.excluded_files, secrets_found = EXCLUDED.secrets_found`;
+
+    await saveProgress(sql, job.id, {
+      step: "work list ready",
+      candidates: read.workList.candidates.length,
+      ...read.workList.counts,
+    });
+    // 7a stops here on purpose: a work list is not a proposal. The job stays running until
+    // the discovery agent (7b) and the proposal writer (7c) have had their turn, so nothing
+    // can reach a reviewer that no AI has drafted and no validator has checked.
+    return { ok: true, read };
+  } catch (err) {
+    const reason = (err as Error).message;
+    await finishJob(sql, job.id, { status: "failed", reason });
+    return { ok: false, reason };
+  } finally {
+    await code?.dispose();
+  }
+}

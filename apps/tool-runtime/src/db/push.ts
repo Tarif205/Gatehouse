@@ -120,6 +120,40 @@ CREATE TABLE IF NOT EXISTS "confirmation_used" (
   "tool_name" text NOT NULL,
   "used_at" timestamp NOT NULL DEFAULT now()
 );
+
+-- Slice 7a: the analysis worker. Added, never by editing the statements above.
+CREATE TABLE IF NOT EXISTS "job" (
+  "id" text PRIMARY KEY,
+  "number" integer NOT NULL,
+  "project_slug" text NOT NULL REFERENCES "project"("slug"),
+  "source_kind" text NOT NULL,
+  "source_ref" text NOT NULL,
+  "source_subpath" text,
+  "commit_sha" text,
+  "policies" jsonb NOT NULL,
+  "status" text NOT NULL,
+  "progress" jsonb,
+  "failure_reason" text,
+  "requested_by" text NOT NULL,
+  "claimed_by" text,
+  "claimed_at" timestamp,
+  "created_at" timestamp NOT NULL DEFAULT now(),
+  "finished_at" timestamp
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "job_number_idx" ON "job" ("project_slug","number");
+CREATE INDEX IF NOT EXISTS "job_claimable_idx" ON "job" ("status","created_at");
+-- One index of what the reader found, per job. Replaced wholesale when a job re-runs.
+CREATE TABLE IF NOT EXISTS "source_index" (
+  "job_id" text PRIMARY KEY REFERENCES "job"("id") ON DELETE CASCADE,
+  "commit_sha" text NOT NULL,
+  "files" jsonb NOT NULL,
+  "routes" jsonb NOT NULL,
+  "openapi_operations" jsonb NOT NULL,
+  "work_list" jsonb NOT NULL,
+  "excluded_files" jsonb NOT NULL,
+  "secrets_found" integer NOT NULL DEFAULT 0,
+  "created_at" timestamp NOT NULL DEFAULT now()
+);
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

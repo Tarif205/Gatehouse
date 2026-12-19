@@ -11,7 +11,7 @@ customers use through AI assistants, under each customer's own identity.
 The platform is **service-agnostic**. What differs per app is data in a *capability record*,
 never code: one shared tool runtime serves support desks, shops, CRMs and ERPs alike.
 
-**Status:** architecture complete; **slices 1-6 built and verified**. See
+**Status:** architecture complete; **slices 1-6 and 7a built and verified**. See
 [docs/05_Slice_Map.md](agent-ready-mcp-platform_documents/docs/05_Slice_Map.md) for build order.
 
 ---
@@ -108,8 +108,9 @@ Each app prints the port it chose **and where that came from** on startup.
 pnpm test
 ```
 
-90 tests: **78 acceptance** (the observable outcomes of slices 1-6 and of the identity
-work), **7 architecture** and **5 covering port selection and its error messages**. The architecture tests check the things that are easy to lose
+111 tests: **93 acceptance** (the observable outcomes of slices 1-6, 7a and of the
+identity work), **13 architecture** (7 for the tool runtime, 6 for the analysis worker) and
+**5 covering port selection and its error messages**. The architecture tests check the things that are easy to lose
 quietly — that the runtime contains no domain words, names no tool, never imports a
 fixture, and that dev-only surfaces refuse to run unguarded.
 
@@ -148,6 +149,20 @@ knowing about, because all four were green and looked like evidence:
 The first two were found by re-reading a passing test; the last two only by mutation
 checking. Nine mutants were tried and all nine turned a test red — but the first run of
 them left two surviving, which is what exposed those tests.
+
+Slice 7a was checked the same way, with twelve mutants. The first run left three alive, and
+each one was a test of mine that proved less than it claimed:
+
+- "The copy does not touch the developer's staged work" extracted `HEAD`, so the content
+  staged was identical to `HEAD` and the damage was invisible. It now extracts `HEAD~1`.
+- "A scanner that fails is not a scanner that found nothing" had no test at all, because
+  secretlint does not fail on demand. The scanner is now injectable so a test can make it
+  throw.
+- **A comment in the code was simply wrong.** It said `SKIP LOCKED` is what stops two
+  workers claiming one job. Deleting `SKIP LOCKED` left every test green, which is how the
+  error surfaced: the row lock plus `status = 'submitted'` is what makes it safe, and
+  `SKIP LOCKED` only stops a second worker *waiting*. Both the comment and the test are
+  corrected, and the test now holds a real lock open rather than hoping two calls contend.
 
 ---
 

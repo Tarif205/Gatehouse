@@ -7,7 +7,8 @@
     "dev:runtime": "pnpm --filter @apps/tool-runtime dev",
     "db:push": "pnpm --filter @apps/tool-runtime db:push",
     "seed": "pnpm --filter @apps/tool-runtime seed",
-    "test": "pnpm --filter @apps/tool-runtime test",
+    "test": "pnpm --filter @apps/tool-runtime test && pnpm --filter @apps/analysis-worker test",
+    "test:worker": "pnpm --filter @apps/analysis-worker test",
     "check": "biome check .",
     "dev:access": "pnpm --filter @apps/request-handler dev"
   },

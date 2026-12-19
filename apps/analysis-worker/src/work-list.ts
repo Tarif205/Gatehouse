@@ -1,0 +1,77 @@
+/**
+ * Step 4: one list of candidate operations, from the OpenAPI description AND the code.
+ *
+ * The union matters more than it looks. HelpDesk's own description documents two of its
+ * four operations: `POST /tickets/close` and `GET /tickets/{id}` exist only in the code -
+ * and the second is the planted ownership gap. A worker that trusted the description would
+ * miss a third of the app and all of the risk. Most real specifications lag their code the
+ * same way, so this is the normal case, not a contrived one.
+ *
+ * Operations found only in the code are marked `notInOpenApi`, so the developer can see
+ * that our description of their app is wider than their own.
+ */
+
+import type { CodeRoute, OpenApiOperation } from "./reader.js";
+
+export type Candidate = {
+  method: string;
+  path: string;
+  /** In the OpenAPI description, in the code, or both. */
+  foundIn: "openapi" | "code" | "both";
+  /** True when the description does not mention it: shown to the developer as a flag. */
+  notInOpenApi: boolean;
+  operationId?: string;
+  summary?: string;
+  /** Where in the code it was found, when it was. */
+  evidence?: { file: string; line: number; rawPath: string };
+};
+
+const key = (method: string, path: string) => `${method.toUpperCase()} ${path}`;
+
+export function buildWorkList(
+  openapi: OpenApiOperation[],
+  routes: CodeRoute[],
+): { candidates: Candidate[]; counts: { openapiOnly: number; codeOnly: number; both: number } } {
+  const byKey = new Map<string, Candidate>();
+
+  for (const op of openapi) {
+    byKey.set(key(op.method, op.path), {
+      method: op.method.toUpperCase(),
+      path: op.path,
+      foundIn: "openapi",
+      notInOpenApi: false,
+      operationId: op.operationId,
+      summary: op.summary,
+    });
+  }
+
+  for (const r of routes) {
+    const k = key(r.method, r.path);
+    const existing = byKey.get(k);
+    const evidence = { file: r.file, line: r.line, rawPath: r.rawPath };
+    if (existing) {
+      existing.foundIn = "both";
+      existing.evidence = evidence;
+    } else {
+      byKey.set(k, {
+        method: r.method,
+        path: r.path,
+        foundIn: "code",
+        notInOpenApi: true,
+        evidence,
+      });
+    }
+  }
+
+  const candidates = [...byKey.values()].sort((a, b) =>
+    key(a.method, a.path).localeCompare(key(b.method, b.path)),
+  );
+  return {
+    candidates,
+    counts: {
+      openapiOnly: candidates.filter((c) => c.foundIn === "openapi").length,
+      codeOnly: candidates.filter((c) => c.foundIn === "code").length,
+      both: candidates.filter((c) => c.foundIn === "both").length,
+    },
+  };
+}
