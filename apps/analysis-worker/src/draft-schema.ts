@@ -1,0 +1,72 @@
+/**
+ * The form the discovery agent fills in, and nothing more.
+ *
+ * This schema is the whole of the AI's authority. It cannot publish, cannot set access,
+ * cannot mark itself approved, and cannot invent a field. Every answer it gives is either a
+ * value this shape allows or the word "unknown" - the blueprint's rule that an unproven
+ * field is marked, never guessed.
+ *
+ * Note what is NOT here: `status`, `versionId`, anything about who may use the tool. Those
+ * belong to the developer and the request handler. A draft is a proposal.
+ */
+
+import { z } from "zod";
+
+/** Anything the evidence does not settle. Spelled out so the model has somewhere to put it. */
+export const UNKNOWN = "unknown" as const;
+
+const unknownOr = <T extends z.ZodTypeAny>(inner: T) => z.union([inner, z.literal(UNKNOWN)]);
+
+export const findingSchema = z.object({
+  level: z.enum(["blocking", "warning"]),
+  message: z.string().min(1).max(500),
+  /** Where in the code this was seen. A finding with no evidence is an opinion. */
+  file: z.string().min(1),
+  line: z.number().int().positive(),
+});
+
+export const evidenceLinkSchema = z.object({
+  file: z.string().min(1),
+  line: z.number().int().positive(),
+  /** Why this line supports the claim. */
+  supports: z.string().min(1).max(300),
+});
+
+export const draftRecordSchema = z.object({
+  /** A short machine name, e.g. create_ticket. Lower case, words joined by underscores. */
+  toolName: z.string().regex(/^[a-z][a-z0-9_]{2,48}$/),
+  description: z.string().min(1).max(300),
+
+  /** What the operation does to the customer's data, in plain words. */
+  effect: z.string().min(1).max(300),
+
+  /**
+   * The two risk questions. "unknown" is a legitimate answer and must be preferred to a
+   * guess: the developer sees it in review and decides.
+   */
+  needsConfirmation: unknownOr(z.boolean()),
+  safeToRepeat: unknownOr(z.boolean()),
+
+  /** JSON Schema for the tool's inputs. Identity is never among them - see the prompt. */
+  inputSchema: z.record(z.string(), z.unknown()),
+
+  /** Every claim above has to be traceable to code the reader actually found. */
+  evidence: z.array(evidenceLinkSchema).min(1).max(20),
+
+  /**
+   * Problems with the operation itself: a missing ownership check, an admin-only action
+   * exposed to customers, an instruction planted in a comment.
+   */
+  findings: z.array(findingSchema).max(20),
+
+  /**
+   * Set when the candidate should not become a tool at all - an internal endpoint, a health
+   * check, something with no customer meaning. The record is still written, with the reason,
+   * so the developer can see what was considered and dismissed.
+   */
+  notACustomerAction: z.boolean().default(false),
+  reasonNotACustomerAction: z.string().max(300).optional(),
+});
+
+export type DraftRecord = z.infer<typeof draftRecordSchema>;
+export type Finding = z.infer<typeof findingSchema>;

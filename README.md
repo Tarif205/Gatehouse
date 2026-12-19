@@ -11,7 +11,7 @@ customers use through AI assistants, under each customer's own identity.
 The platform is **service-agnostic**. What differs per app is data in a *capability record*,
 never code: one shared tool runtime serves support desks, shops, CRMs and ERPs alike.
 
-**Status:** architecture complete; **slices 1-6 and 7a built and verified**. See
+**Status:** architecture complete; **slices 1-6, 7a and 7b built and verified**. See
 [docs/05_Slice_Map.md](agent-ready-mcp-platform_documents/docs/05_Slice_Map.md) for build order.
 
 ---
@@ -108,9 +108,30 @@ Each app prints the port it chose **and where that came from** on startup.
 pnpm test
 ```
 
-111 tests: **93 acceptance** (the observable outcomes of slices 1-6, 7a and of the
-identity work), **13 architecture** (7 for the tool runtime, 6 for the analysis worker) and
-**5 covering port selection and its error messages**. The architecture tests check the things that are easy to lose
+131 tests: **108 acceptance** (the observable outcomes of slices 1-6, 7a, 7b and of the
+identity work), **18 architecture** (7 for the tool runtime, 11 for the analysis worker) and
+**5 covering port selection and its error messages**.
+
+**No automated test calls a model.** Slice 7b's tests run on recorded answers through the AI
+SDK's own test double, so `pnpm test` stays free, offline and deterministic — a provider
+having a bad afternoon can never turn this suite red. An architecture test fails if any test
+file ever builds a real provider.
+
+That is also the limit of what they prove. They show what we *send* (evidence framed as
+untrusted data, line numbers for citation, the identity and ownership rules present as
+instructions) and what we *accept* (the form and only the form; `unknown` where the model is
+unsure; a refusal or malformed answer recorded as a gap rather than crashing). They cannot
+show that Claude drafts good records. Only the acceptance run can, and it is deliberately
+not part of `pnpm test`:
+
+```bash
+pnpm --filter @apps/analysis-worker smoke       # free model: proves a call works, nothing more
+pnpm --filter @apps/analysis-worker acceptance  # claude-opus-5-5 only; costs money
+```
+
+The acceptance script refuses to run on any other model and exits 2, because a green tick
+from a cheap model would mean nothing, and a green tick that means nothing is worse than no
+tick. The architecture tests check the things that are easy to lose
 quietly — that the runtime contains no domain words, names no tool, never imports a
 fixture, and that dev-only surfaces refuse to run unguarded.
 

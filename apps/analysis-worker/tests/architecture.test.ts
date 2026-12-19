@@ -61,14 +61,82 @@ describe("analysis worker - architecture", () => {
     expect(code).not.toMatch(/AKIA|ghp_|sk-ant|BEGIN [A-Z]* ?PRIVATE KEY/);
   });
 
-  it("5. the worker names no tool and judges no risk - that is not its job in 7a", async () => {
+  it("5. the FIXED steps name no tool and judge no risk", async () => {
+    // Scope note: in 7a this covered every file, because nothing produced records yet. The
+    // discovery agent now drafts needsConfirmation and safeToRepeat - that is its job, and
+    // the developer still decides. What must stay true is that the fixed steps around it do
+    // not quietly form their own opinion; a heuristic in the reader would make "the AI
+    // drafts, fixed code checks" impossible to tell apart from "our regex guessed".
+    const FIXED = [
+      "analyse.ts",
+      "fetcher.ts",
+      "job-runner.ts",
+      "reader.ts",
+      "redact.ts",
+      "work-list.ts",
+      "db.ts",
+    ];
     for (const { file, text } of await sources()) {
+      if (!FIXED.includes(file)) continue;
       const code = stripComments(text);
-      // 7a produces candidates and evidence. Deciding what a candidate MEANS belongs to the
-      // discovery agent and the validator; a shortcut here would make "the AI only drafts"
-      // unverifiable later.
       expect(code, `${file} decides confirmation`).not.toMatch(/needsConfirmation\s*[:=]/);
       expect(code, `${file} decides repeatability`).not.toMatch(/safeToRepeat\s*[:=]/);
+    }
+  });
+
+  it("6b. the AI is given no tool at all - it only fills in a form", async () => {
+    const agent = await readFile(join(SRC, "discovery-agent.ts"), "utf8");
+    const code = stripComments(agent);
+    // The blueprint's hardest rule about the AI: it drafts, it does not act. The way that
+    // stays true is that no tool is ever passed, so there is nothing for it to call.
+    expect(code).not.toMatch(/\btools\s*:/);
+    expect(code).not.toMatch(/toolChoice|tool_choice|toolRunner|ToolLoopAgent/);
+    // generateObject returns one object against one schema. generateText with tools would
+    // be a different product.
+    expect(code).toMatch(/generateObject/);
+    expect(code).not.toMatch(/\bgenerateText\b|\bstreamText\b/);
+  });
+
+  it("6c. the agent cannot reach the database, the vault or the network itself", async () => {
+    const agent = await readFile(join(SRC, "discovery-agent.ts"), "utf8");
+    const code = stripComments(agent);
+    // Blueprint 6.2, "tools it never has". Its only outbound call is to the model provider,
+    // which the AI SDK makes on its behalf.
+    expect(code).not.toMatch(/from "\.\/db\.js"|postgres|drizzle/);
+    expect(code).not.toMatch(/\bfetch\s*\(|undici|node:https?/);
+    expect(code).not.toMatch(/readFile|writeFile|node:fs/);
+  });
+
+  it("6d. only one place chooses a provider, and the acceptance model is fixed in code", async () => {
+    const files = await sources();
+    const choosers = files.filter(
+      (f) => f.file !== "model.ts" && /createAnthropic|createGroq|createOllama/.test(stripComments(f.text)),
+    );
+    // A provider built anywhere else makes "which model drafted this" unanswerable.
+    expect(choosers.map((f) => f.file)).toEqual([]);
+
+    const model = await readFile(join(SRC, "model.ts"), "utf8");
+    // Named in code, not read from the environment: a misconfigured .env must not be able to
+    // quietly downgrade the one run that is meant to be evidence.
+    expect(model).toMatch(/ACCEPTANCE_MODEL = "claude-opus-5-5"/);
+
+    const acceptance = await readFile(join(SRC, "acceptance-run.ts"), "utf8");
+    expect(acceptance).toMatch(/ACCEPTANCE_MODEL/);
+    expect(acceptance).toMatch(/process\.exit\(2\)/);
+  });
+
+  it("6e. no automated test reaches a real provider", async () => {
+    // This file is excluded: it NAMES those functions in order to forbid them, and matching
+    // its own text would be a false positive that teaches us to loosen the check.
+    const names = (await readdir(join(SRC, "..", "tests")))
+      .filter((n) => n.endsWith(".test.ts"))
+      .filter((n) => n !== "architecture.test.ts");
+    for (const name of names) {
+      const text = stripComments(await readFile(join(SRC, "..", "tests", name), "utf8"));
+      // `pnpm test` must stay free, offline and deterministic. A test that calls a provider
+      // costs money per run and goes red when someone else has a bad afternoon.
+      expect(text, `${name} builds a real provider`).not.toMatch(/createAnthropic|createGroq|createOllama/);
+      expect(text, `${name} reads a real key`).not.toMatch(/ANTHROPIC_API_KEY:\s*process\.env/);
     }
   });
 

@@ -5,17 +5,25 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "smoke": "tsx --env-file-if-exists=../../.env src/smoke-test.ts",
+    "acceptance": "tsx --env-file-if-exists=../../.env src/acceptance-run.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.125",
+    "@ai-sdk/groq": "^4.0.99",
+    "@ai-sdk/provider": "^4.0.43",
     "@packages/shared": "workspace:*",
     "@secretlint/core": "^14.1.0",
     "@secretlint/secretlint-rule-aws": "^13.1.0",
     "@secretlint/secretlint-rule-preset-recommend": "^13.1.0",
     "@secretlint/secretlint-rule-privatekey": "^13.1.0",
+    "ai": "^7.1.14",
     "drizzle-orm": "^0.44.0",
+    "ollama-ai-provider-v2": "^4.1.0",
     "postgres": "^3.4.5",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "vitest": "^3.2.7"
