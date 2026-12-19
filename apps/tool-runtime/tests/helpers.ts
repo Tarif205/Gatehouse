@@ -181,6 +181,72 @@ export function runtime() {
   return { db, sql, fetchHandler, close };
 }
 
+/**
+ * A tools/call on the MODERN wire (protocol revision 2026-07-28).
+ *
+ * The older `callTool` below speaks the 2025 per-request dialect, on which the SDK will
+ * not let a server ask the client anything at all - so confirmation cannot be exercised
+ * there. This revision needs three headers that must agree with the body, and a `_meta`
+ * envelope whose client capabilities are REQUIRED. `elicitation: { create: {} }` is a
+ * client saying "I can put a question to the person"; leaving it out is a client that
+ * cannot, which is its own test.
+ */
+export async function callToolModern(
+  fetchHandler: (r: Request) => Promise<Response>,
+  opts: {
+    app: string;
+    pass: string;
+    tool: string;
+    args: Record<string, unknown>;
+    /** Omit to act as a client that cannot ask the user. */
+    canElicit?: boolean;
+    /** Answers to a previous round's elicitation, and the state it echoed back. */
+    inputResponses?: Record<string, unknown>;
+    requestState?: string;
+    requestId?: string;
+  },
+) {
+  const req = new Request(`http://localhost:8420/${opts.app}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${opts.pass}`,
+      // These three must match the body, or the SDK rejects the request outright.
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "tools/call",
+      "mcp-name": opts.tool,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: opts.tool,
+        arguments: opts.args,
+        ...(opts.inputResponses ? { inputResponses: opts.inputResponses } : {}),
+        ...(opts.requestState ? { requestState: opts.requestState } : {}),
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": { name: "test-client", version: "1.0.0" },
+          "io.modelcontextprotocol/clientCapabilities": opts.canElicit ? { elicitation: { create: {} } } : {},
+          ...(opts.requestId ? { "com.gatehouse/request-id": opts.requestId } : {}),
+        },
+      },
+    }),
+  });
+  const res = await fetchHandler(req);
+  const text = await res.text();
+  let payload: unknown = null;
+  if (text.startsWith("event:") || text.includes("data:")) {
+    const line = text.split("\n").find((l) => l.startsWith("data:"));
+    payload = line ? JSON.parse(line.slice(5).trim()) : null;
+  } else if (text) {
+    payload = JSON.parse(text);
+  }
+  return { status: res.status, payload: payload as Record<string, unknown> | null, raw: text };
+}
+
 /** One MCP tools/call over Streamable HTTP, as an assistant would send it. */
 export async function callTool(
   fetchHandler: (r: Request) => Promise<Response>,

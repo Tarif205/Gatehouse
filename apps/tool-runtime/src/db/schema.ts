@@ -131,3 +131,19 @@ export const actionRecords = pgTable("action_record", {
   result: jsonb("result"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+/**
+ * Confirmations that have already been spent (slice 6).
+ *
+ * The confirmation itself is HMAC-sealed and carries an expiry, so it cannot be forged or
+ * used late. Neither property stops the SAME confirmation being presented twice, which is
+ * what this table is for: the nonce is inserted the first time it is accepted, and the
+ * primary key refuses it afterwards.
+ */
+export const confirmationsUsed = pgTable("confirmation_used", {
+  nonce: text("nonce").primaryKey(),
+  projectSlug: text("project_slug").notNull(),
+  customerId: text("customer_id").notNull(),
+  toolName: text("tool_name").notNull(),
+  usedAt: timestamp("used_at").notNull().defaultNow(),
+});

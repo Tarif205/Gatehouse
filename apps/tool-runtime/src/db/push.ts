@@ -108,6 +108,18 @@ ALTER TABLE "version"
 -- where two versions of the same project are both live.
 CREATE UNIQUE INDEX IF NOT EXISTS "version_one_live_idx"
   ON "version" ("project_slug") WHERE "status" = 'live';
+
+-- Slice 6 (confirmation). Additive, same reason as above.
+-- One row per confirmation that has been SPENT. A confirmation is sealed and carries its
+-- own expiry, but sealing alone does not stop it being presented twice - so the nonce is
+-- recorded here the first time it is accepted and refused for ever after.
+CREATE TABLE IF NOT EXISTS "confirmation_used" (
+  "nonce" text PRIMARY KEY,
+  "project_slug" text NOT NULL,
+  "customer_id" text NOT NULL,
+  "tool_name" text NOT NULL,
+  "used_at" timestamp NOT NULL DEFAULT now()
+);
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

@@ -143,8 +143,14 @@ describe("slice 2 - Alice reads only her own tickets", () => {
     expect(JSON.stringify(await direct.json())).toContain("Alice confidential");
 
     // (b) No capability record names that path, so nothing published can reach it.
-    const paths = await rt.sql`SELECT api_path FROM capability_record WHERE project_slug='helpdesk'`;
-    expect(paths.map((p) => p.api_path)).toEqual(["/tickets", "/tickets"]);
+    // Asserted as "the gap's path is absent", not as a fixed list of paths: a list has to
+    // be edited every time a tool is added, and editing it to go green would quietly stop
+    // testing this.
+    const paths = (await rt.sql`SELECT api_path FROM capability_record WHERE project_slug='helpdesk'`).map(
+      (p) => String(p.api_path),
+    );
+    expect(paths.length).toBeGreaterThan(0);
+    expect(paths.some((path) => /\/tickets\/\d|\{id\}|:id/.test(path))).toBe(false);
 
     // (c) A tool call cannot smuggle a different path in: the path comes from the record.
     const attempt = await callTool(rt.fetchHandler, {
@@ -229,7 +235,7 @@ describe("slice 2 - Alice reads only her own tickets", () => {
   it("8. OURS: tools/list shows both tools, each described by its own record", async () => {
     const { payload } = await listTools(rt.fetchHandler, { app: "helpdesk", pass: alice });
     const tools = (payload as { result: { tools: { name: string; description: string }[] } }).result.tools;
-    expect(tools.map((t) => t.name).sort()).toEqual(["create_ticket", "list_my_tickets"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["close_my_ticket", "create_ticket", "list_my_tickets"]);
     expect(tools.find((t) => t.name === "list_my_tickets")?.description).toBe(
       "List the support tickets you own in HelpDesk.",
     );

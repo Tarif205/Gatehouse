@@ -11,7 +11,7 @@ customers use through AI assistants, under each customer's own identity.
 The platform is **service-agnostic**. What differs per app is data in a *capability record*,
 never code: one shared tool runtime serves support desks, shops, CRMs and ERPs alike.
 
-**Status:** architecture complete; **slices 1-5 built and verified**. See
+**Status:** architecture complete; **slices 1-6 built and verified**. See
 [docs/05_Slice_Map.md](agent-ready-mcp-platform_documents/docs/05_Slice_Map.md) for build order.
 
 ---
@@ -108,8 +108,8 @@ Each app prints the port it chose **and where that came from** on startup.
 pnpm test
 ```
 
-74 tests: **61 acceptance** (the observable outcomes of slices 1-3 and of the identity
-work), **7 architecture** and **6 covering port selection and its error messages**. The architecture tests check the things that are easy to lose
+90 tests: **78 acceptance** (the observable outcomes of slices 1-6 and of the identity
+work), **7 architecture** and **5 covering port selection and its error messages**. The architecture tests check the things that are easy to lose
 quietly — that the runtime contains no domain words, names no tool, never imports a
 fixture, and that dev-only surfaces refuse to run unguarded.
 
@@ -119,6 +119,35 @@ The acceptance tests are mutation-checked: every claim above was confirmed to tu
 red when the code behind it was broken on purpose — the access lookup, the identity guard,
 the production refusal, the access-change record, and reading access fresh on every call.
 A test that cannot fail proves nothing.
+
+Slice 6's confirmation rules were checked the same way. Nine mutants, all of which turned a
+test red: not recording the asking; untying the confirmation from the inputs; letting one
+action's confirmation work on another; not spending it; never expiring it; refusing a
+forged confirmation without recording it; treating an unverifiable confirmation as a first
+visit; dropping the binding to the customer; and satisfying check 5 without a confirmation
+at all.
+
+Four tests in this slice passed for the wrong reason before being fixed, which is worth
+knowing about, because all four were green and looked like evidence:
+
+- One tampered a sealed confirmation by replacing its last character with `A`, which did
+  nothing whenever the character was already `A` — so it was green at random.
+- The same test then asserted that the answer mentioned `requestState`. The re-ask carries
+  that word itself, so the assertion would have passed even if the forged confirmation had
+  been **accepted**. It now asserts that the action did not happen and that we asked again.
+- "Another customer cannot use Alice's confirmation" pointed Bob at *Alice's* ticket, which
+  HelpDesk refuses to let him close anyway, and the seed denies Bob the tool outright. Two
+  unrelated things were stopping him, so the test stayed green with our customer binding
+  removed. It now uses a ticket Bob owns, with his access granted for the length of the
+  test, leaving the binding as the only thing in his way.
+- "A confirmation for one action cannot be spent on another" could not be written at all
+  with a single risky tool in the fixture: there was no other action to present it on. The
+  test now creates a second risky tool for its own duration, and deleting the tool-name
+  check fails it.
+
+The first two were found by re-reading a passing test; the last two only by mutation
+checking. Nine mutants were tried and all nine turned a test red — but the first run of
+them left two surviving, which is what exposed those tests.
 
 ---
 

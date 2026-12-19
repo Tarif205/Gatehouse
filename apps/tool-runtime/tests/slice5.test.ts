@@ -77,6 +77,16 @@ const CREATE_TICKET_INPUTS = {
   additionalProperties: false,
 };
 
+/** close_my_ticket's real inputs, matching the seed. */
+const CLOSE_TICKET_INPUTS = {
+  type: "object",
+  properties: {
+    ticketId: { type: "integer", description: "Which of your tickets to close" },
+  },
+  required: ["ticketId"],
+  additionalProperties: false,
+};
+
 /**
  * Makes a draft version. The analysis worker, which is what will really produce drafts,
  * does not exist yet (slice 7), so the test writes the records the worker would propose.
@@ -112,7 +122,7 @@ async function makeDraft(number: number, tools: DraftTool[]): Promise<string> {
   return versionId;
 }
 
-/** Version 1's two tools, exactly as the seed wrote them. */
+/** Version 1's tools, exactly as the seed wrote them. */
 const V1_TOOLS: DraftTool[] = [
   {
     toolName: "create_ticket",
@@ -128,6 +138,15 @@ const V1_TOOLS: DraftTool[] = [
     apiPath: "/tickets",
     effect: "Reads only the signed-in customer's own tickets. Changes nothing.",
     safeToRepeat: true,
+  },
+  {
+    toolName: "close_my_ticket",
+    apiMethod: "POST",
+    apiPath: "/tickets/close",
+    effect: "Closes one of your HelpDesk tickets. This cannot be undone.",
+    safeToRepeat: false,
+    needsConfirmation: true,
+    inputSchema: CLOSE_TICKET_INPUTS,
   },
 ];
 
@@ -160,20 +179,23 @@ beforeEach(async () => {
 describe("slice 5 - publishing a version", () => {
   it("1. OURS: publishing changes the live tools at the SAME link", async () => {
     const before = await listTools(rt.fetchHandler, { app: "helpdesk", pass: alicePass });
-    expect(toolNames(before.payload)).toEqual(["create_ticket", "list_my_tickets"]);
+    expect(toolNames(before.payload)).toEqual(["close_my_ticket", "create_ticket", "list_my_tickets"]);
 
-    const v2 = await makeDraft(2, [...V1_TOOLS, { toolName: "close_my_ticket", apiPath: "/tickets/close" }]);
+    const v2 = await makeDraft(2, [
+      ...V1_TOOLS,
+      { toolName: "export_my_tickets", apiMethod: "GET", apiPath: "/tickets/export" },
+    ]);
     await sara.prepare("helpdesk", v2, "sara");
     const published = await sara.publish("helpdesk", v2, "sara");
     expect(published.status).toBe(200);
 
     // Same URL, same pass, different tools. Nothing was deployed or restarted.
     const after = await listTools(rt.fetchHandler, { app: "helpdesk", pass: alicePass });
-    expect(toolNames(after.payload)).toEqual(["create_ticket", "list_my_tickets"]);
-    // close_my_ticket is live but Alice has no access to it, so it is not in HER list.
+    expect(toolNames(after.payload)).toEqual(["close_my_ticket", "create_ticket", "list_my_tickets"]);
+    // export_my_tickets is live but Alice has no access to it, so it is not in HER list.
     const all = await rt.sql`
       select tool_name from capability_record where version_id = ${v2} order by tool_name`;
-    expect(all.map((r) => (r as { tool_name: string }).tool_name)).toContain("close_my_ticket");
+    expect(all.map((r) => (r as { tool_name: string }).tool_name)).toContain("export_my_tickets");
   });
 
   it("2. OURS: an UNCHANGED tool keeps its access, and the copy is written down", async () => {
@@ -310,10 +332,10 @@ describe("slice 5 - publishing a version", () => {
   it("5. OURS: a NEW tool starts with no access", async () => {
     const v2 = await makeDraft(2, [
       ...V1_TOOLS,
-      { toolName: "close_my_ticket", apiMethod: "POST", apiPath: "/tickets/close" },
+      { toolName: "export_my_tickets", apiMethod: "GET", apiPath: "/tickets/export" },
     ]);
     const prepared = await prepareAndRead("helpdesk", v2, "sara");
-    const fresh = prepared.tools.find((t) => t.toolName === "close_my_ticket");
+    const fresh = prepared.tools.find((t) => t.toolName === "export_my_tickets");
     expect(fresh?.comparison).toBe("new");
     expect(fresh?.access).toEqual([]);
   });

@@ -17,9 +17,9 @@ file — fix it here rather than working around it.
 | | |
 |---|---|
 | Branch | `main` |
-| Commit | see `git log -1`; the last feature commit is slice 3's |
+| Commit | see `git log -1`; the last feature commit is slice 6's |
 | Remote | https://github.com/Tarif205/Gatehouse — pushed, local and remote in step |
-| Tests | **74 passing** (11 slice 1, 9 slice 2, 10 slice 3, 12 slice 4, 13 slice 5, 8 identity, 7 architecture, 4 ports) |
+| Tests | **90 passing** (11 slice 1, 9 slice 2, 9 slice 3, 12 slice 4, 13 slice 5, 16 slice 6, 8 identity, 7 architecture, 5 ports) |
 | Typecheck | clean |
 | Deployed anywhere? | **No.** Nothing has ever been deployed. Verified in test only. |
 
@@ -28,7 +28,7 @@ file — fix it here rather than working around it.
 `implemented` → **`verified in test`** → ~~independently reviewed~~ → ~~approved~~ →
 ~~deployed~~ → ~~verified live~~
 
-Claim only the stage the evidence supports. Slices 1-5 are *verified in test*. No
+Claim only the stage the evidence supports. Slices 1-6 are *verified in test*. No
 independent review has happened; the same person wrote the code and the tests.
 
 ---
@@ -88,6 +88,25 @@ that **blocks publishing** until the developer confirms. New tools get none. A r
 tool's access ends with its version. Copies are written at *prepare* time, not at publish,
 so review shows them pre-filled and the developer can change them first; each copy is
 recorded with the reason "copied from vN".
+
+**Slice 6 — a risky action is confirmed before it happens (check 5).**
+`close_my_ticket` is the first live tool with `needsConfirmation` set, so check 5 is now
+exercised by a real tool rather than a unit test. A first call does not act: it answers
+with the SDK's multi-round-trip `inputRequired`, naming the app, the exact effect and the
+exact inputs, plus a sealed `requestState` the client echoes back with the person's answer.
+
+The confirmation is sealed with an HMAC key from the vault and carries a nonce, the
+project, the tool and a fingerprint of the inputs. So: it only works for that one action
+with those exact inputs (changing an input invalidates it), only for the customer it was
+issued to (the codec binds it to the signed-in customer), only within its lifetime, and
+only once - spending it inserts the nonce into `confirmation_used`, whose primary key makes
+a second use impossible rather than unlikely. Anything that fails to verify is refused and
+*recorded*, then asked again.
+
+`elicitInput` is deprecated and throws on protocol 2026-07-28; `inputRequired` is the
+replacement. A client that does not declare the `elicitation` capability gets an error
+from the SDK naming the capability it needed - so the attempt is recorded *before* we
+return, or it would vanish.
 
 Of the eight containers, the **tool runtime** exists and the **request handler** has been
 started — its access write path and publishing, nothing else. There is no dashboard, no
@@ -196,6 +215,26 @@ the attempt leaves no trace. A test covers exactly that case.
   ~14ms apart and never reached it. And an index cannot stop the *app* from acting twice:
   if the app has no duplicate rule, two truly simultaneous sends can create two tickets.
   That is precisely why the blueprint has layer 3, and why `appHonoursRequestId` matters.
+- **"Only the human confirms" is only half enforceable by us.** What slice 6 can prove: the
+  confirmation is never a tool input, so the assistant cannot pass one; and the real
+  confirmation is sealed state the assistant cannot mint. What no server can prove: that
+  the client application actually showed the question to a person rather than answering it
+  itself. We refuse when a client declares it cannot ask (test 10), but a client that
+  *claims* it asked cannot be checked from here. Treat "the human confirmed" as "the client
+  said the human confirmed".
+- **Four tests in slice 6 were green for the wrong reason** before being fixed: a tamper
+  that sometimes changed nothing; an assertion matching a word the re-ask itself contains;
+  a cross-customer test where two unrelated rules were doing the work; and a cross-action
+  test that could not be written at all with one risky tool in the fixture. All four are
+  described in the README. Two were caught only by mutation checking, which is the whole
+  argument for doing it: the suite was green and looked like evidence.
+- **Slice 6's tests 7b and 9 each failed once, intermittently, before being hardened.** 7b
+  was found and fixed (the codec's expiry has whole-second granularity, so a 1s state is
+  still valid at 1.2s; the test now waits 2.6s). Test 9's single failure was never
+  reproduced in 14 targeted runs or 20+ full ones, and `touch`ing the files did not bring
+  it back, so the cause is unconfirmed. The test now asserts the app-was-not-called
+  property per case and prints the payload, so a recurrence will say what broke. Treat an
+  unexplained slice 6 failure as a real signal, not a flake.
 - **Running on Node 22**, while `03_Tech_Stack.md` specifies Node 26 LTS. Upgrade before
   deploying.
 
@@ -210,20 +249,33 @@ inputs.
 
 ---
 
+## 7b. Where to look first in slice 6's code
+
+`apps/tool-runtime/src/confirmation.ts` holds the confirmation rules; `server.ts` wires
+them in between the five checks and the repeat guard. Two decisions there are easy to undo
+by accident:
+
+1. **A failing check 5 becomes the question, not a refusal.** The five checks still run in
+   their fixed order, and the person is only ever asked once checks 1-4 have passed - a
+   question would otherwise tell someone with no access that the tool exists and their
+   inputs were valid.
+2. **The verify hook reports an invalid confirmation rather than throwing.** If it throws,
+   the SDK answers the client before our handler is entered, and the attempt is never
+   recorded. The marker (`INVALID_CONFIRMATION`) is what keeps forged confirmations in the
+   action record.
+
+---
+
 ## 7. Next action
 
-**Slice 6 — "Alice confirms a risky action before it happens."**
+**Slice 7 — the analysis worker, the first slice with AI in it.**
 
-Check 5 already exists and fails closed, but no record uses it: `needsConfirmation` has
-never been true on a live tool, so the check has only ever been proven by a unit-style
-test. What is missing is the approval itself — bound to the tool *and* its inputs, with a
-short expiry, and not replayable for a different action.
+Everything so far has assumed capability records already exist: slices 3-6 write them by
+hand in the seed, and slice 5's tests write the drafts the worker is supposed to propose
+(`makeDraft` in `slice5.test.ts` marks the spot). Slice 7 is where a real repository is
+read and records are proposed.
 
-Watch for: the MCP SDK has a first-class way to do this. `inputRequired` / `elicitInput`
-appear in its API, and `ctx.mcpReq.inputResponses` carries a retried request's answers.
-Check whether that mechanism fits before building a confirmation flow by hand — the same
-check paid off in slice 4, where the SDK turned out to carry a client's request id through
-`_meta` intact.
+Keep the standing rule in view: AI only in the discovery agent. The validator, publish and
+tool runtime stay fixed code, and the developer decides.
 
-Do not start B3's sign-in service as part of slice 6; the owner is still confirming WorkOS
-pricing.
+Do not start B3's sign-in service; the owner is still confirming WorkOS pricing.

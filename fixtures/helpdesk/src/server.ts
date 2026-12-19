@@ -47,7 +47,14 @@ async function readCustomer(headers: Record<string, unknown>): Promise<string | 
   return (headers["x-customer-id"] as string | undefined) ?? null;
 }
 
-type Ticket = { id: number; owner: string; title: string; description: string; createdAt: string };
+type Ticket = {
+  id: number;
+  owner: string;
+  title: string;
+  description: string;
+  createdAt: string;
+  closed?: boolean;
+};
 
 const tickets: Ticket[] = [];
 let nextId = 881;
@@ -193,6 +200,19 @@ const server = createServer(async (req, res) => {
     tickets.push(ticket);
     if (requestId) seenRequestIds.set(`${customer}:${requestId}`, ticket);
     return json(res, 201, ticket);
+  }
+
+  // A deliberately RISKY operation, for the confirmation slice. HelpDesk still applies its
+  // own ownership rule: you can only close your own ticket.
+  if (path === "/tickets/close" && req.method === "POST") {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const parsed = JSON.parse(body || "{}") as { ticketId?: number };
+    const ticket = tickets.find((t) => t.id === Number(parsed.ticketId));
+    if (!ticket) return json(res, 404, { error: "no such ticket" });
+    if (ticket.owner !== customer) return json(res, 403, { error: "not your ticket" });
+    ticket.closed = true;
+    return json(res, 200, ticket);
   }
 
   if (path === "/tickets" && req.method === "GET") {

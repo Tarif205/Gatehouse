@@ -14,10 +14,25 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
-import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
+import {
+  acceptedContent,
+  createMcpHandler,
+  fromJsonSchema,
+  inputRequired,
+  McpServer,
+} from "@modelcontextprotocol/server";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
 import { fingerprintInputs, REQUEST_ID_META_KEY, resolvePort, startListening } from "@packages/shared";
+import { z } from "zod";
 import { callApp } from "./app-caller.js";
+import {
+  type ConfirmationPayload,
+  checkConfirmation,
+  confirmationMessage,
+  makeConfirmationCodec,
+  newConfirmationPayload,
+  spendConfirmation,
+} from "./confirmation.js";
 import { makeDb } from "./db/client.js";
 import { runFiveChecks } from "./five-checks.js";
 import { identityJwks } from "./identity-token.js";
@@ -29,8 +44,20 @@ import { getAppKey } from "./vault.js";
 
 const jsonSchemaValidator = new AjvJsonSchemaValidator();
 
-/** Just the part of the SDK's tool context we read: the request's `_meta` envelope. */
-type ToolCallContext = { mcpReq?: { _meta?: Record<string, unknown> } };
+/** Just the parts of the SDK's tool context we read. */
+type ToolCallContext = {
+  mcpReq?: {
+    _meta?: Record<string, unknown>;
+    inputResponses?: Record<string, unknown>;
+    requestState?: <T>() => T | undefined;
+  };
+};
+
+/** The key our confirmation elicitation is filed under, on the way out and back. */
+const CONFIRM_KEY = "confirm";
+
+/** The only answer we accept. Anything else - declined, cancelled, absent - is not a yes. */
+const yesNoSchema = z.object({ confirm: z.boolean() });
 
 /**
  * The request ID the agent app sent, if it sent one (blueprint 13.1 layer 1).
@@ -50,7 +77,13 @@ export function createRuntime(deps = { db: makeDb().db }) {
     const customerId = String(ctx.authInfo?.extra?.customerId ?? "");
     const customerToken = ctx.authInfo?.token; // only used by identity mode B
 
-    const server = new McpServer({ name: "tool-runtime", version: "0.1.0" });
+    // Sealed state for confirmations (slice 6). Verification runs BEFORE our handler, so
+    // a tampered, expired, or someone-else's confirmation never reaches it.
+    const stateCodec = await makeConfirmationCodec(customerId);
+    const server = new McpServer(
+      { name: "tool-runtime", version: "0.1.0" },
+      { requestState: { verify: stateCodec.verify } },
+    );
     const project = await loadProject(db, appSlug);
     const version = project ? await loadLiveVersion(db, appSlug) : undefined;
     const records = project ? await loadLiveTools(db, appSlug) : [];
@@ -89,7 +122,27 @@ export function createRuntime(deps = { db: makeDb().db }) {
             safeToRepeat: record.safeToRepeat,
           };
 
-          const checked = await runFiveChecks({ db, record, customerId, inputs: args });
+          // Reading what the client sent is cheap and tells nobody anything, so it happens
+          // before the checks. ASKING the person must not: a question would confirm the
+          // tool exists and the inputs are valid to someone who may not be allowed at all.
+          // So check 5 still runs last, and only a check-5 failure turns into a question.
+          const confirmationOutcome = record.needsConfirmation
+            ? checkConfirmation({
+                verifiedState: ctx2.mcpReq?.requestState?.<ConfirmationPayload>(),
+                answeredYes: acceptedContent(ctx2.mcpReq?.inputResponses, CONFIRM_KEY, yesNoSchema)?.confirm,
+                projectSlug: appSlug,
+                toolName: record.toolName,
+                inputs: args,
+              })
+            : undefined;
+
+          const checked = await runFiveChecks({
+            db,
+            record,
+            customerId,
+            inputs: args,
+            confirmationGiven: confirmationOutcome?.kind === "confirmed",
+          });
 
           if (!checked.ok) {
             await saveActionRecord(db, {
@@ -99,11 +152,76 @@ export function createRuntime(deps = { db: makeDb().db }) {
               versionId: version?.id ?? null,
               checks: checked.checks,
               outcome: "refused",
-              detail: checked.refusal,
+              // When check 5 is the one that failed, the confirmation step knows more than
+              // "needs confirmation": that one was forged, expired, for another action, or
+              // for another person. The record keeps that reason, not the generic text.
+              detail: confirmationOutcome?.kind === "invalid" ? confirmationOutcome.reason : checked.refusal,
               appCalled: false, // the app is never called when a check says no
               ...record4,
             });
+            // A failing check 5 is not a dead end: it is the moment to put the action to
+            // the person. Every other failure stays a plain refusal.
+            const failed = checked.checks.find((c) => !c.passed);
+            if (failed?.check === "confirmation" && record.needsConfirmation) {
+              const payload = newConfirmationPayload({
+                projectSlug: appSlug,
+                toolName: record.toolName,
+                inputs: args,
+              });
+              // An invalid confirmation is not the same as a missing one: say what is wrong
+              // and ask again for THIS action, rather than acting or failing silently.
+              const preface =
+                confirmationOutcome?.kind === "invalid" ? `${confirmationOutcome.reason}\n\n` : "";
+              return inputRequired({
+                inputRequests: {
+                  [CONFIRM_KEY]: inputRequired.elicit({
+                    message:
+                      preface +
+                      confirmationMessage({
+                        effect: record.effect,
+                        appName: project?.name ?? appSlug,
+                        inputs: args,
+                      }),
+                    requestedSchema: {
+                      type: "object",
+                      properties: {
+                        confirm: { type: "boolean", title: "Yes, do this", default: false },
+                      },
+                      required: ["confirm"],
+                    },
+                  }),
+                },
+                requestState: await stateCodec.mint(payload, ctx2 as never),
+              }) as never;
+            }
             return { isError: true, content: [{ type: "text" as const, text: checked.refusal }] };
+          }
+
+          // Confirmed. Spend it, so the same yes cannot be used a second time.
+          if (record.needsConfirmation && confirmationOutcome?.kind === "confirmed") {
+            const spent = await spendConfirmation(db, {
+              nonce: confirmationOutcome.nonce,
+              projectSlug: appSlug,
+              customerId,
+              toolName: record.toolName,
+            });
+            if (!spent.ok) {
+              await saveActionRecord(db, {
+                projectSlug: appSlug,
+                customerId,
+                toolName: record.toolName,
+                versionId: version?.id ?? null,
+                checks: [
+                  ...checked.checks.slice(0, -1),
+                  { check: "confirmation" as const, passed: false, reason: spent.reason },
+                ],
+                outcome: "refused",
+                detail: spent.reason,
+                appCalled: false,
+                ...record4,
+              });
+              return { isError: true, content: [{ type: "text" as const, text: spent.reason }] };
+            }
           }
 
           // All five checks said yes. Before doing anything, has this already been done?

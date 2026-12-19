@@ -79,9 +79,40 @@ export const HELPDESK_SEED = {
       appHonoursRequestId: false,
       status: "approved" as const,
     },
+    {
+      id: "cap_helpdesk_close_my_ticket",
+      toolName: "close_my_ticket",
+      description: "Close one of your own HelpDesk tickets. This cannot be undone.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          ticketId: { type: "integer", description: "Which of your tickets to close" },
+        },
+        required: ["ticketId"],
+        additionalProperties: false,
+      },
+      connectionType: "http" as const,
+      apiMethod: "POST" as const,
+      apiPath: "/tickets/close",
+      identityMechanism: {
+        type: "signed_token" as const,
+        header: "X-Platform-Identity",
+        audience: "helpdesk",
+        ttlSeconds: 60,
+      },
+      effect: "Closes one of your HelpDesk tickets. This cannot be undone.",
+      // The reason slice 6 exists: a person should see this one before it happens.
+      needsConfirmation: true,
+      safeToRepeat: false,
+      repeatWindowSeconds: 60,
+      appHonoursRequestId: false,
+      status: "approved" as const,
+    },
   ],
   /** Alice may create tickets. Bob is deliberately NOT allowed (acceptance criterion 2). */
   access: [
+    { id: "acc_alice_close", customerId: "alice", toolName: "close_my_ticket", allowed: true },
+    { id: "acc_bob_close", customerId: "bob", toolName: "close_my_ticket", allowed: false },
     { id: "acc_alice_create", customerId: "alice", toolName: "create_ticket", allowed: true },
     { id: "acc_bob_create", customerId: "bob", toolName: "create_ticket", allowed: false },
     // Both may LIST: that is how we prove each sees only their own, not that one is blocked.

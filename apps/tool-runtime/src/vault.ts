@@ -21,3 +21,15 @@ export async function getIdentitySigningJwk(): Promise<string> {
   if (!value) throw new Error("secret IDENTITY_SIGNING_JWK is not available");
   return value;
 }
+
+/**
+ * The key that seals confirmations (slice 6). At least 32 bytes, and the SAME key
+ * everywhere a retry may land - a per-process random key would reject a confirmation the
+ * moment a second instance served the second round.
+ */
+export async function getConfirmationSigningKey(): Promise<string> {
+  const value = process.env.CONFIRMATION_SIGNING_KEY;
+  if (!value) throw new Error("secret CONFIRMATION_SIGNING_KEY is not available");
+  if (value.length < 32) throw new Error("CONFIRMATION_SIGNING_KEY must be at least 32 bytes");
+  return value;
+}
