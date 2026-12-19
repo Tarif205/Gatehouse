@@ -11,6 +11,7 @@
  * ============================================================================
  */
 import { createServer } from "node:http";
+import { importJWK, type JWK, jwtVerify } from "jose";
 
 if (process.env.NODE_ENV === "production") {
   throw new Error("HelpDesk fixture must never run in production. It is a test fixture.");
@@ -19,6 +20,32 @@ if (process.env.NODE_ENV === "production") {
 const PORT = Number(process.env.HELPDESK_PORT ?? 4001);
 /** The app key Sara gave the platform. The platform holds it; HelpDesk verifies it. */
 const APP_KEY = process.env.HELPDESK_APP_KEY ?? "helpdesk-test-app-key";
+
+/**
+ * Identity mode A: the platform's public key, so HelpDesk can VERIFY the identity token
+ * rather than believe a header. Set by the test harness. When it is absent HelpDesk falls
+ * back to the plain `X-Customer-Id` header, which is mode C - a dev convenience only.
+ * In production, identity mode C is refused by the platform before any call is made.
+ */
+const PLATFORM_PUBLIC_JWK = process.env.PLATFORM_PUBLIC_JWK;
+const IDENTITY_AUDIENCE = process.env.HELPDESK_IDENTITY_AUDIENCE ?? "helpdesk";
+
+/** Reads the caller's identity. Returns null when it is absent or fails verification. */
+async function readCustomer(headers: Record<string, unknown>): Promise<string | null> {
+  const signed = headers["x-platform-identity"] as string | undefined;
+  if (PLATFORM_PUBLIC_JWK && signed) {
+    try {
+      const jwk = JSON.parse(PLATFORM_PUBLIC_JWK) as JWK;
+      const key = await importJWK(jwk, "EdDSA");
+      const { payload } = await jwtVerify(signed, key, { audience: IDENTITY_AUDIENCE });
+      return typeof payload.sub === "string" ? payload.sub : null;
+    } catch {
+      return null; // a token we cannot verify is worth no more than no token at all
+    }
+  }
+  if (PLATFORM_PUBLIC_JWK && !signed) return null; // configured for mode A: no header shortcut
+  return (headers["x-customer-id"] as string | undefined) ?? null;
+}
 
 type Ticket = { id: number; owner: string; title: string; description: string; createdAt: string };
 
@@ -32,6 +59,8 @@ export const requestLog: {
   url: string;
   customer: string | null;
   hadBody: boolean;
+  /** Raw identity-bearing headers, so tests can prove WHAT was sent, not just who. */
+  identityHeaders: Record<string, string>;
   contentLength: string | null;
 }[] = [];
 
@@ -76,13 +105,18 @@ const server = createServer(async (req, res) => {
 
   // --- the real surface -----------------------------------------------------
   const auth = req.headers.authorization;
-  const customer = (req.headers["x-customer-id"] as string | undefined) ?? null;
+  const customer = await readCustomer(req.headers as Record<string, unknown>);
   requestLog.push({
     method: req.method ?? "",
     path,
     url: req.url ?? "",
     customer,
     hadBody: Number(req.headers["content-length"] ?? 0) > 0,
+    identityHeaders: Object.fromEntries(
+      Object.entries(req.headers)
+        .filter(([k]) => k === "x-platform-identity" || k === "x-customer-id" || k === "x-user-token")
+        .map(([k, v]) => [k, String(v)]),
+    ),
     contentLength: (req.headers["content-length"] as string | undefined) ?? null,
   });
 
@@ -107,7 +141,11 @@ const server = createServer(async (req, res) => {
   }
 
   if (path === "/tickets" && req.method === "GET") {
-    return json(res, 200, tickets.filter((t) => t.owner === customer));
+    return json(
+      res,
+      200,
+      tickets.filter((t) => t.owner === customer),
+    );
   }
 
   // PLANTED GAP (on purpose): reads any ticket without comparing owner to caller.

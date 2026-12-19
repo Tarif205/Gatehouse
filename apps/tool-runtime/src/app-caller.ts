@@ -7,31 +7,80 @@
  *
  * Nothing here knows what a ticket is. Method, path and identity all come from the record.
  */
-import { request } from "undici";
+
 import type { IdentityMechanism } from "@packages/shared";
+import { request } from "undici";
+import { mintIdentityToken } from "./identity-token.js";
 import type { LiveTool, Project } from "./tool-loader.js";
 
 export type AppCallResult =
   | { kind: "success"; status: number; body: unknown }
   | { kind: "app_error"; status: number; body: unknown }
-  | { kind: "unavailable"; detail: string };
+  | { kind: "unavailable"; detail: string }
+  /** Identity could not be produced. The app was NOT called. */
+  | { kind: "identity_unavailable"; detail: string };
+
+/**
+ * Puts the customer's identity on the wire the way THIS app expects (03 section 13).
+ * The mechanism has already been resolved and allowed by check 2, so there is no mode
+ * here that production forbids and no fallback to invent.
+ */
+async function applyIdentity(
+  headers: Record<string, string>,
+  identity: IdentityMechanism,
+  customerId: string,
+  customerToken: string | undefined,
+): Promise<{ ok: true } | { ok: false; detail: string }> {
+  switch (identity.type) {
+    // A - default. The app verifies our signature against our published public key.
+    case "signed_token": {
+      const token = await mintIdentityToken({
+        customerId,
+        audience: identity.audience,
+        ttlSeconds: identity.ttlSeconds,
+      });
+      headers[identity.header.toLowerCase()] = token;
+      return { ok: true };
+    }
+    // B - the app already issues user tokens, so relay the customer's own one unchanged.
+    case "forwarded_token": {
+      if (!customerToken) return { ok: false, detail: "no customer token to forward" };
+      const prefix = identity.scheme ? `${identity.scheme} ` : "";
+      headers[identity.header.toLowerCase()] = `${prefix}${customerToken}`;
+      return { ok: true };
+    }
+    // C - plain header. Local fixtures only; check 2 refuses this in production.
+    case "header": {
+      headers[identity.name.toLowerCase()] = customerId;
+      return { ok: true };
+    }
+  }
+}
 
 export async function callApp(args: {
   project: Project;
   record: LiveTool;
   appKey: string;
   customerId: string;
+  /** The pass the customer presented to us, for mode B. */
+  customerToken?: string;
+  /** Already resolved and allowed by check 2 - this function never resolves it itself. */
+  identity: IdentityMechanism;
   inputs: Record<string, unknown>;
 }): Promise<AppCallResult> {
-  const { project, record, appKey, customerId, inputs } = args;
-  const identity = record.identityMechanism as IdentityMechanism;
+  const { project, record, appKey, customerId, identity, inputs } = args;
 
   const headers: Record<string, string> = {
     authorization: `Bearer ${appKey}`,
     "content-type": "application/json",
   };
-  // Identity comes from the pass, put on the wire the way THIS app expects (open item B1).
-  headers[identity.name.toLowerCase()] = customerId;
+  const applied = await applyIdentity(headers, identity, customerId, args.customerToken).catch(
+    (err: unknown) => ({ ok: false as const, detail: String((err as Error)?.message ?? err) }),
+  );
+  if (!applied.ok) {
+    // Nothing has been sent. Refuse rather than call the app without identity.
+    return { kind: "identity_unavailable", detail: applied.detail };
+  }
 
   const hasBody = record.apiMethod !== "GET" && record.apiMethod !== "DELETE";
   const url = new URL(record.apiPath, project.apiBaseUrl);

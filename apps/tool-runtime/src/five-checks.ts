@@ -9,8 +9,13 @@
  * customer is; its outcome is passed in so the action record carries all five results.
  */
 import { Ajv } from "@modelcontextprotocol/server/validators/ajv";
+import {
+  type CheckOutcome,
+  FORBIDDEN_INPUT_FIELDS,
+  type IdentityMechanism,
+  resolveIdentityMechanism,
+} from "@packages/shared";
 import addFormats from "ajv-formats";
-import { type CheckOutcome, FORBIDDEN_INPUT_FIELDS } from "@packages/shared";
 import type { Db } from "./db/client.js";
 import { isAllowedNow, type LiveTool } from "./tool-loader.js";
 
@@ -19,7 +24,9 @@ const ajv = new Ajv({ allErrors: true, strict: false });
 addFormats(ajv);
 
 export type FiveChecksResult =
-  | { ok: true; checks: CheckOutcome[] }
+  /** On a pass the resolved identity mechanism travels with the result, so the caller
+   *  cannot build a request without one having been checked first. */
+  | { ok: true; checks: CheckOutcome[]; identity: IdentityMechanism }
   | { ok: false; checks: CheckOutcome[]; refusal: string };
 
 export async function runFiveChecks(args: {
@@ -51,6 +58,18 @@ export async function runFiveChecks(args: {
       "That tool cannot be called yet.",
     );
   }
+  // Identity must be usable HERE, before anything is built, so a bad setting can never
+  // reach the app. In production a missing, unreadable or dev-only setting is refused and
+  // never falls back to a plain header (03 section 13).
+  const identity = resolveIdentityMechanism(record.identityMechanism, {
+    production: process.env.NODE_ENV === "production",
+  });
+  if (!identity.ok) {
+    return stop(
+      { check: "tool_live", passed: false, reason: `identity mechanism unusable: ${identity.reason}` },
+      "That tool is not set up correctly, so it cannot be used.",
+    );
+  }
   checks.push({ check: "tool_live", passed: true });
 
   // --- 3. customer allowed right now (read fresh) --------------------------
@@ -67,14 +86,21 @@ export async function runFiveChecks(args: {
   const smuggled = FORBIDDEN_INPUT_FIELDS.filter((f) => Object.hasOwn(inputs, f));
   if (smuggled.length > 0) {
     return stop(
-      { check: "inputs_correct", passed: false, reason: `identity may not be an input: ${smuggled.join(", ")}` },
+      {
+        check: "inputs_correct",
+        passed: false,
+        reason: `identity may not be an input: ${smuggled.join(", ")}`,
+      },
       "Identity cannot be supplied as an input; it comes from your sign-in.",
     );
   }
   const validate = ajv.compile(record.inputSchema as object);
   if (!validate(inputs)) {
     const why = (validate.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message}`).join("; ");
-    return stop({ check: "inputs_correct", passed: false, reason: why }, `Those inputs are not valid: ${why}`);
+    return stop(
+      { check: "inputs_correct", passed: false, reason: why },
+      `Those inputs are not valid: ${why}`,
+    );
   }
   checks.push({ check: "inputs_correct", passed: true });
 
@@ -87,5 +113,5 @@ export async function runFiveChecks(args: {
   }
   checks.push({ check: "confirmation", passed: true });
 
-  return { ok: true, checks };
+  return { ok: true, checks, identity: identity.mechanism };
 }

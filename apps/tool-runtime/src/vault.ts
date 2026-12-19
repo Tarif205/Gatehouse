@@ -10,3 +10,14 @@ export async function getAppKey(secretName: string): Promise<string> {
   if (!value) throw new Error(`secret ${secretName} is not available`);
   return value;
 }
+
+/**
+ * The key we sign mode A identity tokens with (03 section 13), as a private JWK.
+ * Same rule as the app key: Storage never holds it, this file fetches it, and there is
+ * NO fallback - a missing key means calls fail rather than go out unsigned.
+ */
+export async function getIdentitySigningJwk(): Promise<string> {
+  const value = process.env.IDENTITY_SIGNING_JWK;
+  if (!value) throw new Error("secret IDENTITY_SIGNING_JWK is not available");
+  return value;
+}

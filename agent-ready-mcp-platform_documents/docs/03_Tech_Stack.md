@@ -75,6 +75,21 @@ Items marked **(new)** are additions that are not yet in the blueprint's technol
 - OAuth 2.1 + PKCE
 - RFC 9728 Protected Resource Metadata
 - RFC 8707 Resource Indicators
+- **Client ID Metadata Documents (CIMD) — required (new, 19 Dec).** MCP revision
+  2026-07-28 deprecates Dynamic Client Registration (RFC 7591) in favour of CIMD, where
+  the client id is an HTTPS URL serving the client's metadata. Any sign-in product we
+  choose **must support CIMD**; DCR is acceptable only as a deprecated fallback, and if
+  it is enabled it needs an approval step so clients cannot self-register unreviewed.
+  CIMD is still an IETF Internet-Draft, not an RFC.
+  ([MCP authorization tutorial](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/authorization))
+- **Decision (19 Dec): WorkOS AuthKit for the pilot (new).** Chosen for explicit,
+  dated 2026-07-28 support including native resource indicators. Build the sign-in
+  service so it is replaceable: the tool runtime only ever *checks* passes, never issues
+  them, so swapping the product must not touch the runtime. Per-connection pricing is
+  being confirmed with WorkOS directly before any commitment — each developer's app login
+  is expected to count as one connection, which makes cost scale with developers rather
+  than users. Self-hosted Keycloak is the fallback if that cost does not work; its RFC 8707
+  support is currently experimental, so it is not a starting point.
 - WorkOS AuthKit / Auth0 / Descope
 - `jose` (checking passes in the tool runtime)
 - The tool runtime only checks passes; the sign-in service issues them.
@@ -86,6 +101,14 @@ Items marked **(new)** are additions that are not yet in the blueprint's technol
 - `undici`
 - `Idempotency-Key` header (request ID)
 - `rate-limiter-flexible`
+- **Identity mechanism, decided 19 Dec (new).** How the customer's identity reaches the
+  app is per app, recorded in the capability record, and has three modes:
+  **A, signed identity token (default)** — a short-lived token naming the customer and
+  audience, signed by us, verified by the app against our published public key;
+  **B, forwarded customer token** — where the app already issues user tokens, the
+  customer's own token is relayed so the app's existing checks apply unchanged;
+  **C, plain header** — local dev fixtures only. In production a record whose mechanism is
+  missing, unreadable or mode C **must refuse the call and never fall back**.
 
 ## 14. Email
 - Resend / Postmark

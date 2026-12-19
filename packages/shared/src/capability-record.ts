@@ -10,13 +10,71 @@
  */
 import { z } from "zod";
 
-/** How the customer's identity reaches the developer's app. Per app (open item B1). */
-export const identityMechanismSchema = z.object({
-  /** Slice 1 supports a header; other mechanisms are added per app without runtime changes. */
-  type: z.literal("header"),
-  name: z.string().min(1),
-});
+/**
+ * How the customer's identity reaches the developer's app. Per app, decided 19 Dec
+ * (03 section 13). Three modes, and the runtime treats them as a closed set:
+ *
+ *  A `signed_token`    - DEFAULT. We mint a short-lived token naming the customer and
+ *                        send it in a header. The app verifies it against our published
+ *                        public key, so the app trusts the signature, not the network.
+ *  B `forwarded_token` - Where the app already issues its own user tokens, we relay the
+ *                        customer's own token so the app's existing checks apply unchanged.
+ *  C `header`          - A plain header carrying the customer id. LOCAL FIXTURES ONLY.
+ *                        Anything on the path can forge it, so production must refuse it.
+ */
+export const identityMechanismSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("signed_token"),
+    /** Header the token is sent in, e.g. `x-platform-identity`. */
+    header: z.string().min(1),
+    /** What the app expects to see in the token's `aud`, so a token for app X is useless at app Y. */
+    audience: z.string().min(1),
+    /** How long the token is valid. Short on purpose; a stolen token expires quickly. */
+    ttlSeconds: z.number().int().positive().max(300).default(60),
+  }),
+  z.object({
+    type: z.literal("forwarded_token"),
+    header: z.string().min(1),
+    /** Prefix the app expects, e.g. `Bearer`. Empty means send the token bare. */
+    scheme: z.string().default("Bearer"),
+  }),
+  z.object({
+    type: z.literal("header"),
+    name: z.string().min(1),
+  }),
+]);
 export type IdentityMechanism = z.infer<typeof identityMechanismSchema>;
+
+/** Mode C is forgeable by anything on the path, so it is for local fixtures only. */
+export const DEV_ONLY_IDENTITY_TYPES = ["header"] as const;
+
+/**
+ * Reads a stored identity mechanism and decides whether it may be used.
+ *
+ * Fails CLOSED. In production a record whose mechanism is missing, unreadable, or mode C
+ * is refused - it never falls back to a plain header (03 section 13). The refusal happens
+ * before any call is built, so a refused record means the app is never reached at all.
+ */
+export function resolveIdentityMechanism(
+  raw: unknown,
+  opts: { production: boolean },
+): { ok: true; mechanism: IdentityMechanism } | { ok: false; reason: string } {
+  const parsed = identityMechanismSchema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      reason: "This tool has no usable identity setting, so it cannot be called safely.",
+    };
+  }
+  const isDevOnly = (DEV_ONLY_IDENTITY_TYPES as readonly string[]).includes(parsed.data.type);
+  if (isDevOnly && opts.production) {
+    return {
+      ok: false,
+      reason: "This tool uses a development-only identity setting, which is not allowed here.",
+    };
+  }
+  return { ok: true, mechanism: parsed.data };
+}
 
 /**
  * How the app is reached. `http` is version 1 (blueprint section 14, API-first).

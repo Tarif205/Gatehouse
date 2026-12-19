@@ -4,6 +4,13 @@
   "private": true,
   "type": "module",
   "description": "DEV-ONLY TEST FIXTURE. Not part of the product. Never shipped or deployed.",
-  "scripts": { "dev": "tsx src/server.ts" },
-  "devDependencies": { "tsx": "^4.20.0" }
+  "scripts": {
+    "dev": "tsx src/server.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.0"
+  },
+  "dependencies": {
+    "jose": "^6.3.1"
+  }
 }

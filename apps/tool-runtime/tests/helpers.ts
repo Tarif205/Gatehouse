@@ -1,11 +1,21 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { setTimeout as sleep } from "node:timers/promises";
+import { type ChildProcess, spawn } from "node:child_process";
 import { join } from "node:path";
-import { createRuntime } from "../src/server.js";
+import { setTimeout as sleep } from "node:timers/promises";
 import { makeDb } from "../src/db/client.js";
+import { forgetIdentityKey, generateIdentityKeyPair, mintIdentityToken } from "../src/identity-token.js";
+import { createRuntime } from "../src/server.js";
 
 export const HELPDESK_PORT = 4101;
 export const APP_KEY = "helpdesk-test-app-key";
+
+/**
+ * A fresh signing pair per test file. The runtime signs mode A tokens with the private
+ * half; HelpDesk verifies them with the public half. Generated, never hard-coded, so no
+ * key material sits in the repo.
+ */
+export const IDENTITY_KEYS = await generateIdentityKeyPair("test-identity-1");
+process.env.IDENTITY_SIGNING_JWK = JSON.stringify(IDENTITY_KEYS.privateJwk);
+forgetIdentityKey();
 
 export async function startHelpDesk(): Promise<ChildProcess> {
   const repoRoot = join(import.meta.dirname, "..", "..", "..");
@@ -13,7 +23,14 @@ export async function startHelpDesk(): Promise<ChildProcess> {
   const entry = join(repoRoot, "fixtures", "helpdesk", "src", "server.ts");
 
   const child = spawn(process.execPath, [tsx, entry], {
-    env: { ...process.env, HELPDESK_PORT: String(HELPDESK_PORT), HELPDESK_APP_KEY: APP_KEY },
+    env: {
+      ...process.env,
+      HELPDESK_PORT: String(HELPDESK_PORT),
+      HELPDESK_APP_KEY: APP_KEY,
+      // HelpDesk verifies the signature; it does not trust a header (identity mode A).
+      PLATFORM_PUBLIC_JWK: JSON.stringify(IDENTITY_KEYS.publicJwk),
+      HELPDESK_IDENTITY_AUDIENCE: "helpdesk",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
 
@@ -38,6 +55,16 @@ export async function startHelpDesk(): Promise<ChildProcess> {
   }
   child.kill();
   throw new Error(`HelpDesk fixture did not start: ${childErr || "(no output)"}`);
+}
+
+/**
+ * Identity headers for talking to HelpDesk DIRECTLY, outside the platform - used to set
+ * up or inspect the app's own data. HelpDesk verifies signatures, so a test gets no
+ * shortcut a real caller would not have.
+ */
+export async function asCustomer(customerId: string): Promise<Record<string, string>> {
+  const token = await mintIdentityToken({ customerId, audience: "helpdesk", ttlSeconds: 60 });
+  return { "x-platform-identity": token };
 }
 
 export const hd = {

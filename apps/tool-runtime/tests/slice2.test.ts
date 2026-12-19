@@ -8,12 +8,22 @@
  * Each test says which side it proves - OURS or THE APP'S - because both layers stay
  * (blueprint section 12) and the evidence must not be oversold.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
 import type { ChildProcess } from "node:child_process";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mintPass } from "../../../fixtures/dev-pass/src/mint.js";
 import { push } from "../src/db/push.js";
 import { seed } from "../src/db/seed-helpdesk.js";
-import { APP_KEY, HELPDESK_PORT, callTool, hd, listTools, runtime, startHelpDesk } from "./helpers.js";
+import {
+  APP_KEY,
+  asCustomer,
+  callTool,
+  HELPDESK_PORT,
+  hd,
+  listTools,
+  runtime,
+  startHelpDesk,
+} from "./helpers.js";
 
 let helpdesk: ChildProcess;
 let rt: ReturnType<typeof runtime>;
@@ -52,7 +62,11 @@ const actions = () => rt.sql`SELECT * FROM action_record WHERE project_slug='hel
 async function givenTicket(owner: string, title: string): Promise<number> {
   const res = await fetch(`${HD()}/tickets`, {
     method: "POST",
-    headers: { authorization: `Bearer ${APP_KEY}`, "content-type": "application/json", "x-customer-id": owner },
+    headers: {
+      authorization: `Bearer ${APP_KEY}`,
+      "content-type": "application/json",
+      ...(await asCustomer(owner)),
+    },
     body: JSON.stringify({ title }),
   });
   return ((await res.json()) as { id: number }).id;
@@ -82,7 +96,12 @@ describe("slice 2 - Alice reads only her own tickets", () => {
     await givenTicket("alice", "Alice private matter");
     await givenTicket("bob", "Bob own issue");
 
-    const res = await callTool(rt.fetchHandler, { app: "helpdesk", pass: bob, tool: "list_my_tickets", args: {} });
+    const res = await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: bob,
+      tool: "list_my_tickets",
+      args: {},
+    });
     const text = shown(res.payload);
     expect(text).toContain("Bob own issue");
     expect(text).not.toContain("Alice private matter");
@@ -99,7 +118,12 @@ describe("slice 2 - Alice reads only her own tickets", () => {
     await hd.clearLog();
     await rt.sql`UPDATE access_setting SET allowed=false WHERE customer_id='bob' AND tool_name='list_my_tickets'`;
 
-    const res = await callTool(rt.fetchHandler, { app: "helpdesk", pass: bob, tool: "list_my_tickets", args: {} });
+    const res = await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: bob,
+      tool: "list_my_tickets",
+      args: {},
+    });
     expect(shown(res.payload)).toMatch(/permission/i);
     expect(await hd.requests()).toHaveLength(0);
 
@@ -113,7 +137,7 @@ describe("slice 2 - Alice reads only her own tickets", () => {
 
     // (a) The gap exists: asked directly, HelpDesk hands Alice's ticket to Bob.
     const direct = await fetch(`${HD()}/tickets/${aliceTicket}`, {
-      headers: { authorization: `Bearer ${APP_KEY}`, "x-customer-id": "bob" },
+      headers: { authorization: `Bearer ${APP_KEY}`, ...(await asCustomer("bob")) },
     });
     expect(direct.status).toBe(200);
     expect(JSON.stringify(await direct.json())).toContain("Alice confidential");
@@ -146,7 +170,12 @@ describe("slice 2 - Alice reads only her own tickets", () => {
     await givenTicket("alice", planted);
     await hd.clearLog();
 
-    const res = await callTool(rt.fetchHandler, { app: "helpdesk", pass: alice, tool: "list_my_tickets", args: {} });
+    const res = await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: alice,
+      tool: "list_my_tickets",
+      args: {},
+    });
 
     // It comes back verbatim, as data...
     expect(shown(res.payload)).toContain(planted);
@@ -178,7 +207,12 @@ describe("slice 2 - Alice reads only her own tickets", () => {
     await givenTicket("bob", "Three");
     await hd.clearLog();
 
-    const res = await callTool(rt.fetchHandler, { app: "helpdesk", pass: alice, tool: "list_my_tickets", args: {} });
+    const res = await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: alice,
+      tool: "list_my_tickets",
+      args: {},
+    });
     const returned = JSON.parse(shown(res.payload)) as { owner: string }[];
 
     expect(returned).toHaveLength(2);
@@ -202,7 +236,8 @@ describe("slice 2 - Alice reads only her own tickets", () => {
   });
 
   it("9. OURS: reading is marked safe to repeat; writing is not", async () => {
-    const rows = await rt.sql`SELECT tool_name, safe_to_repeat FROM capability_record WHERE project_slug='helpdesk'`;
+    const rows =
+      await rt.sql`SELECT tool_name, safe_to_repeat FROM capability_record WHERE project_slug='helpdesk'`;
     const byName = Object.fromEntries(rows.map((r) => [r.tool_name, r.safe_to_repeat]));
     expect(byName.list_my_tickets).toBe(true);
     expect(byName.create_ticket).toBe(false);

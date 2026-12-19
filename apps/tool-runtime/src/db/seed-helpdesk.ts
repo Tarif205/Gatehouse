@@ -35,7 +35,14 @@ export const HELPDESK_SEED = {
       connectionType: "http" as const,
       apiMethod: "POST" as const,
       apiPath: "/tickets",
-      identityMechanism: { type: "header" as const, name: "X-Customer-Id" },
+      identityMechanism: {
+        // Mode A, the default: a signed, short-lived token HelpDesk verifies against our
+        // public key. A header alone would be forgeable by anything on the path.
+        type: "signed_token" as const,
+        header: "X-Platform-Identity",
+        audience: "helpdesk",
+        ttlSeconds: 60,
+      },
       effect: "Creates a support ticket owned by the signed-in customer.",
       needsConfirmation: false,
       safeToRepeat: false,
@@ -51,7 +58,14 @@ export const HELPDESK_SEED = {
       connectionType: "http" as const,
       apiMethod: "GET" as const,
       apiPath: "/tickets",
-      identityMechanism: { type: "header" as const, name: "X-Customer-Id" },
+      identityMechanism: {
+        // Mode A, the default: a signed, short-lived token HelpDesk verifies against our
+        // public key. A header alone would be forgeable by anything on the path.
+        type: "signed_token" as const,
+        header: "X-Platform-Identity",
+        audience: "helpdesk",
+        ttlSeconds: 60,
+      },
       effect: "Reads only the signed-in customer's own tickets. Changes nothing.",
       needsConfirmation: false,
       safeToRepeat: true,

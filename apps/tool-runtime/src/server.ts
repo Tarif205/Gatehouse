@@ -10,17 +10,19 @@
  * path and identity all come from capability records in PostgreSQL. The same code serves
  * every app, in every industry (blueprint section 3).
  */
-import { pathToFileURL } from "node:url";
-import { createServer } from "node:http";
+
 import { randomUUID } from "node:crypto";
-import { McpServer, createMcpHandler, fromJsonSchema } from "@modelcontextprotocol/server";
+import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
+import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
+import { callApp } from "./app-caller.js";
 import { makeDb } from "./db/client.js";
+import { runFiveChecks } from "./five-checks.js";
+import { identityJwks } from "./identity-token.js";
+import { saveActionRecord } from "./recorder.js";
 import { checkPass } from "./sign-in-check.js";
 import { loadLiveTools, loadLiveVersion, loadProject } from "./tool-loader.js";
-import { runFiveChecks } from "./five-checks.js";
-import { callApp } from "./app-caller.js";
-import { saveActionRecord } from "./recorder.js";
 import { getAppKey } from "./vault.js";
 
 const jsonSchemaValidator = new AjvJsonSchemaValidator();
@@ -32,6 +34,7 @@ export function createRuntime(deps = { db: makeDb().db }) {
   const handler = createMcpHandler(async (ctx) => {
     const appSlug = String(ctx.authInfo?.extra?.appSlug ?? "");
     const customerId = String(ctx.authInfo?.extra?.customerId ?? "");
+    const customerToken = ctx.authInfo?.token; // only used by identity mode B
 
     const server = new McpServer({ name: "tool-runtime", version: "0.1.0" });
     const project = await loadProject(db, appSlug);
@@ -44,7 +47,10 @@ export function createRuntime(deps = { db: makeDb().db }) {
         record.toolName,
         {
           description: record.description,
-          inputSchema: fromJsonSchema<Record<string, unknown>>(record.inputSchema as never, jsonSchemaValidator),
+          inputSchema: fromJsonSchema<Record<string, unknown>>(
+            record.inputSchema as never,
+            jsonSchemaValidator,
+          ),
         },
         async (inputs: Record<string, unknown>) => {
           const checked = await runFiveChecks({ db, record, customerId, inputs: inputs ?? {} });
@@ -69,11 +75,19 @@ export function createRuntime(deps = { db: makeDb().db }) {
             record,
             appKey,
             customerId,
+            customerToken,
+            identity: checked.identity,
             inputs: inputs ?? {},
           });
 
           const outcome =
-            result.kind === "success" ? "success" : result.kind === "app_error" ? "app_error" : "unavailable";
+            result.kind === "success"
+              ? "success"
+              : result.kind === "app_error"
+                ? "app_error"
+                : result.kind === "identity_unavailable"
+                  ? "refused"
+                  : "unavailable";
 
           await saveActionRecord(db, {
             projectSlug: appSlug,
@@ -82,8 +96,12 @@ export function createRuntime(deps = { db: makeDb().db }) {
             versionId: version?.id ?? null,
             checks: checked.checks,
             outcome,
-            detail: result.kind === "unavailable" ? result.detail : `status ${(result as { status: number }).status}`,
-            appCalled: true,
+            detail:
+              result.kind === "unavailable" || result.kind === "identity_unavailable"
+                ? result.detail
+                : `status ${(result as { status: number }).status}`,
+            // Identity failures happen before anything is sent, so the app was not called.
+            appCalled: result.kind !== "identity_unavailable",
           });
 
           // The app's own result is returned as it is - including its refusals (C8).
@@ -96,9 +114,19 @@ export function createRuntime(deps = { db: makeDb().db }) {
               content: [{ type: "text" as const, text: JSON.stringify(result.body) }],
             };
           }
+          if (result.kind === "identity_unavailable") {
+            return {
+              isError: true,
+              content: [
+                { type: "text" as const, text: "That tool is not set up correctly, so it cannot be used." },
+              ],
+            };
+          }
           return {
             isError: true,
-            content: [{ type: "text" as const, text: `${project!.name} is unavailable. Nothing was changed.` }],
+            content: [
+              { type: "text" as const, text: `${project!.name} is unavailable. Nothing was changed.` },
+            ],
           };
         },
       );
@@ -119,6 +147,19 @@ export function createRuntime(deps = { db: makeDb().db }) {
         resource: `${url.origin}`,
         authorization_servers: [process.env.SIGN_IN_ISSUER ?? "http://localhost:4002"],
       });
+    }
+
+    // Our public key, so an app can verify a mode A identity token (03 section 13).
+    if (url.pathname === "/.well-known/jwks.json") {
+      try {
+        return Response.json(await identityJwks(), {
+          headers: { "cache-control": "public, max-age=300" },
+        });
+      } catch {
+        // No key configured. Say so plainly rather than serve an empty key set, which
+        // an app could mistake for "this platform signs nothing".
+        return Response.json({ error: "no identity signing key configured" }, { status: 503 });
+      }
     }
 
     if (!appSlug) return new Response("not found", { status: 404 });
