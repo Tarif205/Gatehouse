@@ -1024,6 +1024,33 @@ Original title: "A job's status tells the developer where the work stands".
 
 What a job never does: it never publishes anything and never touches customers. It ends at *ready for review* or *failed*.
 
+### 8.8 Access when a version is published (19 Dec) (new)
+
+**Question answered:** Sara has already set who may use each tool in version 1. She publishes version 2. What happens to those settings?
+
+Access settings belong to a **version**, not to a project (section 11). So publishing a new version inherits nothing by itself: without a rule, every customer would silently lose access the moment a version is published, or - worse - would silently keep access to a tool that had changed underneath them.
+
+**The rule (decided 19 Dec)**
+
+| The tool in the new version | What happens to its access |
+|---|---|
+| **Unchanged** - same operation, same effect, same risk | Access is **copied forward** from the previous live version |
+| **Changed** - any of those three differs | **No access**, and the tool is flagged in review until the developer confirms |
+| **New** - not in the previous version | **No access** |
+| **Removed** - not in the new version | Its access ends with the old version; nothing is carried |
+
+"Same operation, same effect, same risk" means the API method and path, the effect text, and *needs confirmation* and *safe to repeat* are all identical. A tool whose description or inputs changed but whose operation and risk did not still counts as unchanged: the permission question has not changed. **Anything that alters what the tool does, or how dangerous it is, resets its access to nothing.** The safe direction is losing access, never gaining it.
+
+**What the developer sees.** The copied access is shown **pre-filled** in review, so Sara can see what she is about to publish and change any of it before publishing. Pre-filled is not the same as decided: a changed tool appears with no access and a flag, and the version cannot be published until she confirms it.
+
+**Written down.** Every copied setting is recorded in the access change records like any other change, with a reason naming where it came from ("copied from v1"). "Who gave this customer access to this tool?" must never answer "nobody knows, it was carried over".
+
+**Rolling back** marks the previous version live again. Because access belongs to a version, that version's own settings come back with it, exactly as they were. Rollback restores a state; it does not merge one.
+
+**Why not simply copy everything:** a tool can keep its name while its operation changes from "read one ticket" to "delete one ticket". Copying by name alone would hand every existing customer a permission nobody granted them. Comparing the operation and the risk is what makes carrying access forward safe at all.
+
+**Open question for Phase 2 (section 15):** whether a developer should be able to copy access from a version that is *not* the previous live one, for example when rolling forward past a version that was live only briefly.
+
 ## 9. Customer use workflow (steps C1 to C9)
 
 Customer rounds are numbered C1, C2, … to keep them apart from the developer rounds.
@@ -1381,6 +1408,7 @@ Storage only records the *name* of each secret, so a leak of Storage does not le
 - **Old versions are kept, not overwritten,** so the developer can switch back to one.
 - **Every record belongs to one project,** and every read is limited to that project, so one developer's data never mixes with another's.
 - **How long action and request ID records are kept** is an open question for section 11.
+- **(new, 19 Dec) Access settings belong to a version,** so publishing a new version copies them forward only for tools whose operation, effect and risk are unchanged; changed and new tools start with no access, and a removed tool's access ends with its version. Each copy is written to the access change records naming the version it came from. See section 8.8.
 - **(proposal, Phase 2 — planned) Connection type on a capability record:** `http` (default, version 1) or `adapter`, naming how the app is reached. A record saved without the field is read as `http`, so every capability record that exists today stays valid. See section 16.4.
 
 ---
@@ -1639,6 +1667,7 @@ The architecture is complete enough to build a first version, but its value rest
 - How customers find an app's MCP link.
 - Pricing.
 - The legacy-adapter questions in section 16.7 (which legacy systems are needed, who installs the adapter, network direction, sign-in without a modern login, how the adapter proves who it is) — Phase 2, planned.
+- **(new, 19 Dec)** Whether a developer may copy access forward from a version other than the previous live one — see section 8.8.
 
 ### Next validation milestone
 

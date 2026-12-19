@@ -60,6 +60,7 @@ Each app builds into its own Docker image.
 - PostgreSQL with jobs as locked rows (no queue). Docker on one cloud, one region.
 - API-first execution: the runtime calls the app's existing HTTP API.
 - v1 is API-first. Legacy systems are Phase 2 via a legacy adapter (blueprint section 16). Build the “call the app” step behind a connection type (`http` now).
+- Publishing a version copies access forward only for tools whose operation, effect and risk are unchanged. Changed and new tools start with no access; a removed tool's access ends with its version; each copy is recorded. Rollback restores that version's own access (blueprint section 8.8).
 
 ## Open items (ask before assuming)
 - How the customer's identity is passed to each developer's app (header, user token…).
