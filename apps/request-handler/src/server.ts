@@ -13,6 +13,14 @@ import { pathToFileURL } from "node:url";
 import { resolvePort, startListening } from "@packages/shared";
 import { accessChangeRequestSchema, listAccess, listAccessChanges, setAccess } from "./access.js";
 import { makeSql, type Sql } from "./db.js";
+import {
+  confirmTool,
+  confirmToolSchema,
+  prepareAccess,
+  publish,
+  reviewVersion,
+  rollback,
+} from "./publishing.js";
 
 const json = (res: import("node:http").ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { "content-type": "application/json" });
@@ -27,11 +35,70 @@ export function createAccessApi(sql: Sql) {
 
       if (url.pathname === "/health") return json(res, 200, { ok: true });
 
-      // /projects/:slug/access
-      if (parts[0] !== "projects" || parts[2] !== "access" || !parts[1]) {
+      if (parts[0] !== "projects" || !parts[1]) return json(res, 404, { error: "not found" });
+      const projectSlug = parts[1];
+
+      const readBody = async <T>(): Promise<T> => {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        return JSON.parse(raw || "{}") as T;
+      };
+
+      // --- publishing (slice 5) --------------------------------------------
+      // /projects/:slug/versions/:versionId/<action>
+      if (parts[2] === "versions" && parts[3]) {
+        const versionId = parts[3];
+        const action = parts[4];
+
+        if (req.method === "GET" && action === "review") {
+          const tools = await reviewVersion(sql, projectSlug, versionId);
+          if (!tools) return json(res, 404, { error: "no such version for this app" });
+          return json(res, 200, { versionId, tools });
+        }
+        if (req.method === "POST" && action === "prepare") {
+          const b = await readBody<{ preparedBy?: string }>();
+          if (!b.preparedBy) return json(res, 422, { error: "preparedBy is required" });
+          const result = await prepareAccess(sql, projectSlug, versionId, b.preparedBy);
+          return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+        }
+        if (req.method === "POST" && action === "confirm") {
+          const parsed = confirmToolSchema.safeParse(await readBody());
+          if (!parsed.success) {
+            return json(res, 422, { error: "invalid request", detail: parsed.error.issues });
+          }
+          const result = await confirmTool(sql, projectSlug, versionId, parsed.data.toolName);
+          return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+        }
+        if (req.method === "POST" && action === "publish") {
+          const b = await readBody<{ publishedBy?: string }>();
+          if (!b.publishedBy) return json(res, 422, { error: "publishedBy is required" });
+          const result = await publish(sql, projectSlug, versionId, b.publishedBy);
+          return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+        }
+        // Access on a DRAFT, so pre-filled copies can be changed before publishing.
+        if (req.method === "POST" && action === "access") {
+          const parsed = accessChangeRequestSchema.safeParse(await readBody());
+          if (!parsed.success) {
+            return json(res, 422, { error: "invalid request", detail: parsed.error.issues });
+          }
+          const result = await setAccess(sql, projectSlug, parsed.data, versionId);
+          return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+        }
+        if (req.method === "GET" && action === "access") {
+          return json(res, 200, { access: await listAccess(sql, projectSlug, versionId) });
+        }
         return json(res, 404, { error: "not found" });
       }
-      const projectSlug = parts[1];
+
+      if (req.method === "POST" && parts[2] === "rollback") {
+        const b = await readBody<{ by?: string }>();
+        if (!b.by) return json(res, 422, { error: "by is required" });
+        const result = await rollback(sql, projectSlug, b.by);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+      }
+
+      // --- access on the live version (slice 3) -----------------------------
+      if (parts[2] !== "access") return json(res, 404, { error: "not found" });
 
       if (req.method === "GET" && parts[3] === "changes") {
         return json(res, 200, { changes: await listAccessChanges(sql, projectSlug) });
@@ -40,9 +107,7 @@ export function createAccessApi(sql: Sql) {
         return json(res, 200, { access: await listAccess(sql, projectSlug) });
       }
       if (req.method === "POST") {
-        let body = "";
-        for await (const chunk of req) body += chunk;
-        const parsed = accessChangeRequestSchema.safeParse(JSON.parse(body || "{}"));
+        const parsed = accessChangeRequestSchema.safeParse(await readBody());
         if (!parsed.success) {
           return json(res, 422, { error: "invalid request", detail: parsed.error.issues });
         }

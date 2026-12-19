@@ -11,7 +11,7 @@ customers use through AI assistants, under each customer's own identity.
 The platform is **service-agnostic**. What differs per app is data in a *capability record*,
 never code: one shared tool runtime serves support desks, shops, CRMs and ERPs alike.
 
-**Status:** architecture complete; **slices 1-4 built and verified**. See
+**Status:** architecture complete; **slices 1-5 built and verified**. See
 [docs/05_Slice_Map.md](agent-ready-mcp-platform_documents/docs/05_Slice_Map.md) for build order.
 
 ---
@@ -37,7 +37,7 @@ Full index: [`agent-ready-mcp-platform_documents/README.md`](agent-ready-mcp-pla
 
 ```
 apps/tool-runtime      our one shared MCP server
-apps/request-handler   the developer's side. So far only the access write path (slice 3).
+apps/request-handler   the developer's side: the access write path and publishing
 packages/shared        the capability record's shape - the one definition both sides agree on
 fixtures/              DEV-ONLY test scenery. Never shipped, never deployed.
   helpdesk             a stand-in for "the developer's running app"
@@ -67,7 +67,7 @@ Two terminals:
 ```bash
 pnpm dev:helpdesk             # the fixture app        -> http://localhost:4001
 pnpm dev:runtime              # the tool runtime       -> http://localhost:8420
-pnpm dev:access               # the access write path  -> http://localhost:8421
+pnpm dev:access               # the request handler    -> http://localhost:8421
 ```
 
 Then mint a pass and point an MCP client at `http://localhost:8420/helpdesk`:
@@ -81,7 +81,7 @@ pnpm --filter @fixtures/dev-pass mint alice helpdesk
 | Port | What | Override with |
 |---|---|---|
 | **8420** | Tool runtime (MCP endpoint) | `PORT`, or `TOOL_RUNTIME_PORT` |
-| **8421** | Access write path (request handler) | `PORT`, or `REQUEST_HANDLER_PORT` |
+| **8421** | Request handler (access + publishing) | `PORT`, or `REQUEST_HANDLER_PORT` |
 | 4001 | HelpDesk fixture | `HELPDESK_PORT` |
 | 4101 | HelpDesk fixture, under test | kept apart from 4001 so a dev server and a test run cannot collide |
 | 4102 | Access write path, under test | as above |
@@ -108,7 +108,7 @@ Each app prints the port it chose **and where that came from** on startup.
 pnpm test
 ```
 
-61 tests: **48 acceptance** (the observable outcomes of slices 1-3 and of the identity
+74 tests: **61 acceptance** (the observable outcomes of slices 1-3 and of the identity
 work), **7 architecture** and **6 covering port selection and its error messages**. The architecture tests check the things that are easy to lose
 quietly — that the runtime contains no domain words, names no tool, never imports a
 fixture, and that dev-only surfaces refuse to run unguarded.

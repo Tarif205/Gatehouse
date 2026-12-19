@@ -27,6 +27,9 @@ export const versions = pgTable(
     number: integer("number").notNull(),
     status: text("status", { enum: ["draft", "live", "old"] }).notNull(),
     publishedAt: timestamp("published_at"),
+    publishedBy: text("published_by"),
+    /** The version this version's access was copied forward from (blueprint 8.8). */
+    accessCopiedFrom: text("access_copied_from"),
   },
   (t) => [index("version_project_status_idx").on(t.projectSlug, t.status)],
 );
@@ -60,6 +63,10 @@ export const capabilityRecords = pgTable(
     /** Slice 4 (F1 layer 3): whether the app dedupes on the request ID we send. */
     appHonoursRequestId: boolean("app_honours_request_id").notNull().default(false),
     status: text("status", { enum: ["draft", "approved"] }).notNull(),
+    /** Slice 5: whether the developer must still confirm this tool's access (8.8). */
+    accessReview: text("access_review", { enum: ["not_required", "pending", "confirmed"] })
+      .notNull()
+      .default("not_required"),
   },
   (t) => [uniqueIndex("capability_version_tool_idx").on(t.versionId, t.toolName)],
 );

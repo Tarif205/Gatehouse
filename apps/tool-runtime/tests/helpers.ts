@@ -108,6 +108,13 @@ export async function startRequestHandler(): Promise<ChildProcess> {
   throw new Error(`request handler did not start: ${childErr || "(no output)"}`);
 }
 
+const post = (path: string, body: unknown) =>
+  fetch(`http://localhost:${REQUEST_HANDLER_PORT}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
 /** Sara's access screen, over HTTP, exactly as the dashboard will use it. */
 export const sara = {
   set: (
@@ -123,6 +130,29 @@ export const sara = {
     fetch(`http://localhost:${REQUEST_HANDLER_PORT}/projects/${app}/access`).then((r) => r.json()),
   changes: (app: string) =>
     fetch(`http://localhost:${REQUEST_HANDLER_PORT}/projects/${app}/access/changes`).then((r) => r.json()),
+
+  // --- publishing (slice 5) ---------------------------------------------
+  prepare: (app: string, versionId: string, preparedBy: string) =>
+    post(`/projects/${app}/versions/${versionId}/prepare`, { preparedBy }),
+  review: (app: string, versionId: string) =>
+    fetch(`http://localhost:${REQUEST_HANDLER_PORT}/projects/${app}/versions/${versionId}/review`).then((r) =>
+      r.json(),
+    ),
+  confirm: (app: string, versionId: string, toolName: string, changedBy: string) =>
+    post(`/projects/${app}/versions/${versionId}/confirm`, { toolName, changedBy }),
+  publish: (app: string, versionId: string, publishedBy: string) =>
+    post(`/projects/${app}/versions/${versionId}/publish`, { publishedBy }),
+  rollback: (app: string, by: string) => post(`/projects/${app}/rollback`, { by }),
+  /** Change a pre-filled setting on a DRAFT, before it is published. */
+  setDraftAccess: (
+    app: string,
+    versionId: string,
+    body: { customerId: string; toolName: string; allowed: boolean; changedBy: string; reason?: string },
+  ) => post(`/projects/${app}/versions/${versionId}/access`, body),
+  draftAccess: (app: string, versionId: string) =>
+    fetch(`http://localhost:${REQUEST_HANDLER_PORT}/projects/${app}/versions/${versionId}/access`).then((r) =>
+      r.json(),
+    ),
 };
 
 export const hd = {

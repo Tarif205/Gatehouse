@@ -97,9 +97,16 @@ export async function seed(url = process.env.DATABASE_URL) {
   // Resolved here, not at module load: a module-level process.env read made the seed
   // depend on import order and silently pinned the wrong port once already.
   const apiBaseUrl = process.env.HELPDESK_BASE_URL ?? "http://localhost:4001";
+  // Clear the whole PROJECT, not just this version: once publishing exists a project can
+  // have several versions, and leaving another version's rows behind blocks the delete
+  // below with a foreign key error.
   await sql`DELETE FROM action_record WHERE project_slug = ${s.project.slug}`;
-  await sql`DELETE FROM access_change WHERE version_id = ${s.version.id}`;
-  await sql`DELETE FROM access_setting WHERE version_id = ${s.version.id}`;
+  await sql`
+    DELETE FROM access_change
+    WHERE version_id IN (SELECT id FROM version WHERE project_slug = ${s.project.slug})`;
+  await sql`
+    DELETE FROM access_setting
+    WHERE version_id IN (SELECT id FROM version WHERE project_slug = ${s.project.slug})`;
   await sql`DELETE FROM capability_record WHERE project_slug = ${s.project.slug}`;
   await sql`DELETE FROM version WHERE project_slug = ${s.project.slug}`;
   await sql`DELETE FROM project WHERE slug = ${s.project.slug}`;

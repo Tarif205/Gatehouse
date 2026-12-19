@@ -1,6 +1,6 @@
 # HANDOVER — takeover packet
 
-**Updated: 19 Dec 2026, after slice 4.**
+**Updated: 19 Dec 2026, after slice 5.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -19,7 +19,7 @@ file — fix it here rather than working around it.
 | Branch | `main` |
 | Commit | see `git log -1`; the last feature commit is slice 3's |
 | Remote | https://github.com/Tarif205/Gatehouse — pushed, local and remote in step |
-| Tests | **61 passing** (11 slice 1, 9 slice 2, 10 slice 3, 12 slice 4, 8 identity, 7 architecture, 4 ports) |
+| Tests | **74 passing** (11 slice 1, 9 slice 2, 10 slice 3, 12 slice 4, 13 slice 5, 8 identity, 7 architecture, 4 ports) |
 | Typecheck | clean |
 | Deployed anywhere? | **No.** Nothing has ever been deployed. Verified in test only. |
 
@@ -28,7 +28,7 @@ file — fix it here rather than working around it.
 `implemented` → **`verified in test`** → ~~independently reviewed~~ → ~~approved~~ →
 ~~deployed~~ → ~~verified live~~
 
-Claim only the stage the evidence supports. Slices 1-4 are *verified in test*. No
+Claim only the stage the evidence supports. Slices 1-5 are *verified in test*. No
 independent review has happened; the same person wrote the code and the tests.
 
 ---
@@ -73,9 +73,25 @@ reply deliberately never says "nothing was changed", because that is a claim we 
 A later repeat is re-sent **only** where the record says the app honours the request id;
 otherwise it is refused again.
 
+**Slice 5 — publishing a version, and what happens to access (blueprint 8.8).**
+Publishing marks a draft live in one transaction; the runtime serves it from the same link
+with nothing generated, deployed or restarted. A unique index allows only one live version
+per project, so no code path can produce two or none. Rolling back marks the previous
+version live again, and because access belongs to a version its own settings return with
+it — nothing is restored separately or merged.
+
+Access carry-forward follows the rule decided 19 Dec: copied forward only where the
+operation (method, path, connection type), the effect, and the risk (*needs confirmation*,
+*safe to repeat*) are all identical. A description or input change alone does not reset it —
+the permission question has not changed. Changed tools get no access and a `pending` flag
+that **blocks publishing** until the developer confirms. New tools get none. A removed
+tool's access ends with its version. Copies are written at *prepare* time, not at publish,
+so review shows them pre-filled and the developer can change them first; each copy is
+recorded with the reason "copied from vN".
+
 Of the eight containers, the **tool runtime** exists and the **request handler** has been
-started — only its access write path, nothing else. There is no dashboard, no analysis
-worker, no sign-in service.
+started — its access write path and publishing, nothing else. There is no dashboard, no
+analysis worker, no sign-in service.
 
 ### Layout
 
@@ -98,7 +114,7 @@ pnpm install
 cp .env.example .env            # fill in the two dev values
 docker compose up -d            # PostgreSQL on 5433
 pnpm db:push && pnpm seed
-pnpm test                       # expect 61 passing; it loads .env itself
+pnpm test                       # expect 74 passing; it loads .env itself
 ```
 
 To run it by hand: `pnpm dev:helpdesk` (4001), `pnpm dev:runtime`, and if you need the
@@ -129,8 +145,9 @@ State these in any demo. None is an oversight.
 | **Developer sign-in for the access API** — it trusts its caller and refuses to start without `ALLOW_UNAUTHENTICATED_ACCESS_API=yes-local-only` | with the request handler proper |
 | CIMD / client registration | with the sign-in service |
 | Managed secret vault — one env var behind `vault.ts` | B2 |
-| Publishing, versions, rollback | slice 5 |
 | Trimming inputs before storing them (section 11 wants sensitive content removed), so `action_record` stores a fingerprint of the inputs and not the inputs | its own piece of work |
+| **Anything that creates a draft version.** The analysis worker is what will; until then a draft has to be written directly, as `slice5.test.ts` does | slice 7 |
+| A dashboard. "Review" is an HTTP endpoint returning the pre-filled access, not a screen | with the dashboard |
 | Confirmation flow — the check exists and fails closed, but no record uses it | slice 6 |
 | Analysis worker and the discovery agent | slice 7 |
 | Legacy adapters (`connectionType: "adapter"`) — fails closed today | Phase 2, blueprint §16 |
@@ -184,19 +201,29 @@ the attempt leaves no trace. A test covers exactly that case.
 
 ---
 
+## 7a. Where to look first in slice 5's code
+
+`apps/request-handler/src/publishing.ts` holds the whole rule. `accessRelevantChange` is
+the function to read first: it decides whether a tool's permission question has changed,
+and everything else follows from it. Deliberately NOT compared there: description and
+inputs.
+
+---
+
 ## 7. Next action
 
-**Slice 5 — "Sara publishes a version and the live tools change at the same link."**
+**Slice 6 — "Alice confirms a risky action before it happens."**
 
-Draft → live must be one atomic change, rollback must restore the previous version in one
-step, and the customer's link never changes. Everything so far has run against a single
-seeded version whose status is already `live`; nothing creates a draft, promotes it, or
-puts it back. The `version` table and its `status` column exist and the runtime already
-reads only the live version, which is the foundation.
+Check 5 already exists and fails closed, but no record uses it: `needsConfirmation` has
+never been true on a live tool, so the check has only ever been proven by a unit-style
+test. What is missing is the approval itself — bound to the tool *and* its inputs, with a
+short expiry, and not replayable for a different action.
 
-Watch for: access settings are keyed to a **version id**, so publishing a new version must
-decide what happens to the access Sara already set on the old one. That question is not
-answered anywhere yet and should be settled before building.
+Watch for: the MCP SDK has a first-class way to do this. `inputRequired` / `elicitInput`
+appear in its API, and `ctx.mcpReq.inputResponses` carries a retried request's answers.
+Check whether that mechanism fits before building a confirmation flow by hand — the same
+check paid off in slice 4, where the SDK turned out to carry a client's request id through
+`_meta` intact.
 
-Do not start B3's sign-in service as part of slice 5; the owner is still confirming WorkOS
+Do not start B3's sign-in service as part of slice 6; the owner is still confirming WorkOS
 pricing.

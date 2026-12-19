@@ -92,6 +92,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS "action_request_id_idx"
   WHERE "request_id" IS NOT NULL AND "safe_to_repeat" = false AND "outcome" = 'success';
 CREATE INDEX IF NOT EXISTS "action_repeat_window_idx"
   ON "action_record" ("project_slug","customer_id","tool_name","inputs_fingerprint","created_at");
+
+-- Slice 5 (publishing). Additive, same reason as above.
+ALTER TABLE "capability_record"
+  -- Whether a developer still has to confirm this tool's access before the version can go
+  -- live (blueprint 8.8). 'not_required' for an unchanged or new tool, 'pending' for one
+  -- whose operation, effect or risk changed, 'confirmed' once the developer has said so.
+  ADD COLUMN IF NOT EXISTS "access_review" text NOT NULL DEFAULT 'not_required';
+ALTER TABLE "version"
+  -- Who published it, and which version its access was copied from.
+  ADD COLUMN IF NOT EXISTS "published_by" text,
+  ADD COLUMN IF NOT EXISTS "access_copied_from" text;
+-- AT MOST ONE live version per project. This is what makes "draft to live is one atomic
+-- change" true: the switch happens in a transaction, and the database refuses any moment
+-- where two versions of the same project are both live.
+CREATE UNIQUE INDEX IF NOT EXISTS "version_one_live_idx"
+  ON "version" ("project_slug") WHERE "status" = 'live';
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

@@ -40,8 +40,10 @@ export async function setAccess(
   sql: Sql,
   projectSlug: string,
   req: AccessChangeRequest,
+  /** A draft's id, when the developer is editing pre-filled access before publishing. */
+  onVersionId?: string,
 ): Promise<AccessChangeResult> {
-  const versionId = await liveVersionId(sql, projectSlug);
+  const versionId = onVersionId ?? (await liveVersionId(sql, projectSlug));
   if (!versionId) return { ok: false, reason: "that app has no live version" };
 
   // Access may only be set for a tool the live version actually has, so a typo cannot
@@ -82,8 +84,8 @@ export async function setAccess(
 }
 
 /** What is true now, for the dashboard's access screen. */
-export async function listAccess(sql: Sql, projectSlug: string) {
-  const versionId = await liveVersionId(sql, projectSlug);
+export async function listAccess(sql: Sql, projectSlug: string, onVersionId?: string) {
+  const versionId = onVersionId ?? (await liveVersionId(sql, projectSlug));
   if (!versionId) return [];
   return await sql`
     select customer_id, tool_name, allowed from access_setting
