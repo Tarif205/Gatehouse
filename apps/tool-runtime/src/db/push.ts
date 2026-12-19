@@ -65,6 +65,33 @@ CREATE TABLE IF NOT EXISTS "action_record" (
   "app_called" boolean NOT NULL,
   "created_at" timestamp NOT NULL DEFAULT now()
 );
+
+-- Slice 4 (failure F1). Added as ALTERs, not by editing the CREATEs above: a migration
+-- that has already run is never altered, and every new column has a default so records
+-- written before slice 4 stay valid.
+ALTER TABLE "capability_record"
+  ADD COLUMN IF NOT EXISTS "repeat_window_seconds" integer NOT NULL DEFAULT 60,
+  ADD COLUMN IF NOT EXISTS "app_honours_request_id" boolean NOT NULL DEFAULT false;
+ALTER TABLE "action_record"
+  ADD COLUMN IF NOT EXISTS "request_id" text,
+  ADD COLUMN IF NOT EXISTS "inputs_fingerprint" text,
+  ADD COLUMN IF NOT EXISTS "result" jsonb,
+  -- The tool's own "safe to repeat" as it was AT THE TIME. Snapshotted because the
+  -- answer to "should this have been deduplicated?" must not change when a record is
+  -- later edited - and because the index below needs it.
+  ADD COLUMN IF NOT EXISTS "safe_to_repeat" boolean NOT NULL DEFAULT true;
+-- At most one SUCCEEDED action per request ID, per customer, per tool, for tools that are
+-- not safe to repeat. This is what makes "a repeat does not act twice" hold even when two
+-- repeats arrive at the same instant, which code alone cannot promise.
+--
+-- It counts successes, not attempts, on purpose. An attempt whose outcome we never learned
+-- must not occupy the slot: where the app deduplicates on the id, re-sending is the correct
+-- move, and its success is the one and only success for that id.
+CREATE UNIQUE INDEX IF NOT EXISTS "action_request_id_idx"
+  ON "action_record" ("project_slug","customer_id","tool_name","request_id")
+  WHERE "request_id" IS NOT NULL AND "safe_to_repeat" = false AND "outcome" = 'success';
+CREATE INDEX IF NOT EXISTS "action_repeat_window_idx"
+  ON "action_record" ("project_slug","customer_id","tool_name","inputs_fingerprint","created_at");
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

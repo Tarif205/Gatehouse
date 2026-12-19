@@ -16,17 +16,30 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
-import { resolvePort, startListening } from "@packages/shared";
+import { fingerprintInputs, REQUEST_ID_META_KEY, resolvePort, startListening } from "@packages/shared";
 import { callApp } from "./app-caller.js";
 import { makeDb } from "./db/client.js";
 import { runFiveChecks } from "./five-checks.js";
 import { identityJwks } from "./identity-token.js";
 import { saveActionRecord } from "./recorder.js";
+import { checkForRepeat, unresolvedMessage } from "./repeat-guard.js";
 import { checkPass } from "./sign-in-check.js";
 import { isAllowedNow, loadLiveTools, loadLiveVersion, loadProject } from "./tool-loader.js";
 import { getAppKey } from "./vault.js";
 
 const jsonSchemaValidator = new AjvJsonSchemaValidator();
+
+/** Just the part of the SDK's tool context we read: the request's `_meta` envelope. */
+type ToolCallContext = { mcpReq?: { _meta?: Record<string, unknown> } };
+
+/**
+ * The request ID the agent app sent, if it sent one (blueprint 13.1 layer 1).
+ * Anything that is not a non-empty string is treated as absent rather than coerced.
+ */
+function readRequestId(ctx: ToolCallContext): string | undefined {
+  const value = ctx?.mcpReq?._meta?.[REQUEST_ID_META_KEY];
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
 
 export function createRuntime(deps = { db: makeDb().db }) {
   const { db } = deps;
@@ -63,8 +76,20 @@ export function createRuntime(deps = { db: makeDb().db }) {
             jsonSchemaValidator,
           ),
         },
-        async (inputs: Record<string, unknown>) => {
-          const checked = await runFiveChecks({ db, record, customerId, inputs: inputs ?? {} });
+        async (inputs: Record<string, unknown>, ctx2: ToolCallContext) => {
+          const args = inputs ?? {};
+          // Blueprint 13.1 layer 1: the agent app marks a repeat with the same id. When it
+          // sends none we make one, so every action record still carries one - it just
+          // cannot match a repeat the client never marked.
+          const requestId = readRequestId(ctx2) ?? randomUUID();
+          const fingerprint = fingerprintInputs(args);
+          const record4 = {
+            requestId,
+            inputsFingerprint: fingerprint,
+            safeToRepeat: record.safeToRepeat,
+          };
+
+          const checked = await runFiveChecks({ db, record, customerId, inputs: args });
 
           if (!checked.ok) {
             await saveActionRecord(db, {
@@ -76,10 +101,68 @@ export function createRuntime(deps = { db: makeDb().db }) {
               outcome: "refused",
               detail: checked.refusal,
               appCalled: false, // the app is never called when a check says no
+              ...record4,
             });
             return { isError: true, content: [{ type: "text" as const, text: checked.refusal }] };
           }
 
+          // All five checks said yes. Before doing anything, has this already been done?
+          const repeat = await checkForRepeat(db, {
+            record,
+            projectSlug: appSlug,
+            customerId,
+            requestId,
+            fingerprint,
+          });
+
+          if (repeat.kind === "return_saved") {
+            await saveActionRecord(db, {
+              projectSlug: appSlug,
+              customerId,
+              toolName: record.toolName,
+              versionId: version?.id ?? null,
+              checks: checked.checks,
+              outcome: "repeat",
+              detail: `matched an earlier attempt by ${repeat.because}`,
+              appCalled: false, // nothing was done a second time
+              ...record4,
+              result: repeat.earlier.result,
+            });
+            // Say that it is the earlier answer, so neither the customer nor the assistant
+            // reads it as a second action having happened.
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify({
+                    alreadyDone: true,
+                    note: "This was already done a moment ago; this is that same result, not a new one.",
+                    result: repeat.earlier.result,
+                  }),
+                },
+              ],
+            };
+          }
+
+          if (repeat.kind === "unresolved") {
+            // Sent once, never answered, and the app cannot dedupe. Say so; guess nothing.
+            const message = unresolvedMessage(project!.name);
+            await saveActionRecord(db, {
+              projectSlug: appSlug,
+              customerId,
+              toolName: record.toolName,
+              versionId: version?.id ?? null,
+              checks: checked.checks,
+              outcome: "outcome_unknown",
+              detail: "earlier attempt unresolved and the app does not honour the request id",
+              appCalled: false,
+              ...record4,
+            });
+            return { isError: true, content: [{ type: "text" as const, text: message }] };
+          }
+
+          // `proceed` and `resend_to_app` both call the app. They differ only in why it is
+          // safe: nothing matched, or the app dedupes on the id we are about to send.
           const appKey = await getAppKey(project!.appKeySecretName);
           const result = await callApp({
             project: project!,
@@ -88,7 +171,8 @@ export function createRuntime(deps = { db: makeDb().db }) {
             customerId,
             customerToken,
             identity: checked.identity,
-            inputs: inputs ?? {},
+            requestId,
+            inputs: args,
           });
 
           const outcome =
@@ -98,7 +182,9 @@ export function createRuntime(deps = { db: makeDb().db }) {
                 ? "app_error"
                 : result.kind === "identity_unavailable"
                   ? "refused"
-                  : "unavailable";
+                  : result.kind === "outcome_unknown"
+                    ? "outcome_unknown"
+                    : "unavailable";
 
           await saveActionRecord(db, {
             projectSlug: appSlug,
@@ -108,11 +194,16 @@ export function createRuntime(deps = { db: makeDb().db }) {
             checks: checked.checks,
             outcome,
             detail:
-              result.kind === "unavailable" || result.kind === "identity_unavailable"
+              result.kind === "unavailable" ||
+              result.kind === "identity_unavailable" ||
+              result.kind === "outcome_unknown"
                 ? result.detail
                 : `status ${(result as { status: number }).status}`,
             // Identity failures happen before anything is sent, so the app was not called.
             appCalled: result.kind !== "identity_unavailable",
+            ...record4,
+            // Saved so a repeat carrying this id can be answered without acting again.
+            result: result.kind === "success" ? result.body : null,
           });
 
           // The app's own result is returned as it is - including its refusals (C8).
@@ -131,6 +222,13 @@ export function createRuntime(deps = { db: makeDb().db }) {
               content: [
                 { type: "text" as const, text: "That tool is not set up correctly, so it cannot be used." },
               ],
+            };
+          }
+          if (result.kind === "outcome_unknown") {
+            // "Nothing was changed" would be a claim we cannot make (blueprint 13, rule 4).
+            return {
+              isError: true,
+              content: [{ type: "text" as const, text: unresolvedMessage(project!.name) }],
             };
           }
           return {

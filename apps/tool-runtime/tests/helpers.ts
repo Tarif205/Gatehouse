@@ -133,6 +133,14 @@ export const hd = {
   clearLog: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/clear-log`).then((r) => r.json()),
   /** Makes the next write wait, so a test can change access mid-flight (failure F2). */
   slow: (ms: number) => fetch(`http://localhost:${HELPDESK_PORT}/__test/slow?ms=${ms}`).then((r) => r.json()),
+  /** Makes the next write arrive, take effect, and never answer (F1, outcome unknown). */
+  hang: (on: boolean) =>
+    fetch(`http://localhost:${HELPDESK_PORT}/__test/hang?on=${on ? 1 : 0}`).then((r) => r.json()),
+  /** Turns the app's OWN duplicate rule off, to show where our protection ends. */
+  ignoreRequestIds: (on: boolean) =>
+    fetch(`http://localhost:${HELPDESK_PORT}/__test/ignore-request-ids?on=${on ? 1 : 0}`).then((r) =>
+      r.json(),
+    ),
   fail: (on: boolean) =>
     fetch(`http://localhost:${HELPDESK_PORT}/__test/fail?on=${on ? 1 : 0}`).then((r) => r.json()),
 };
@@ -146,7 +154,14 @@ export function runtime() {
 /** One MCP tools/call over Streamable HTTP, as an assistant would send it. */
 export async function callTool(
   fetchHandler: (r: Request) => Promise<Response>,
-  opts: { app: string; pass?: string; tool: string; args: Record<string, unknown> },
+  opts: {
+    app: string;
+    pass?: string;
+    tool: string;
+    args: Record<string, unknown>;
+    /** The id an agent app sends to say "this is the same request as before" (F1 layer 1). */
+    requestId?: string;
+  },
 ) {
   const req = new Request(`http://localhost:4555/${opts.app}`, {
     method: "POST",
@@ -159,7 +174,11 @@ export async function callTool(
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: opts.tool, arguments: opts.args },
+      params: {
+        name: opts.tool,
+        arguments: opts.args,
+        ...(opts.requestId ? { _meta: { "com.gatehouse/request-id": opts.requestId } } : {}),
+      },
     }),
   });
   const res = await fetchHandler(req);

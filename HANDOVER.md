@@ -1,6 +1,6 @@
 # HANDOVER — takeover packet
 
-**Updated: 19 Dec 2026, after slice 3.**
+**Updated: 19 Dec 2026, after slice 4.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -19,7 +19,7 @@ file — fix it here rather than working around it.
 | Branch | `main` |
 | Commit | see `git log -1`; the last feature commit is slice 3's |
 | Remote | https://github.com/Tarif205/Gatehouse — pushed, local and remote in step |
-| Tests | **49 passing** (11 slice 1, 9 slice 2, 9 slice 3, 8 identity, 7 architecture, 5 ports) |
+| Tests | **61 passing** (11 slice 1, 9 slice 2, 10 slice 3, 12 slice 4, 8 identity, 7 architecture, 4 ports) |
 | Typecheck | clean |
 | Deployed anywhere? | **No.** Nothing has ever been deployed. Verified in test only. |
 
@@ -28,7 +28,7 @@ file — fix it here rather than working around it.
 `implemented` → **`verified in test`** → ~~independently reviewed~~ → ~~approved~~ →
 ~~deployed~~ → ~~verified live~~
 
-Claim only the stage the evidence supports. Slices 1-3 are *verified in test*. No
+Claim only the stage the evidence supports. Slices 1-4 are *verified in test*. No
 independent review has happened; the same person wrote the code and the tests.
 
 ---
@@ -58,6 +58,21 @@ on the next request with nothing to push or clear, because the runtime re-reads 
 every time. A request already in flight **finishes** (failure F2). Every change is written
 to a new `access_change` record: who, what, from what, and why.
 
+**Slice 4 — a repeat does not act twice (failure F1).**
+All three layers the blueprint asks for. **1** The agent app marks a repeat by sending the
+same id in the call's `_meta` under `com.gatehouse/request-id`; we return the answer saved
+the first time and do not call the app. **2** When it sends no id, an identical call from
+the same customer to the same tool inside the tool's own `repeatWindowSeconds` counts as a
+likely repeat. Both only apply to tools whose record says they are *not* safe to repeat, so
+reading is never blocked or served stale. **3** The id goes to the app as
+`Idempotency-Key`, so an app with its own duplicate rule can apply it.
+
+A request that was **sent** and never answered is marked `outcome_unknown` and never
+guessed at. The customer is told plainly that we could not learn whether it completed; the
+reply deliberately never says "nothing was changed", because that is a claim we cannot make.
+A later repeat is re-sent **only** where the record says the app honours the request id;
+otherwise it is refused again.
+
 Of the eight containers, the **tool runtime** exists and the **request handler** has been
 started — only its access write path, nothing else. There is no dashboard, no analysis
 worker, no sign-in service.
@@ -83,7 +98,7 @@ pnpm install
 cp .env.example .env            # fill in the two dev values
 docker compose up -d            # PostgreSQL on 5433
 pnpm db:push && pnpm seed
-pnpm test                       # expect 49 passing; it loads .env itself
+pnpm test                       # expect 61 passing; it loads .env itself
 ```
 
 To run it by hand: `pnpm dev:helpdesk` (4001), `pnpm dev:runtime`, and if you need the
@@ -114,8 +129,8 @@ State these in any demo. None is an oversight.
 | **Developer sign-in for the access API** — it trusts its caller and refuses to start without `ALLOW_UNAUTHENTICATED_ACCESS_API=yes-local-only` | with the request handler proper |
 | CIMD / client registration | with the sign-in service |
 | Managed secret vault — one env var behind `vault.ts` | B2 |
-| Request IDs / duplicate protection | slice 4 |
 | Publishing, versions, rollback | slice 5 |
+| Trimming inputs before storing them (section 11 wants sensitive content removed), so `action_record` stores a fingerprint of the inputs and not the inputs | its own piece of work |
 | Confirmation flow — the check exists and fails closed, but no record uses it | slice 6 |
 | Analysis worker and the discovery agent | slice 7 |
 | Legacy adapters (`connectionType: "adapter"`) — fails closed today | Phase 2, blueprint §16 |
@@ -157,6 +172,13 @@ the attempt leaves no trace. A test covers exactly that case.
   won't obey text inside a returned record. Blueprint §15, risk row 7, stays open.
 - **Two credential-shaped strings are in the repo**, in dev fixtures that throw when
   `NODE_ENV=production`. Product code has no fallback secret; it fails closed.
+- **Simultaneous duplicate sends are not fully solved, and cannot be by us alone.** Our
+  check-then-act has a theoretical race. A unique index claims one *success* per request id
+  for a non-repeatable tool, and a test proves that index exists and is shaped correctly —
+  but no test proves the race itself, because two calls through the handler were serialised
+  ~14ms apart and never reached it. And an index cannot stop the *app* from acting twice:
+  if the app has no duplicate rule, two truly simultaneous sends can create two tickets.
+  That is precisely why the blueprint has layer 3, and why `appHonoursRequestId` matters.
 - **Running on Node 22**, while `03_Tech_Stack.md` specifies Node 26 LTS. Upgrade before
   deploying.
 
@@ -164,13 +186,17 @@ the attempt leaves no trace. A test covers exactly that case.
 
 ## 7. Next action
 
-**Slice 4 — "A repeated request does not create a second ticket."**
+**Slice 5 — "Sara publishes a version and the live tools change at the same link."**
 
-The first slice where the platform must remember something about an attempt rather than
-just check it. Needs: a request ID carried on every call, the saved answer returned for a
-repeat, and the *outcome unknown* case resolved by asking the app rather than guessing —
-blueprint failure F1. `action_record` already exists and is written for every attempt,
-which is the foundation; what is missing is the request ID and the repeat lookup.
+Draft → live must be one atomic change, rollback must restore the previous version in one
+step, and the customer's link never changes. Everything so far has run against a single
+seeded version whose status is already `live`; nothing creates a draft, promotes it, or
+puts it back. The `version` table and its `status` column exist and the runtime already
+reads only the live version, which is the foundation.
 
-Do not start B3's sign-in service as part of slice 4; the owner is still confirming
-WorkOS pricing.
+Watch for: access settings are keyed to a **version id**, so publishing a new version must
+decide what happens to the access Sara already set on the old one. That question is not
+answered anywhere yet and should be settled before building.
+
+Do not start B3's sign-in service as part of slice 5; the owner is still confirming WorkOS
+pricing.

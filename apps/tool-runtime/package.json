@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "tsx --env-file-if-exists=../../.env src/server.ts",
-    "db:push": "tsx src/db/push.ts",
-    "seed": "tsx src/db/seed-helpdesk.ts",
+    "db:push": "tsx --env-file-if-exists=../../.env src/db/push.ts",
+    "seed": "tsx --env-file-if-exists=../../.env src/db/seed-helpdesk.ts",
     "test": "vitest run",
-    "keygen": "tsx src/db/make-identity-key.ts"
+    "keygen": "tsx --env-file-if-exists=../../.env src/db/make-identity-key.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.6.0",

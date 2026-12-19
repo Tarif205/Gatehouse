@@ -55,6 +55,10 @@ export const capabilityRecords = pgTable(
     effect: text("effect").notNull(),
     needsConfirmation: boolean("needs_confirmation").notNull().default(false),
     safeToRepeat: boolean("safe_to_repeat").notNull().default(false),
+    /** Slice 4 (F1 layer 2): how long identical calls count as a likely repeat. */
+    repeatWindowSeconds: integer("repeat_window_seconds").notNull().default(60),
+    /** Slice 4 (F1 layer 3): whether the app dedupes on the request ID we send. */
+    appHonoursRequestId: boolean("app_honours_request_id").notNull().default(false),
     status: text("status", { enum: ["draft", "approved"] }).notNull(),
   },
   (t) => [uniqueIndex("capability_version_tool_idx").on(t.versionId, t.toolName)],
@@ -107,8 +111,16 @@ export const actionRecords = pgTable("action_record", {
   toolName: text("tool_name").notNull(),
   versionId: text("version_id"),
   checks: jsonb("checks").notNull(),
-  outcome: text("outcome", { enum: ["success", "refused", "app_error", "unavailable"] }).notNull(),
+  outcome: text("outcome", {
+    enum: ["success", "refused", "app_error", "unavailable", "repeat", "outcome_unknown"],
+  }).notNull(),
   detail: text("detail"),
   appCalled: boolean("app_called").notNull(),
+  /** Slice 4: the request ID this attempt carried, and what was answered. */
+  requestId: text("request_id"),
+  inputsFingerprint: text("inputs_fingerprint"),
+  /** The tool's "safe to repeat" as it was at the time of this attempt. */
+  safeToRepeat: boolean("safe_to_repeat").notNull().default(true),
+  result: jsonb("result"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });

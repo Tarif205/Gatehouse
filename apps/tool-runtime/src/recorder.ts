@@ -20,10 +20,33 @@ export async function saveActionRecord(
     toolName: string;
     versionId: string | null;
     checks: CheckOutcome[];
-    outcome: "success" | "refused" | "app_error" | "unavailable";
+    outcome: ActionOutcome;
     detail?: string;
     appCalled: boolean;
+    /** Slice 4: the request ID this attempt carried, and what was answered. */
+    requestId?: string | null;
+    inputsFingerprint?: string | null;
+    safeToRepeat?: boolean;
+    result?: unknown;
   },
 ): Promise<void> {
-  await db.insert(actionRecords).values({ id: randomUUID(), ...r, detail: r.detail ?? null });
+  await db.insert(actionRecords).values({
+    id: randomUUID(),
+    ...r,
+    detail: r.detail ?? null,
+    requestId: r.requestId ?? null,
+    inputsFingerprint: r.inputsFingerprint ?? null,
+    safeToRepeat: r.safeToRepeat ?? true,
+    result: (r.result ?? null) as never,
+  });
 }
+
+export type ActionOutcome =
+  | "success"
+  | "refused"
+  | "app_error"
+  | "unavailable"
+  /** This attempt was a repeat, so the saved answer was returned and nothing was done. */
+  | "repeat"
+  /** The request was sent and we never learned what happened. Never treated as either. */
+  | "outcome_unknown";

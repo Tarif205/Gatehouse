@@ -11,7 +11,7 @@ customers use through AI assistants, under each customer's own identity.
 The platform is **service-agnostic**. What differs per app is data in a *capability record*,
 never code: one shared tool runtime serves support desks, shops, CRMs and ERPs alike.
 
-**Status:** architecture complete; **slices 1-3 built and verified**. See
+**Status:** architecture complete; **slices 1-4 built and verified**. See
 [docs/05_Slice_Map.md](agent-ready-mcp-platform_documents/docs/05_Slice_Map.md) for build order.
 
 ---
@@ -108,7 +108,7 @@ Each app prints the port it chose **and where that came from** on startup.
 pnpm test
 ```
 
-49 tests: **36 acceptance** (the observable outcomes of slices 1-3 and of the identity
+61 tests: **48 acceptance** (the observable outcomes of slices 1-3 and of the identity
 work), **7 architecture** and **6 covering port selection and its error messages**. The architecture tests check the things that are easy to lose
 quietly — that the runtime contains no domain words, names no tool, never imports a
 fixture, and that dev-only surfaces refuse to run unguarded.

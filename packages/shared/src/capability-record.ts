@@ -106,7 +106,25 @@ export const capabilityRecordSchema = z.object({
   /** Risk handling (blueprint section 3.1). */
   effect: z.string(),
   needsConfirmation: z.boolean(),
+  /**
+   * Whether running this tool twice with the same inputs is harmless. Reading is; creating
+   * a ticket or cancelling an order is not. Blueprint 13.1 makes this the field that decides
+   * repeat protection, so `false` turns it on and `true` turns it off.
+   */
   safeToRepeat: z.boolean(),
+  /**
+   * How long two identical calls count as a likely repeat (blueprint 13.1, layer 2).
+   * Only consulted when `safeToRepeat` is false. The blueprint leaves the length to be
+   * decided per tool, which is what this field is.
+   */
+  repeatWindowSeconds: z.number().int().nonnegative().max(86_400).default(60),
+  /**
+   * Whether the app itself honours the request ID we send as `Idempotency-Key`
+   * (blueprint 13.1, layer 3). This is the ONLY thing that makes it safe to re-send a
+   * request whose outcome we never learned: if the app dedupes, re-sending cannot double
+   * the effect. When it is false an unknown outcome is reported, never guessed at.
+   */
+  appHonoursRequestId: z.boolean().default(false),
 
   status: z.enum(["draft", "approved"]),
 });
@@ -139,3 +157,30 @@ export const CHECK_ORDER = [
 export type CheckName = (typeof CHECK_ORDER)[number];
 
 export type CheckOutcome = { check: CheckName; passed: boolean; reason?: string };
+
+/**
+ * The namespaced `_meta` key an agent app uses to say "this is the same request as before"
+ * (blueprint 13.1, layer 1). Namespaced because `_meta` is shared with the protocol's own
+ * reserved keys. When a client does not send one the runtime makes one up, which still
+ * gives every action a request ID - it just cannot match a repeat the client did not mark.
+ */
+export const REQUEST_ID_META_KEY = "com.gatehouse/request-id";
+
+/**
+ * A stable fingerprint of a call's inputs, for layer 2's "same inputs" test.
+ * Keys are sorted so that `{a,b}` and `{b,a}` are the same call.
+ */
+export function fingerprintInputs(inputs: Record<string, unknown>): string {
+  const stable = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(stable);
+    if (v && typeof v === "object") {
+      return Object.fromEntries(
+        Object.entries(v as Record<string, unknown>)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([k, val]) => [k, stable(val)]),
+      );
+    }
+    return v;
+  };
+  return JSON.stringify(stable(inputs));
+}

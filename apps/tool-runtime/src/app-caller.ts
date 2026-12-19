@@ -13,10 +13,21 @@ import { request } from "undici";
 import { mintIdentityToken } from "./identity-token.js";
 import type { LiveTool, Project } from "./tool-loader.js";
 
+/** How long we wait for the app. Read per call so a test can shorten it. */
+function appCallTimeoutMs(): number {
+  const raw = Number(process.env.APP_CALL_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : 10_000;
+}
+
 export type AppCallResult =
   | { kind: "success"; status: number; body: unknown }
   | { kind: "app_error"; status: number; body: unknown }
   | { kind: "unavailable"; detail: string }
+  /**
+   * The request WAS sent and no answer came back. Not the same as unavailable: the action
+   * may well have happened, so it must never be quietly retried (blueprint 13.1).
+   */
+  | { kind: "outcome_unknown"; detail: string }
   /** Identity could not be produced. The app was NOT called. */
   | { kind: "identity_unavailable"; detail: string };
 
@@ -57,6 +68,31 @@ async function applyIdentity(
   }
 }
 
+/**
+ * Did the request leave us, or never get out of the door?
+ *
+ * It decides whether a failure is "nothing happened, safe to try again" or "this may have
+ * happened, do not repeat it". Getting it wrong in the safe-sounding direction is what
+ * creates a second ticket, so anything we cannot place as definitely-not-sent is treated
+ * as possibly-sent.
+ */
+function wasRequestSent(e: { code?: string; cause?: unknown }): boolean {
+  const code = e.code ?? (e.cause as { code?: string } | undefined)?.code ?? "";
+  // The connection itself never came up, so nothing was sent.
+  const neverSent = new Set([
+    "ECONNREFUSED",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "EHOSTUNREACH",
+    "ENETUNREACH",
+    "UND_ERR_CONNECT_TIMEOUT",
+  ]);
+  if (neverSent.has(code)) return false;
+  // A timeout waiting for headers or body, a reset, a closed socket: the app may have
+  // received and acted on it. Treat an unrecognised failure the same way.
+  return true;
+}
+
 export async function callApp(args: {
   project: Project;
   record: LiveTool;
@@ -66,6 +102,8 @@ export async function callApp(args: {
   customerToken?: string;
   /** Already resolved and allowed by check 2 - this function never resolves it itself. */
   identity: IdentityMechanism;
+  /** Sent on as `Idempotency-Key` so an app with its own duplicate rules can apply them. */
+  requestId?: string;
   inputs: Record<string, unknown>;
 }): Promise<AppCallResult> {
   const { project, record, appKey, customerId, identity, inputs } = args;
@@ -74,6 +112,9 @@ export async function callApp(args: {
     authorization: `Bearer ${appKey}`,
     "content-type": "application/json",
   };
+  // Blueprint 13.1 layer 3. Sent whether or not the app honours it; the record says
+  // whether we may RELY on it, and only that decides whether a re-send is safe.
+  if (args.requestId) headers["idempotency-key"] = args.requestId;
   const applied = await applyIdentity(headers, identity, customerId, args.customerToken).catch(
     (err: unknown) => ({ ok: false as const, detail: String((err as Error)?.message ?? err) }),
   );
@@ -91,8 +132,8 @@ export async function callApp(args: {
       method: record.apiMethod,
       headers,
       body: hasBody ? JSON.stringify(inputs) : undefined,
-      headersTimeout: 10_000,
-      bodyTimeout: 10_000,
+      headersTimeout: appCallTimeoutMs(),
+      bodyTimeout: appCallTimeoutMs(),
     });
     const text = await res.body.text();
     const body: unknown = text ? JSON.parse(text) : null;
@@ -104,6 +145,7 @@ export async function callApp(args: {
     // undici wraps connection errors and often leaves message empty; keep code and cause.
     const e = err as { message?: string; code?: string; cause?: unknown };
     const parts = [e.code, e.message, e.cause ? String(e.cause) : ""].filter(Boolean);
-    return { kind: "unavailable", detail: parts.join(" | ") || String(err) };
+    const detail = parts.join(" | ") || String(err);
+    return { kind: wasRequestSent(e) ? "outcome_unknown" : "unavailable", detail };
   }
 }

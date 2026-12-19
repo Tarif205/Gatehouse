@@ -46,6 +46,11 @@ export const HELPDESK_SEED = {
       effect: "Creates a support ticket owned by the signed-in customer.",
       needsConfirmation: false,
       safeToRepeat: false,
+      // Creating a ticket twice is a real problem, so repeat protection is on (F1 layer 2).
+      repeatWindowSeconds: 60,
+      // HelpDesk DOES honour Idempotency-Key, but the platform must not rely on that
+      // unless the record says so - this stays false so the safe path is the default one.
+      appHonoursRequestId: false,
       status: "approved" as const,
     },
     {
@@ -69,6 +74,9 @@ export const HELPDESK_SEED = {
       effect: "Reads only the signed-in customer's own tickets. Changes nothing.",
       needsConfirmation: false,
       safeToRepeat: true,
+      // Reading is harmless to repeat, so no window and nothing to deduplicate.
+      repeatWindowSeconds: 0,
+      appHonoursRequestId: false,
       status: "approved" as const,
     },
   ],
@@ -124,6 +132,8 @@ export async function seed(url = process.env.DATABASE_URL) {
       effect: r.effect,
       needs_confirmation: r.needsConfirmation,
       safe_to_repeat: r.safeToRepeat,
+      repeat_window_seconds: r.repeatWindowSeconds,
+      app_honours_request_id: r.appHonoursRequestId,
       status: r.status,
     })}`;
   }

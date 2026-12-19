@@ -68,6 +68,15 @@ export const requestLog: {
 let failNextWrites = false;
 /** Makes the next write wait, so a test can change something mid-flight (failure F2). */
 let slowWritesMs = 0;
+/** Makes the next write never answer, so the platform must decide what an unknown outcome means. */
+let hangNextWrites = false;
+/** Turns HelpDesk's duplicate rule OFF, to show what the platform can and cannot do alone. */
+let ignoreRequestIds = false;
+/**
+ * HelpDesk's own duplicate rule (blueprint 13.1, layer 3): a request id it has seen before
+ * returns the ticket it made the first time instead of making another.
+ */
+const seenRequestIds = new Map<string, Ticket>();
 
 const json = (res: import("node:http").ServerResponse, code: number, body: unknown) => {
   const payload = JSON.stringify(body);
@@ -82,6 +91,9 @@ const server = createServer(async (req, res) => {
   // --- test-only controls, not part of any real app -------------------------
   if (path === "/__test/reset") {
     slowWritesMs = 0;
+    hangNextWrites = false;
+    ignoreRequestIds = false;
+    seenRequestIds.clear();
     tickets.length = 0;
     requestLog.length = 0;
     nextId = 881;
@@ -97,6 +109,14 @@ const server = createServer(async (req, res) => {
   if (path === "/__test/fail") {
     failNextWrites = url.searchParams.get("on") === "1";
     return json(res, 200, { failNextWrites });
+  }
+  if (path === "/__test/ignore-request-ids") {
+    ignoreRequestIds = url.searchParams.get("on") === "1";
+    return json(res, 200, { ignoreRequestIds });
+  }
+  if (path === "/__test/hang") {
+    hangNextWrites = url.searchParams.get("on") === "1";
+    return json(res, 200, { hangNextWrites });
   }
   if (path === "/__test/slow") {
     slowWritesMs = Number(url.searchParams.get("ms") ?? 0);
@@ -133,6 +153,32 @@ const server = createServer(async (req, res) => {
   if (path === "/tickets" && req.method === "POST") {
     if (failNextWrites) return json(res, 503, { error: "HelpDesk is unavailable" });
     if (slowWritesMs > 0) await new Promise((r) => setTimeout(r, slowWritesMs));
+
+    // HelpDesk's own duplicate rule. Checked BEFORE the body is read, as a real app with an
+    // idempotency key would.
+    const requestId = ignoreRequestIds ? undefined : (req.headers["idempotency-key"] as string | undefined);
+    if (requestId) {
+      const already = seenRequestIds.get(`${customer}:${requestId}`);
+      if (already) return json(res, 200, already);
+    }
+
+    // Never answers. The request HAS arrived and been acted on - which is the whole point:
+    // the platform must not read "no answer" as "nothing happened".
+    if (hangNextWrites) {
+      let hungBody = "";
+      for await (const chunk of req) hungBody += chunk;
+      const hung = JSON.parse(hungBody || "{}") as { title?: string; description?: string };
+      const made: Ticket = {
+        id: nextId++,
+        owner: customer,
+        title: hung.title ?? "",
+        description: hung.description ?? "",
+        createdAt: new Date().toISOString(),
+      };
+      tickets.push(made);
+      if (requestId) seenRequestIds.set(`${customer}:${requestId}`, made);
+      return; // no response, ever
+    }
     let body = "";
     for await (const chunk of req) body += chunk;
     const parsed = JSON.parse(body || "{}") as { title?: string; description?: string };
@@ -145,6 +191,7 @@ const server = createServer(async (req, res) => {
       createdAt: new Date().toISOString(),
     };
     tickets.push(ticket);
+    if (requestId) seenRequestIds.set(`${customer}:${requestId}`, ticket);
     return json(res, 201, ticket);
   }
 
