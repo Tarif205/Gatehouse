@@ -68,6 +68,13 @@ describe("dev-only fixtures never become product", () => {
     }
   });
 
+  it("the access API will not start without developer sign-in being acknowledged", () => {
+    // It has no authentication yet, so it must not be possible to expose it by accident.
+    const text = readFileSync(join(REPO, "apps/request-handler/src/server.ts"), "utf8");
+    expect(text).toContain("ALLOW_UNAUTHENTICATED_ACCESS_API");
+    expect(text).toMatch(/no developer sign-in yet/i);
+  });
+
   it("each fixture package is private and marked dev-only", () => {
     for (const f of ["fixtures/helpdesk/package.json", "fixtures/dev-pass/package.json"]) {
       const pkg = JSON.parse(readFileSync(join(REPO, f), "utf8")) as Record<string, unknown>;

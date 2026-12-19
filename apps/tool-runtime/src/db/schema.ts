@@ -76,6 +76,30 @@ export const accessSettings = pgTable(
 );
 
 /** Who did what, when, and the result of each of the five checks. */
+/**
+ * Every change to an access setting, kept for ever. The setting says what is true NOW;
+ * this says who changed it, when, from what, and why - the question "who removed Alice's
+ * access?" has no answer without it (slice 3).
+ */
+export const accessChanges = pgTable(
+  "access_change",
+  {
+    id: text("id").primaryKey(),
+    versionId: text("version_id")
+      .notNull()
+      .references(() => versions.id),
+    customerId: text("customer_id").notNull(),
+    toolName: text("tool_name").notNull(),
+    allowed: boolean("allowed").notNull(),
+    /** What it was before. Null means there was no setting at all. */
+    previous: boolean("previous"),
+    changedBy: text("changed_by").notNull(),
+    reason: text("reason"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("access_change_version_idx").on(t.versionId, t.customerId)],
+);
+
 export const actionRecords = pgTable("action_record", {
   id: text("id").primaryKey(),
   projectSlug: text("project_slug").notNull(),

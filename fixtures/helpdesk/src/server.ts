@@ -66,6 +66,8 @@ export const requestLog: {
 
 /** Lets tests simulate "the app is down" (acceptance criterion 5). */
 let failNextWrites = false;
+/** Makes the next write wait, so a test can change something mid-flight (failure F2). */
+let slowWritesMs = 0;
 
 const json = (res: import("node:http").ServerResponse, code: number, body: unknown) => {
   const payload = JSON.stringify(body);
@@ -79,6 +81,7 @@ const server = createServer(async (req, res) => {
 
   // --- test-only controls, not part of any real app -------------------------
   if (path === "/__test/reset") {
+    slowWritesMs = 0;
     tickets.length = 0;
     requestLog.length = 0;
     nextId = 881;
@@ -94,6 +97,10 @@ const server = createServer(async (req, res) => {
   if (path === "/__test/fail") {
     failNextWrites = url.searchParams.get("on") === "1";
     return json(res, 200, { failNextWrites });
+  }
+  if (path === "/__test/slow") {
+    slowWritesMs = Number(url.searchParams.get("ms") ?? 0);
+    return json(res, 200, { slowWritesMs });
   }
   if (path === "/openapi.json") {
     const spec = await import("node:fs/promises").then((fs) =>
@@ -125,6 +132,7 @@ const server = createServer(async (req, res) => {
 
   if (path === "/tickets" && req.method === "POST") {
     if (failNextWrites) return json(res, 503, { error: "HelpDesk is unavailable" });
+    if (slowWritesMs > 0) await new Promise((r) => setTimeout(r, slowWritesMs));
     let body = "";
     for await (const chunk of req) body += chunk;
     const parsed = JSON.parse(body || "{}") as { title?: string; description?: string };

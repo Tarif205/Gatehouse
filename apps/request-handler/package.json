@@ -1,0 +1,17 @@
+{
+  "name": "@apps/request-handler",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/server.ts"
+  },
+  "dependencies": {
+    "@packages/shared": "workspace:*",
+    "postgres": "^3.4.5",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.0"
+  }
+}

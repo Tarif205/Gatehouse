@@ -1,6 +1,6 @@
 # HANDOVER — takeover packet
 
-**Updated: 19 Dec 2026, after slice 2.**
+**Updated: 19 Dec 2026, after slice 3.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -17,9 +17,9 @@ file — fix it here rather than working around it.
 | | |
 |---|---|
 | Branch | `main` |
-| Commit | `99c241a` — "Slice 2: a customer reads only their own records" |
+| Commit | see `git log -1`; the last feature commit is slice 3's |
 | Remote | https://github.com/Tarif205/Gatehouse — pushed, local and remote in step |
-| Tests | **26 passing** (11 slice 1, 9 slice 2, 6 architecture) |
+| Tests | **43 passing** (11 slice 1, 9 slice 2, 8 slice 3, 8 identity, 7 architecture) |
 | Typecheck | clean |
 | Deployed anywhere? | **No.** Nothing has ever been deployed. Verified in test only. |
 
@@ -28,7 +28,7 @@ file — fix it here rather than working around it.
 `implemented` → **`verified in test`** → ~~independently reviewed~~ → ~~approved~~ →
 ~~deployed~~ → ~~verified live~~
 
-Claim only the stage the evidence supports. Slices 1 and 2 are *verified in test*. No
+Claim only the stage the evidence supports. Slices 1-3 are *verified in test*. No
 independent review has happened; the same person wrote the code and the tests.
 
 ---
@@ -44,13 +44,29 @@ A second operation (GET) became a working tool by adding a database row. **No ru
 logic changed.** The app's ownership gap is real but unreachable through the platform,
 because no capability record names that path.
 
-Only one of the eight containers exists: the **tool runtime**. There is no dashboard, no
-request handler, no analysis worker, no sign-in service.
+**Identity modes (B1, decided and built 19 Dec).** A capability record names one of three
+ways the customer's identity reaches the app: **A** a short-lived token we sign and the app
+verifies against our public key at `/.well-known/jwks.json` (the default); **B** the
+customer's own token forwarded, where the app already issues them; **C** a plain header,
+local fixtures only. It fails closed: in production a record whose setting is missing,
+unreadable or mode C refuses the call and never falls back. The fixture now verifies
+signatures, so a bare header gets a 400 from the app itself.
+
+**Slice 3 — a developer sets who may use a tool.**
+The access write path exists, over HTTP, at `/projects/:slug/access`. Removal takes effect
+on the next request with nothing to push or clear, because the runtime re-reads the setting
+every time. A request already in flight **finishes** (failure F2). Every change is written
+to a new `access_change` record: who, what, from what, and why.
+
+Of the eight containers, the **tool runtime** exists and the **request handler** has been
+started — only its access write path, nothing else. There is no dashboard, no analysis
+worker, no sign-in service.
 
 ### Layout
 
 ```
-apps/tool-runtime      the only product app built so far
+apps/tool-runtime      our one shared MCP server
+apps/request-handler   the developer's side: ONLY the access write path so far
 packages/shared        the capability record's shape - one definition both sides share
 fixtures/              DEV-ONLY scenery. Never shipped. Not importable from apps/.
   helpdesk             stands in for "the developer's running app"; holds a PLANTED
@@ -67,12 +83,19 @@ pnpm install
 cp .env.example .env            # fill in the two dev values
 docker compose up -d            # PostgreSQL on 5433
 pnpm db:push && pnpm seed
-pnpm test                       # expect 26 passing
+pnpm test                       # expect 43 passing; it loads .env itself
 ```
 
-To run it by hand, two terminals: `pnpm dev:helpdesk` (4001) and `pnpm dev:runtime`
-(**4555** — the permanent dev port; 8080 is taken and 87xx fails under Windows reserved
-port exclusions). Then `pnpm --filter @fixtures/dev-pass mint alice helpdesk`.
+To run it by hand: `pnpm dev:helpdesk` (4001), `pnpm dev:runtime`, and if you need the
+access path `pnpm dev:access` (4102). Then `pnpm --filter @fixtures/dev-pass mint alice
+helpdesk`.
+
+> **Port warning (19 Dec).** 4555, chosen as the permanent dev port, now fails with
+> `EACCES`: Windows reserved 4490-4589 for Hyper-V. These ranges are assigned at boot and
+> move, so no fixed port is safe. Check with
+> `netsh interface ipv4 show excludedportrange protocol=tcp` and set `TOOL_RUNTIME_PORT`
+> to something outside every range. **The 4555 decision needs revisiting.** Tests are
+> unaffected: they call the handler directly and only the fixtures listen.
 
 Read in this order: `agent-ready-mcp-platform_documents/CLAUDE.md`, then
 `docs/01_Blueprint.md`, then `docs/05_Slice_Map.md`, then `development_process.md`.
@@ -86,6 +109,8 @@ State these in any demo. None is an oversight.
 | Not built | Where it belongs |
 |---|---|
 | Real sign-in at the app's own login — **passes are minted by a dev fixture** | B3, then its own slice |
+| **Developer sign-in for the access API** — it trusts its caller and refuses to start without `ALLOW_UNAUTHENTICATED_ACCESS_API=yes-local-only` | with the request handler proper |
+| CIMD / client registration | with the sign-in service |
 | Managed secret vault — one env var behind `vault.ts` | B2 |
 | Request IDs / duplicate protection | slice 4 |
 | Publishing, versions, rollback | slice 5 |
@@ -101,14 +126,20 @@ Each needs the project owner. None can be decided by an agent.
 
 | | What it is | Needed by |
 |---|---|---|
-| **B1** | How the customer's identity reaches the app. Today: a trusted `X-Customer-Id` header plus the app key. A design for signed identity tokens is proposed but **not built**. | slice 3 |
+| ~~**B1**~~ | **Decided and built, 19 Dec.** Three identity modes, signed token by default, failing closed in production. See section 2. | done |
 | **B2** | Cloud provider and region. Blocks deploying, not building. | before first live verification |
-| **B3** | Which OAuth product for the sign-in service, and confirmation it can delegate to each app's own login. Researched; recommendation pending owner decision. | before slice 5 |
+| **B3** | **WorkOS AuthKit agreed for the pilot, built so it can be replaced.** Still open: the owner is confirming per-connection pricing with WorkOS directly. Each developer's app login is expected to count as one connection, so cost scales with developers, not users. Fallback: self-hosted Keycloak, whose RFC 8707 support is experimental. **Not built.** | before slice 5 |
 
-**Spec gap found during B3 research (19 Dec):** MCP revision 2026-07-28 **deprecates
-Dynamic Client Registration** in favour of Client ID Metadata Documents (CIMD). Neither is
-mentioned in `03_Tech_Stack.md` §11. The runtime does not implement client registration
-at all yet, so nothing is broken — but whichever provider is chosen must support CIMD.
+**Spec gap found during B3 research (19 Dec), now recorded:** MCP revision 2026-07-28
+**deprecates Dynamic Client Registration** in favour of Client ID Metadata Documents
+(CIMD). `03_Tech_Stack.md` §11 now states CIMD as a requirement for whichever provider is
+chosen. The runtime implements no client registration yet, so nothing is broken.
+
+**Open product question raised by slice 3:** `tools/list` shows every live tool, including
+ones this customer may not use; the call is then refused. Hiding them was tried and
+reverted — an unregistered tool is rejected by the SDK before our checks run, so the
+attempt gets no clear refusal and **no action record**. Auditability was judged more
+important than a tidy list. The owner should confirm that trade-off.
 
 ---
 
@@ -128,11 +159,13 @@ at all yet, so nothing is broken — but whichever provider is chosen must suppo
 
 ## 7. Next action
 
-**Slice 3 — "Sara removes Alice's access and Alice's next request is refused."**
+**Slice 4 — "A repeated request does not create a second ticket."**
 
-Note that *enforcement* is already proven (slice 1 test 8, slice 2 test 3): access is read
-fresh on every request, so removal takes effect immediately. What is missing is any way
-for a developer to **set** access at all — today it exists only as seeded rows. Slice 3
-builds that path and the record of who changed what.
+The first slice where the platform must remember something about an attempt rather than
+just check it. Needs: a request ID carried on every call, the saved answer returned for a
+repeat, and the *outcome unknown* case resolved by asking the app rather than guessing —
+blueprint failure F1. `action_record` already exists and is written for every attempt,
+which is the foundation; what is missing is the request ID and the repeat lookup.
 
-Do not start B1's signed-token work or B3's sign-in service as part of slice 3.
+Do not start B3's sign-in service as part of slice 4; the owner is still confirming
+WorkOS pricing.

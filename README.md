@@ -11,7 +11,7 @@ customers use through AI assistants, under each customer's own identity.
 The platform is **service-agnostic**. What differs per app is data in a *capability record*,
 never code: one shared tool runtime serves support desks, shops, CRMs and ERPs alike.
 
-**Status:** architecture complete; **slice 1 built and verified**. See
+**Status:** architecture complete; **slices 1-3 built and verified**. See
 [docs/05_Slice_Map.md](agent-ready-mcp-platform_documents/docs/05_Slice_Map.md) for build order.
 
 ---
@@ -36,7 +36,8 @@ Full index: [`agent-ready-mcp-platform_documents/README.md`](agent-ready-mcp-pla
 ## Repository layout
 
 ```
-apps/tool-runtime      our one shared MCP server (the only app built so far)
+apps/tool-runtime      our one shared MCP server
+apps/request-handler   the developer's side. So far only the access write path (slice 3).
 packages/shared        the capability record's shape - the one definition both sides agree on
 fixtures/              DEV-ONLY test scenery. Never shipped, never deployed.
   helpdesk             a stand-in for "the developer's running app"
@@ -64,8 +65,9 @@ pnpm seed                     # one project, one live version, one tool, access 
 Two terminals:
 
 ```bash
-pnpm dev:helpdesk             # the fixture app      -> http://localhost:4001
-pnpm dev:runtime              # the tool runtime     -> http://localhost:4555
+pnpm dev:helpdesk             # the fixture app        -> http://localhost:4001
+pnpm dev:runtime              # the tool runtime       -> see the port note below
+pnpm dev:access               # the access write path  -> http://localhost:4102
 ```
 
 Then mint a pass and point an MCP client at `http://localhost:4555/helpdesk`:
@@ -78,11 +80,21 @@ pnpm --filter @fixtures/dev-pass mint alice helpdesk
 
 | Port | What | Why this one |
 |---|---|---|
-| **4555** | Tool runtime (MCP endpoint) | **Permanent dev port.** 8080 is commonly already in use, and 87xx fails with `EACCES` under Windows reserved port exclusions. 4555 is known-good. |
+| **4555** | Tool runtime (MCP endpoint) | The chosen permanent dev port. **See the warning below.** |
+| 4102 | Access write path (request handler) | dev-only; has no developer sign-in yet |
 | 4001 | HelpDesk fixture | dev-only |
+| 4101 | HelpDesk fixture, under test | kept apart from 4001 so a dev server and a test run cannot collide |
 | 5433 | PostgreSQL | mapped off 5432 to avoid clashing with a local install |
 
-Override with `TOOL_RUNTIME_PORT`, `HELPDESK_PORT`.
+Override with `TOOL_RUNTIME_PORT`, `HELPDESK_PORT`, `REQUEST_HANDLER_PORT`.
+
+> **Windows reserved ports.** On 19 Dec, 4555 began failing with `EACCES`: Windows had
+> reserved 4490-4589 for Hyper-V. These ranges are assigned at boot and move, so any fixed
+> port can be taken away. Check yours with
+> `netsh interface ipv4 show excludedportrange protocol=tcp`, and pick a port outside every
+> range listed. The tests are unaffected - they call the runtime's handler directly and only
+> the fixtures listen - but `pnpm dev:runtime` needs a working port. **This makes 4555 a
+> decision worth revisiting.**
 
 ---
 
@@ -92,12 +104,17 @@ Override with `TOOL_RUNTIME_PORT`, `HELPDESK_PORT`.
 pnpm test
 ```
 
-17 tests: **11 acceptance** (slice 1's observable outcomes) and **6 architecture**. The
-architecture tests check the things that are easy to lose quietly — that the runtime
-contains no domain words, names no tool, and never imports a fixture.
+43 tests: **36 acceptance** (the observable outcomes of slices 1-3 and of the identity
+work) and **7 architecture**. The architecture tests check the things that are easy to lose
+quietly — that the runtime contains no domain words, names no tool, never imports a
+fixture, and that dev-only surfaces refuse to run unguarded.
 
-The acceptance tests are mutation-checked: disabling the access lookup or the identity
-guard turns the matching test red. A test that cannot fail proves nothing.
+`pnpm test` loads `.env` itself, so a fresh clone needs no shell set-up.
+
+The acceptance tests are mutation-checked: every claim above was confirmed to turn a test
+red when the code behind it was broken on purpose — the access lookup, the identity guard,
+the production refusal, the access-change record, and reading access fresh on every call.
+A test that cannot fail proves nothing.
 
 ---
 
@@ -105,5 +122,6 @@ guard turns the matching test red. A test that cannot fail proves nothing.
 
 Real values live only in `.env`, which is git-ignored and has never been committed.
 `.env.example` carries **names only**. The product code holds no fallback secret: it reads
-the environment and fails closed. The two credential-shaped strings in the repo belong to
+the environment and fails closed. The identity signing key is generated locally with
+`pnpm --filter @apps/tool-runtime keygen`; no key material is in the repo. The two credential-shaped strings in the repo belong to
 the dev fixtures, which cannot run in production.

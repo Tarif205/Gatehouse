@@ -1,0 +1,69 @@
+/**
+ * The request handler's access surface - the thin HTTP edge over `access.ts`.
+ *
+ * Only what slice 3 needs: set access, see what is set, see who changed it. The full
+ * NestJS request handler (jobs, review, publish) arrives later and will wrap the same
+ * functions; nothing in `access.ts` has to change when it does.
+ *
+ * Developer authentication is NOT built yet: this surface trusts its caller and must not
+ * be exposed. It refuses to start unless that is acknowledged.
+ */
+import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
+import { accessChangeRequestSchema, listAccess, listAccessChanges, setAccess } from "./access.js";
+import { makeSql, type Sql } from "./db.js";
+
+const json = (res: import("node:http").ServerResponse, status: number, body: unknown) => {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+};
+
+export function createAccessApi(sql: Sql) {
+  return createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const parts = url.pathname.split("/").filter(Boolean);
+
+      if (url.pathname === "/health") return json(res, 200, { ok: true });
+
+      // /projects/:slug/access
+      if (parts[0] !== "projects" || parts[2] !== "access" || !parts[1]) {
+        return json(res, 404, { error: "not found" });
+      }
+      const projectSlug = parts[1];
+
+      if (req.method === "GET" && parts[3] === "changes") {
+        return json(res, 200, { changes: await listAccessChanges(sql, projectSlug) });
+      }
+      if (req.method === "GET") {
+        return json(res, 200, { access: await listAccess(sql, projectSlug) });
+      }
+      if (req.method === "POST") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        const parsed = accessChangeRequestSchema.safeParse(JSON.parse(body || "{}"));
+        if (!parsed.success) {
+          return json(res, 422, { error: "invalid request", detail: parsed.error.issues });
+        }
+        const result = await setAccess(sql, projectSlug, parsed.data);
+        if (!result.ok) return json(res, 409, { error: result.reason });
+        return json(res, 200, result);
+      }
+      return json(res, 405, { error: "method not allowed" });
+    } catch (err) {
+      json(res, 500, { error: String((err as Error)?.message ?? err) });
+    }
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.env.ALLOW_UNAUTHENTICATED_ACCESS_API !== "yes-local-only") {
+    throw new Error(
+      "The access API has no developer sign-in yet. Set ALLOW_UNAUTHENTICATED_ACCESS_API=yes-local-only to run it locally.",
+    );
+  }
+  const port = Number(process.env.REQUEST_HANDLER_PORT ?? 4556);
+  createAccessApi(makeSql()).listen(port, () =>
+    console.log(`[request-handler] access API on http://localhost:${port}`),
+  );
+}

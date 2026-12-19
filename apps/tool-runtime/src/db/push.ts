@@ -41,6 +41,18 @@ CREATE TABLE IF NOT EXISTS "access_setting" (
   "allowed" boolean NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "access_unique_idx" ON "access_setting" ("version_id","customer_id","tool_name");
+CREATE TABLE IF NOT EXISTS "access_change" (
+  "id" text PRIMARY KEY,
+  "version_id" text NOT NULL REFERENCES "version"("id"),
+  "customer_id" text NOT NULL,
+  "tool_name" text NOT NULL,
+  "allowed" boolean NOT NULL,
+  "previous" boolean,
+  "changed_by" text NOT NULL,
+  "reason" text,
+  "created_at" timestamp NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "access_change_version_idx" ON "access_change" ("version_id","customer_id");
 CREATE TABLE IF NOT EXISTS "action_record" (
   "id" text PRIMARY KEY,
   "project_slug" text NOT NULL,

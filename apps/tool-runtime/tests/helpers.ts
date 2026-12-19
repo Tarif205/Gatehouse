@@ -67,12 +67,70 @@ export async function asCustomer(customerId: string): Promise<Record<string, str
   return { "x-platform-identity": token };
 }
 
+export const REQUEST_HANDLER_PORT = 4102;
+
+/** Starts the request handler's access API - Sara's side of the slice. */
+export async function startRequestHandler(): Promise<ChildProcess> {
+  const repoRoot = join(import.meta.dirname, "..", "..", "..");
+  const tsx = join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
+  const entry = join(repoRoot, "apps", "request-handler", "src", "server.ts");
+
+  const child = spawn(process.execPath, [tsx, entry], {
+    env: {
+      ...process.env,
+      REQUEST_HANDLER_PORT: String(REQUEST_HANDLER_PORT),
+      ALLOW_UNAUTHENTICATED_ACCESS_API: "yes-local-only",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  let childErr = "";
+  child.stderr?.on("data", (c) => {
+    childErr += String(c);
+  });
+  child.on("error", (e) => {
+    childErr += e.message;
+  });
+
+  for (let i = 0; i < 60; i++) {
+    if (child.exitCode !== null) {
+      throw new Error(`request handler exited with ${child.exitCode}: ${childErr || "(no output)"}`);
+    }
+    try {
+      const r = await fetch(`http://localhost:${REQUEST_HANDLER_PORT}/health`);
+      if (r.ok) return child;
+    } catch {}
+    await sleep(250);
+  }
+  child.kill();
+  throw new Error(`request handler did not start: ${childErr || "(no output)"}`);
+}
+
+/** Sara's access screen, over HTTP, exactly as the dashboard will use it. */
+export const sara = {
+  set: (
+    app: string,
+    body: { customerId: string; toolName: string; allowed: boolean; changedBy: string; reason?: string },
+  ) =>
+    fetch(`http://localhost:${REQUEST_HANDLER_PORT}/projects/${app}/access`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  list: (app: string) =>
+    fetch(`http://localhost:${REQUEST_HANDLER_PORT}/projects/${app}/access`).then((r) => r.json()),
+  changes: (app: string) =>
+    fetch(`http://localhost:${REQUEST_HANDLER_PORT}/projects/${app}/access/changes`).then((r) => r.json()),
+};
+
 export const hd = {
   reset: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/reset`).then((r) => r.json()),
   tickets: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/tickets`).then((r) => r.json()),
   requests: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/requests`).then((r) => r.json()),
   /** Clears the request log WITHOUT deleting tickets, so setup data survives. */
   clearLog: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/clear-log`).then((r) => r.json()),
+  /** Makes the next write wait, so a test can change access mid-flight (failure F2). */
+  slow: (ms: number) => fetch(`http://localhost:${HELPDESK_PORT}/__test/slow?ms=${ms}`).then((r) => r.json()),
   fail: (on: boolean) =>
     fetch(`http://localhost:${HELPDESK_PORT}/__test/fail?on=${on ? 1 : 0}`).then((r) => r.json()),
 };

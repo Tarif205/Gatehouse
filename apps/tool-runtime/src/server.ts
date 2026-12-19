@@ -41,8 +41,14 @@ export function createRuntime(deps = { db: makeDb().db }) {
     const version = project ? await loadLiveVersion(db, appSlug) : undefined;
     const records = project ? await loadLiveTools(db, appSlug) : [];
 
+    // EVERY live tool is registered, including ones this customer may not use.
+    //
+    // Filtering the list was tried and reverted: an unregistered tool makes the SDK answer
+    // tools/call with "unknown tool" before our handler runs, so there is no clear refusal
+    // and - worse - no action record. The blueprint requires a record for every attempt
+    // (CLAUDE.md), and an attempt we cannot see is worse than a tool we showed and refused.
+    // Whether the list should instead be filtered is an open product question.
     for (const record of records) {
-      // tools/list shows only what this customer is allowed; tools/call re-checks anyway.
       server.registerTool(
         record.toolName,
         {

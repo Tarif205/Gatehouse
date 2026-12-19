@@ -90,6 +90,7 @@ export async function seed(url = process.env.DATABASE_URL) {
   // depend on import order and silently pinned the wrong port once already.
   const apiBaseUrl = process.env.HELPDESK_BASE_URL ?? "http://localhost:4001";
   await sql`DELETE FROM action_record WHERE project_slug = ${s.project.slug}`;
+  await sql`DELETE FROM access_change WHERE version_id = ${s.version.id}`;
   await sql`DELETE FROM access_setting WHERE version_id = ${s.version.id}`;
   await sql`DELETE FROM capability_record WHERE project_slug = ${s.project.slug}`;
   await sql`DELETE FROM version WHERE project_slug = ${s.project.slug}`;
