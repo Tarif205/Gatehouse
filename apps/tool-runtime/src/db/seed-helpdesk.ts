@@ -18,32 +18,53 @@ export const HELPDESK_SEED = {
     appKeySecretName: "APP_KEY_HELPDESK",
   },
   version: { id: "ver_helpdesk_1", number: 1, status: "live" as const },
-  record: {
-    id: "cap_helpdesk_create_ticket",
-    toolName: "create_ticket",
-    description: "Create a support ticket in HelpDesk on your own behalf.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: { type: "string", minLength: 1, maxLength: 200, description: "Short summary" },
-        description: { type: "string", maxLength: 5000, description: "What happened" },
+  records: [
+    {
+      id: "cap_helpdesk_create_ticket",
+      toolName: "create_ticket",
+      description: "Create a support ticket in HelpDesk on your own behalf.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 200, description: "Short summary" },
+          description: { type: "string", maxLength: 5000, description: "What happened" },
+        },
+        required: ["title"],
+        additionalProperties: false,
       },
-      required: ["title"],
-      additionalProperties: false,
+      connectionType: "http" as const,
+      apiMethod: "POST" as const,
+      apiPath: "/tickets",
+      identityMechanism: { type: "header" as const, name: "X-Customer-Id" },
+      effect: "Creates a support ticket owned by the signed-in customer.",
+      needsConfirmation: false,
+      safeToRepeat: false,
+      status: "approved" as const,
     },
-    connectionType: "http" as const,
-    apiMethod: "POST" as const,
-    apiPath: "/tickets",
-    identityMechanism: { type: "header" as const, name: "X-Customer-Id" },
-    effect: "Creates a support ticket owned by the signed-in customer.",
-    needsConfirmation: false,
-    safeToRepeat: false,
-    status: "approved" as const,
-  },
+    {
+      // Slice 2. Reading is where a mistake leaks another customer's data, so the
+      // record names ONE operation and takes no inputs that could widen it.
+      id: "cap_helpdesk_list_my_tickets",
+      toolName: "list_my_tickets",
+      description: "List the support tickets you own in HelpDesk.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      connectionType: "http" as const,
+      apiMethod: "GET" as const,
+      apiPath: "/tickets",
+      identityMechanism: { type: "header" as const, name: "X-Customer-Id" },
+      effect: "Reads only the signed-in customer's own tickets. Changes nothing.",
+      needsConfirmation: false,
+      safeToRepeat: true,
+      status: "approved" as const,
+    },
+  ],
   /** Alice may create tickets. Bob is deliberately NOT allowed (acceptance criterion 2). */
   access: [
     { id: "acc_alice_create", customerId: "alice", toolName: "create_ticket", allowed: true },
     { id: "acc_bob_create", customerId: "bob", toolName: "create_ticket", allowed: false },
+    // Both may LIST: that is how we prove each sees only their own, not that one is blocked.
+    { id: "acc_alice_list", customerId: "alice", toolName: "list_my_tickets", allowed: true },
+    { id: "acc_bob_list", customerId: "bob", toolName: "list_my_tickets", allowed: true },
   ],
 };
 
@@ -73,22 +94,24 @@ export async function seed(url = process.env.DATABASE_URL) {
     status: s.version.status,
     published_at: new Date(),
   })}`;
-  await sql`INSERT INTO capability_record ${sql({
-    id: s.record.id,
-    project_slug: s.project.slug,
-    version_id: s.version.id,
-    tool_name: s.record.toolName,
-    description: s.record.description,
-    input_schema: s.record.inputSchema as never,
-    connection_type: s.record.connectionType,
-    api_method: s.record.apiMethod,
-    api_path: s.record.apiPath,
-    identity_mechanism: s.record.identityMechanism as never,
-    effect: s.record.effect,
-    needs_confirmation: s.record.needsConfirmation,
-    safe_to_repeat: s.record.safeToRepeat,
-    status: s.record.status,
-  })}`;
+  for (const r of s.records) {
+    await sql`INSERT INTO capability_record ${sql({
+      id: r.id,
+      project_slug: s.project.slug,
+      version_id: s.version.id,
+      tool_name: r.toolName,
+      description: r.description,
+      input_schema: JSON.stringify(r.inputSchema),
+      connection_type: r.connectionType,
+      api_method: r.apiMethod,
+      api_path: r.apiPath,
+      identity_mechanism: JSON.stringify(r.identityMechanism),
+      effect: r.effect,
+      needs_confirmation: r.needsConfirmation,
+      safe_to_repeat: r.safeToRepeat,
+      status: r.status,
+    })}`;
+  }
   for (const a of s.access) {
     await sql`INSERT INTO access_setting ${sql({
       id: a.id,
@@ -101,5 +124,10 @@ export async function seed(url = process.env.DATABASE_URL) {
   await sql.end();
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  seed().then(() => console.log("[db] HelpDesk seeded: 1 project, 1 live version, 1 tool, 2 access rows"));
+  seed().then(() =>
+    console.log(
+      `[db] HelpDesk seeded: 1 project, 1 live version, ${HELPDESK_SEED.records.length} tools, ` +
+        `${HELPDESK_SEED.access.length} access rows`,
+    ),
+  );
 }

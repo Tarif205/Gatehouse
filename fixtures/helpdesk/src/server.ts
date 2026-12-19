@@ -26,7 +26,14 @@ const tickets: Ticket[] = [];
 let nextId = 881;
 
 /** Every request HelpDesk receives. Tests assert this stays EMPTY when a check refuses. */
-export const requestLog: { method: string; path: string; customer: string | null }[] = [];
+export const requestLog: {
+  method: string;
+  path: string;
+  url: string;
+  customer: string | null;
+  hadBody: boolean;
+  contentLength: string | null;
+}[] = [];
 
 /** Lets tests simulate "the app is down" (acceptance criterion 5). */
 let failNextWrites = false;
@@ -50,6 +57,10 @@ const server = createServer(async (req, res) => {
     return json(res, 200, { ok: true });
   }
   if (path === "/__test/requests") return json(res, 200, requestLog);
+  if (path === "/__test/clear-log") {
+    requestLog.length = 0; // only the log; tickets stay
+    return json(res, 200, { ok: true });
+  }
   if (path === "/__test/tickets") return json(res, 200, tickets);
   if (path === "/__test/fail") {
     failNextWrites = url.searchParams.get("on") === "1";
@@ -66,7 +77,14 @@ const server = createServer(async (req, res) => {
   // --- the real surface -----------------------------------------------------
   const auth = req.headers.authorization;
   const customer = (req.headers["x-customer-id"] as string | undefined) ?? null;
-  requestLog.push({ method: req.method ?? "", path, customer });
+  requestLog.push({
+    method: req.method ?? "",
+    path,
+    url: req.url ?? "",
+    customer,
+    hadBody: Number(req.headers["content-length"] ?? 0) > 0,
+    contentLength: (req.headers["content-length"] as string | undefined) ?? null,
+  });
 
   if (auth !== `Bearer ${APP_KEY}`) return json(res, 401, { error: "bad app key" });
   if (!customer) return json(res, 400, { error: "missing customer identity" });

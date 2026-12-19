@@ -44,6 +44,8 @@ export const hd = {
   reset: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/reset`).then((r) => r.json()),
   tickets: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/tickets`).then((r) => r.json()),
   requests: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/requests`).then((r) => r.json()),
+  /** Clears the request log WITHOUT deleting tickets, so setup data survives. */
+  clearLog: () => fetch(`http://localhost:${HELPDESK_PORT}/__test/clear-log`).then((r) => r.json()),
   fail: (on: boolean) =>
     fetch(`http://localhost:${HELPDESK_PORT}/__test/fail?on=${on ? 1 : 0}`).then((r) => r.json()),
 };
