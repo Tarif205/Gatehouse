@@ -2,11 +2,12 @@
 
 Read this before touching anything, then read **`HANDOVER.md`** in full. That file is the
 state of the work: what is built, what is only *claimed*, what is deliberately absent, and
-what to do next. If `CLAUDE.md` exists at the root, follow it too; at the time of writing it
-does not, so `HANDOVER.md` is the authority. Where this file and `HANDOVER.md` disagree,
+what to do next. Follow **`agent-ready-mcp-platform_documents/CLAUDE.md`** too.
+Where this file and `HANDOVER.md` disagree,
 `HANDOVER.md` wins — and the disagreement is itself a defect to fix there.
 
-The blueprint documents in the repository describe the product's rules. They are not
+The blueprints in **`agent-ready-mcp-platform_documents/docs/`** describe the product's rules.
+They are not
 suggestions, and several of them exist because a plausible-looking shortcut was already tried
 and found to be wrong.
 
