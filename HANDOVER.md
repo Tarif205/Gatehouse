@@ -398,3 +398,29 @@ agent a limited number of times; then writing the proposal and the draft version
 developer reviews. `proposal` and `finding` tables do not exist yet.
 
 Do not start B3's sign-in service; the owner is still confirming WorkOS pricing.
+
+---
+
+## 8. Demo fixes verified in test on 21 Dec 2026
+
+On `codex/demo-fixes`, `0943f7f` corrected the rules and docs paths in `AGENTS.md`.
+The current test total is **137** (90 runtime, 47 worker), correcting the stale
+startup count of 74. The 132 in section 1 was verified again before the fixes.
+
+- **Finding 1, `da7a973`.** The reader parses the scanned OpenAPI text and carries its
+  relative path into the work list. The prompt uses the route file when available,
+  otherwise the candidate's OpenAPI file. The recorded OpenAPI-only test includes
+  unrelated code and a second API description. Restoring the send-all fallback failed it.
+- **Finding 2, `b06d558`.** Demo and acceptance use the same criterion in `criteria.ts`.
+  Each proposed name must match its assigned method and path in the actual work list.
+  Create, list and close are required. Lookup by ID remains optional under criterion 1.
+  The draft has no operation field, so this check uses HelpDesk-specific name patterns.
+  A valid synonym outside those patterns will fail. Criteria 2 and 3 are unchanged.
+  Removing work-list membership, name matching or duplicate rejection separately turned
+  tests red, as did replacing required actions with a count. All five mutations across
+  both fixes were restored and source hashes matched.
+
+`pnpm test` passed at 132, 133 and 137 tests before the rules and two fix commits.
+`pnpm -r typecheck` passed each time (only the worker defines that script).
+No live model was called. The next step in section 7 is the real acceptance run.
+Evidence-link validation remains open for slice 7c. The SDK deprecation warning remains.
