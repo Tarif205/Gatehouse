@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { EvidenceFile } from "../src/analyse.js";
-import { hasBlockingOwnershipFinding } from "../src/criteria.js";
+import { hasBlockingOwnershipFinding, proposesRealTools } from "../src/criteria.js";
 import { draftCandidate, SYSTEM_PROMPT } from "../src/discovery-agent.js";
 import { draftRecordSchema } from "../src/draft-schema.js";
 import { LimitWatch } from "../src/job-runner.js";
@@ -298,6 +298,40 @@ describe("slice 7b - the discovery agent", () => {
     expect(sent).toContain("GET /tickets/{id}");
     // And it is told the description does not mention this one.
     expect(sent).toMatch(/NOT in the application's own API description/i);
+  });
+});
+
+describe("HelpDesk acceptance criterion 1", () => {
+  const required = [
+    { candidate: "POST /tickets", toolName: "create_ticket" },
+    { candidate: "GET /tickets", toolName: "list_my_tickets" },
+    { candidate: "POST /tickets/close", toolName: "close_my_ticket" },
+  ];
+  const gap = { candidate: "GET /tickets/{id}", toolName: "get_ticket" };
+  const all = [...required, gap];
+  const operations = new Set(all.map((p) => p.candidate));
+
+  it("accepts the three real actions with or without the gap lookup", () => {
+    expect(proposesRealTools(operations, required)).toBe(true);
+    expect(proposesRealTools(operations, all)).toBe(true);
+  });
+
+  it("rejects invented names even when all four routes exist", () => {
+    for (const toolName of ["code_review", "static", "security", "ai_review", "delete_ticket"]) {
+      expect(proposesRealTools(operations, [...required, { ...gap, toolName }])).toBe(false);
+    }
+  });
+
+  it("checks the assigned operation and requires all three distinct actions", () => {
+    const mismatched = required.map((p) => ({ ...p, toolName: "create_ticket" }));
+    expect(proposesRealTools(operations, mismatched)).toBe(false);
+    expect(proposesRealTools(operations, all.slice(1))).toBe(false);
+    expect(proposesRealTools(operations, [...all, gap])).toBe(false);
+  });
+
+  it("rejects even a recognised action if its operation is absent from the work list", () => {
+    const withoutGap = new Set(required.map((p) => p.candidate));
+    expect(proposesRealTools(withoutGap, all)).toBe(false);
   });
 });
 
