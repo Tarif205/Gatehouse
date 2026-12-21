@@ -1,6 +1,6 @@
 # HANDOVER — takeover packet
 
-**Updated: 19 Dec 2026, after slice 5.**
+**Updated: 21 Dec 2026, after slice 7b and the first local demo run.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -19,7 +19,7 @@ file — fix it here rather than working around it.
 | Branch | `main` |
 | Commit | see `git log -1`; the last feature commit is slice 7b's |
 | Remote | https://github.com/Tarif205/Gatehouse — pushed, local and remote in step |
-| Tests | **131 passing** (11 slice 1, 9 slice 2, 9 slice 3, 12 slice 4, 13 slice 5, 16 slice 6, 15 slice 7a, 16 slice 7b, 8 identity, 18 architecture, 5 ports) |
+| Tests | **132 passing** (11 slice 1, 9 slice 2, 9 slice 3, 12 slice 4, 13 slice 5, 16 slice 6, 15 slice 7a, 17 slice 7b, 8 identity, 17 architecture, 5 ports) — counted per file on 21 Dec 2026; the earlier "131" breakdown did not add up |
 | Typecheck | clean |
 | Deployed anywhere? | **No.** Nothing has ever been deployed. Verified in test only. |
 
@@ -321,10 +321,60 @@ by accident:
 
 ---
 
+## 7c. Demo mode, and what the first local run found
+
+`pnpm --filter @apps/analysis-worker demo` runs **the same three acceptance checks** on a
+local model. One copy of the run body (`src/acceptance-core.ts`) serves both entry points, so
+the demo cannot drift to an easier bar; what differs is the labelling, the price table and the
+time limit. Every line is tagged `[demo]` and bannered `DEMO - LOCAL MODEL, NOT EVIDENCE`
+above *and* below the verdict. `demo` refuses `MODEL_PROVIDER=anthropic` (exit 2) so a run
+stamped not-evidence can never bill a real key; `acceptance` still refuses everything but
+`claude-opus-5-5` (exit 2). Both guards verified.
+
+Local setup, decided 21 Dec 2026: Ollama with `qwen2.5-coder:3b` on an 8 GB / 4 GB-VRAM
+laptop. Larger Qwen coder builds do not fit (`qwen3-coder:30b` is ~19 GB). Structured output
+is enforced server-side by Ollama's JSON-schema `format`, so it does not depend on the
+model's own tool-calling, which is reported to be unreliable there.
+
+**First demo run (commit `54151c2`, 124s, FAILED criteria 2 and 3).** That verdict is a fact
+about a 3B model, not about the agent, and must not be used to change the agent. But the run
+exposed three defects in *our* code, and a fourth item worth tracking:
+
+1. **The one-file-per-candidate rule silently does not hold.** `acceptance-core.ts` filters
+   with `!candidate.evidence || f.path === candidate.evidence.file`, so a candidate with no
+   code evidence — every OpenAPI-only one — receives **all** files. That is the
+   repository-wide context the blueprint forbids. Slice 7b's test 15 missed it because the
+   candidate it uses *has* an evidence link. Visible in the run: `GET /tickets` returned 10
+   scattergun findings naming `failNextWrites`, `slowWritesMs` and `requestLog`.
+   **Decided fix:** send only the candidate's own file; where there is no evidence link, send
+   the API description rather than the whole file set. Add a test using an OpenAPI-only
+   candidate, and mutate the filter to prove the test holds.
+2. **Acceptance criterion 1 is too weak.** It passed on four records named `code_review`,
+   `static`, `security` and `ai_review` — not one of which is a customer action. It counts
+   records and never asks whether the names mean anything.
+   **Decided fix:** strengthen criterion 1 to require the proposed names to correspond to the
+   fixture's real operations, not merely to number three.
+3. **Every evidence path in the drafts was fabricated** (`/fixture/helpdesk.ts`, `app.js`,
+   `path/to/file.js`). Nothing yet checks a link against real code.
+   **Decided fix:** this is slice 7c's validator, now with a concrete failing case to build
+   against — a draft whose links point nowhere must be rejected and sent back.
+4. **`generateObject` is deprecated** in AI SDK 7 in favour of `generateText` with an output
+   setting; it warns on every run. **Decided:** replace later, not now — it is noise, not a
+   defect, and changing the call shape before the acceptance run would change the instrument.
+
+What did work: the `"unknown"` escape hatch is reachable (`confirm=unknown repeat=unknown` on
+the first candidate), and the demo's own labelling and guards behaved as designed.
+
+---
+
 ## 7. Next action
 
-**Run the acceptance test.** It is written, it refuses every model but `claude-opus-5-5`, and
-it has never been run. Until it has, nothing is known about whether the discovery agent
+**First, fix demo findings 1 and 2 above** (one-file rule, criterion 1). Finding 1 means the
+acceptance run would otherwise pay Claude to read four whole files per candidate and judge it
+on context the product is not meant to give it.
+
+**Then run the acceptance test.** It is written, it refuses every model but `claude-opus-5-5`,
+and it has never been run. Until it has, nothing is known about whether the discovery agent
 actually works - only that it is wired correctly.
 
 ```bash
