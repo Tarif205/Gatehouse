@@ -9,11 +9,11 @@
  * the developer cannot trace back to code is not reviewable.
  */
 
-import { readFile } from "node:fs/promises";
 import { relative } from "node:path";
 import ts from "typescript";
 
 export type OpenApiOperation = {
+  file: string;
   method: string;
   path: string;
   operationId?: string;
@@ -32,20 +32,18 @@ export type CodeRoute = {
 
 const HTTP_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
 
-/** Reads an OpenAPI description. Absent or unreadable is a fact, not a failure. */
-export async function readOpenApi(
-  path: string,
-): Promise<{ operations: OpenApiOperation[]; problem?: string }> {
+/** Parse the scanned text so summaries and evidence come from the same copy. */
+export function readOpenApi(
+  file: string,
+  text: string,
+): { operations: OpenApiOperation[]; problem?: string } {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(path, "utf8"));
+    parsed = JSON.parse(text);
   } catch (err) {
     return {
       operations: [],
-      problem:
-        (err as NodeJS.ErrnoException).code === "ENOENT"
-          ? "no OpenAPI description found"
-          : `OpenAPI description could not be read: ${(err as Error).message}`,
+      problem: `OpenAPI description could not be read: ${(err as Error).message}`,
     };
   }
   const paths = (parsed as { paths?: Record<string, Record<string, unknown>> }).paths ?? {};
@@ -55,6 +53,7 @@ export async function readOpenApi(
       if (!HTTP_METHODS.has(method.toUpperCase())) continue;
       const o = op as { operationId?: string; summary?: string };
       operations.push({
+        file,
         method: method.toUpperCase(),
         path: p,
         operationId: o.operationId,

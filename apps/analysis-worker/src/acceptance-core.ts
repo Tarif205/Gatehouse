@@ -67,16 +67,11 @@ export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promis
       const name = `${candidate.method} ${candidate.path}`;
       const before = watch.spent;
 
-      // Only the file the candidate points at - the same rule the recorded tests hold us to.
-      const files = read.files.filter(
-        (f) => f.text && (!candidate.evidence || f.path === candidate.evidence.file),
-      );
-
       const started = Date.now();
       const out = await draftCandidate({
         model: chosen.model,
         candidate,
-        files,
+        files: read.files,
         policy: String(read.files.length ? "Customers may create tickets and see only their own." : ""),
         watch,
         pricePerMTok: mode.pricePerMTok,

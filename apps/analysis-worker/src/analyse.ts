@@ -106,7 +106,7 @@ export async function readSource(dir: string, commitSha: string): Promise<ReadRe
       routes.push(...routesInSource(absolute, text, dir));
     }
     if (/(^|\/)openapi\.json$/i.test(path)) {
-      const read = await readOpenApi(absolute);
+      const read = readOpenApi(path, text);
       openapi = read.operations;
       openapiProblem = read.problem;
     }

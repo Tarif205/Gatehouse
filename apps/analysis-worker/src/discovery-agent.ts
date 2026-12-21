@@ -65,7 +65,7 @@ export type DraftOutcome =
 export type DraftArgs = {
   model: LanguageModel;
   candidate: Candidate;
-  /** Only the files the candidate's evidence points at - never the whole repository. */
+  /** Scanned index. Only the candidate's own evidence enters the prompt. */
   files: EvidenceFile[];
   /** The developer's own description of what customers may do. */
   policy: string;
@@ -84,7 +84,9 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
   const stop = args.watch?.exceeded();
   if (stop) return { ok: false, reason: stop, stoppedByLimit: true };
 
-  const evidence = args.files.map(renderFile).filter(Boolean).join("\n\n");
+  const source = args.candidate.evidence?.file ?? args.candidate.openApiFile;
+  const file = args.files.find((f) => f.path === source);
+  const evidence = file ? renderFile(file) : "";
   const prompt = [
     `<policy source="the application's developer">\n${args.policy}\n</policy>`,
     "",

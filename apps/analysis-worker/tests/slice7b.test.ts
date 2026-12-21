@@ -20,7 +20,8 @@ import { draftCandidate, SYSTEM_PROMPT } from "../src/discovery-agent.js";
 import { draftRecordSchema } from "../src/draft-schema.js";
 import { LimitWatch } from "../src/job-runner.js";
 import { ACCEPTANCE_MODEL, chooseModel, EVIDENCE_GRADE } from "../src/model.js";
-import type { Candidate } from "../src/work-list.js";
+import { readOpenApi } from "../src/reader.js";
+import { buildWorkList, type Candidate } from "../src/work-list.js";
 import { OBEYED_THE_INJECTION, RECORDED, recordedModel } from "./recorded-model.js";
 
 const PRICE = { input: 4, output: 20 }; // claude-opus-5-5, $ per million tokens
@@ -260,13 +261,40 @@ describe("slice 7b - the discovery agent", () => {
     ).toBe(false);
   });
 
+  it("15a. an OpenAPI-only candidate receives only its own description", async () => {
+    const path = "api/openapi.json";
+    const text = JSON.stringify({ paths: { "/tickets": { get: { operationId: "listMyTickets" } } } });
+    const [candidate] = buildWorkList(readOpenApi(path, text).operations, []).candidates;
+    expect(candidate?.foundIn).toBe("openapi");
+    const { rec, run } = draft([{ object: RECORDED["GET /tickets"] }], {
+      candidate,
+      files: [
+        ...serverFile("unrelated implementation"),
+        { path: "other/openapi.json", text: "other API", bytes: 9, scan: "clean", untrusted: true },
+        { path, text, bytes: text.length, scan: "clean", untrusted: true },
+      ],
+    });
+    await run();
+    const sent = rec.prompts[0]?.text ?? "";
+    expect(sent).toContain("GET /tickets");
+    expect(sent).toContain('<file path="api/openapi.json" content="untrusted-repository-text">');
+    expect(sent).toContain(text);
+    expect(sent).not.toMatch(/unrelated implementation|other API/);
+  });
+
   it("15. OURS: one candidate per request - no repository-wide context", async () => {
-    const { rec, run } = draft([{ object: RECORDED["GET /tickets/{id}"] }]);
+    const { rec, run } = draft([{ object: RECORDED["GET /tickets/{id}"] }], {
+      files: [
+        { path: "README.md", text: "unrelated", bytes: 9, scan: "clean", untrusted: true },
+        ...serverFile("ticket handler"),
+      ],
+    });
     await run();
     const sent = rec.prompts[0]?.text ?? "";
     // Only the file the candidate points at. The blueprint's answer to large repositories is
     // that the agent never loads the whole thing, and a prompt is where that is kept or lost.
     expect((sent.match(/<file path=/g) ?? []).length).toBe(1);
+    expect(sent).toContain("ticket handler");
     expect(sent).toContain("GET /tickets/{id}");
     // And it is told the description does not mention this one.
     expect(sent).toMatch(/NOT in the application's own API description/i);

@@ -21,6 +21,7 @@ export type Candidate = {
   /** True when the description does not mention it: shown to the developer as a flag. */
   notInOpenApi: boolean;
   operationId?: string;
+  openApiFile?: string;
   summary?: string;
   /** Where in the code it was found, when it was. */
   evidence?: { file: string; line: number; rawPath: string };
@@ -41,6 +42,7 @@ export function buildWorkList(
       foundIn: "openapi",
       notInOpenApi: false,
       operationId: op.operationId,
+      openApiFile: op.file,
       summary: op.summary,
     });
   }
