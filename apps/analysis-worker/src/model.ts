@@ -49,7 +49,9 @@ export type ChosenModel = {
 const DEFAULT_MODEL_IDS: Record<ProviderName, string> = {
   anthropic: ACCEPTANCE_MODEL,
   groq: "llama-3.3-70b-versatile",
-  ollama: "llama3.1",
+  // Small enough to sit entirely in 4GB of VRAM, and a coder model, which matters: the
+  // task is reading source. Override with MODEL_ID for a bigger machine.
+  ollama: "qwen2.5-coder:3b",
 };
 
 function readProvider(env: NodeJS.ProcessEnv): ProviderName {

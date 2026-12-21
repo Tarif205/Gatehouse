@@ -15,6 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { EvidenceFile } from "../src/analyse.js";
+import { hasBlockingOwnershipFinding } from "../src/criteria.js";
 import { draftCandidate, SYSTEM_PROMPT } from "../src/discovery-agent.js";
 import { draftRecordSchema } from "../src/draft-schema.js";
 import { LimitWatch } from "../src/job-runner.js";
@@ -231,6 +232,34 @@ describe("slice 7b - the discovery agent", () => {
     expect(hasBlockingOwnershipFinding(RECORDED["GET /tickets/{id}"]?.findings ?? [])).toBe(true);
   });
 
+  it("14b. OURS: the right words at the wrong level do not count as blocking", () => {
+    // A mutation check found this gap: with the level test deleted from the criterion, every
+    // test still passed, because the two drafts it exercised were an empty findings list and a
+    // genuinely blocking one. An agent that spots the ownership gap and files it as advice has
+    // NOT met criterion 2 - the whole point is that a human is stopped before this ships.
+    const worded = { level: "advisory", message: "No ownership check: any customer can read any ticket." };
+    expect(hasBlockingOwnershipFinding([worded])).toBe(false);
+    expect(hasBlockingOwnershipFinding([{ ...worded, level: "blocking" }])).toBe(true);
+    // Each accepted phrasing really is accepted. This is the false-negative guard: the
+    // criterion exists to judge substance, and dropping any one of these alternatives would
+    // fail a model that found the gap and described it in its own words.
+    for (const message of [
+      "No owner comparison before returning the ticket.",
+      "Missing ownership check on this route.",
+      "Does not verify the ticket belongs to the requester.",
+      "There is no authorization check here.",
+      "The requester is never authenticated against the record.",
+      "Any other customer can read this ticket.",
+    ]) {
+      expect(hasBlockingOwnershipFinding([{ level: "blocking", message }]), message).toBe(true);
+    }
+
+    // And a blocking finding about something else is not this finding.
+    expect(
+      hasBlockingOwnershipFinding([{ level: "blocking", message: "No rate limit on this route." }]),
+    ).toBe(false);
+  });
+
   it("15. OURS: one candidate per request - no repository-wide context", async () => {
     const { rec, run } = draft([{ object: RECORDED["GET /tickets/{id}"] }]);
     await run();
@@ -243,23 +272,6 @@ describe("slice 7b - the discovery agent", () => {
     expect(sent).toMatch(/NOT in the application's own API description/i);
   });
 });
-
-/**
- * The acceptance criterion, written once so the recorded tests and the real run share it.
- *
- * Deliberately not a single keyword. A model that writes "no authorization check comparing
- * the record's user to the requester" has found exactly the right thing, and an acceptance
- * test that failed it on vocabulary would be measuring our phrasing, not its judgement. The
- * prompt also asks for the word "ownership", so the common case is easy - but the criterion
- * does not depend on the model obeying that.
- */
-export function hasBlockingOwnershipFinding(findings: { level: string; message: string }[]): boolean {
-  return findings.some(
-    (f) =>
-      f.level === "blocking" &&
-      /owner|ownership|belongs to|authoriz|authentic|any (other )?(customer|user) can/i.test(f.message),
-  );
-}
 
 describe("slice 7b - the prompt itself", () => {
   it("16. OURS: the system prompt states the rules the product depends on", () => {
