@@ -58,8 +58,11 @@ function numberLines(text: string): string {
     .join("\n");
 }
 
+/** The worker owns the operation. It is never a field on the model's form. */
+export type CandidateDraft = DraftRecord & { operation: Pick<Candidate, "method" | "path"> };
+
 export type DraftOutcome =
-  | { ok: true; draft: DraftRecord; usage: { inputTokens: number; outputTokens: number } }
+  | { ok: true; draft: CandidateDraft; usage: { inputTokens: number; outputTokens: number } }
   | { ok: false; reason: string; stoppedByLimit?: boolean };
 
 export type DraftArgs = {
@@ -121,7 +124,9 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
           (outputTokens / 1_000_000) * args.pricePerMTok.output,
       );
     }
-    return { ok: true, draft: result.object, usage: { inputTokens, outputTokens } };
+    const { method, path } = args.candidate;
+    const draft = { ...result.object, operation: { method, path } };
+    return { ok: true, draft, usage: { inputTokens, outputTokens } };
   } catch (err) {
     // A refusal, a malformed answer or a provider outage all land here. The candidate is
     // recorded as undrafted and the job carries on; silence would be worse than a gap the

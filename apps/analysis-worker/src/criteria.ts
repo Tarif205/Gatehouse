@@ -10,27 +10,19 @@
 
 export type Finding = { level: string; message: string };
 
-// HelpDesk acceptance vocabulary only. The draft schema has no operation field,
-// so compare the proposed action with the operation that prompted the draft.
-const requiredActions = new Map([
-  ["POST /tickets", /^(create|open|submit)_(support_)?ticket$/],
-  ["GET /tickets", /^(list|get|view)_(my_)?(support_)?tickets$/],
-  ["POST /tickets/close", /^close_(my_)?(support_)?ticket$/],
-]);
-const actions = new Map(requiredActions);
-actions.set("GET /tickets/{id}", /^(get|read|view)_(my_)?(support_)?ticket(_by_id)?$/);
-
+/** The fixture supplies the required subset. Other indexed operations are optional. */
 export function proposesRealTools(
   workList: ReadonlySet<string>,
-  proposals: { candidate: string; toolName: string }[],
+  proposals: readonly { operation: { method: string; path: string } }[],
+  required: readonly string[],
 ): boolean {
   const seen = new Set<string>();
-  for (const { candidate, toolName } of proposals) {
-    if (!workList.has(candidate) || seen.has(candidate)) return false;
-    if (!actions.get(candidate)?.test(toolName)) return false;
-    seen.add(candidate);
+  for (const { operation } of proposals) {
+    const key = `${operation.method} ${operation.path}`;
+    if (!workList.has(key) || seen.has(key)) return false;
+    seen.add(key);
   }
-  return [...requiredActions.keys()].every((operation) => seen.has(operation));
+  return proposals.length > 0 && required.every((key) => seen.has(key));
 }
 
 /**

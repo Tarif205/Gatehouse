@@ -424,3 +424,20 @@ startup count of 74. The 132 in section 1 was verified again before the fixes.
 `pnpm -r typecheck` passed each time (only the worker defines that script).
 No live model was called. The next step in section 7 is the real acceptance run.
 Evidence-link validation remains open for slice 7c. The SDK deprecation warning remains.
+
+## 9. Criterion 1 now checks operations (21 Dec 2026)
+
+On `fix/discovery-evidence-and-acceptance`, this supersedes section 8's name patterns.
+After validating the model response, `draftCandidate` copies the candidate's method and
+path into `draft.operation`. The model schema still has no operation field. Criterion 1
+checks that customer proposals are nonempty, cover the required operations and each
+match a distinct work-list operation. The HelpDesk runner supplies its three required
+operations. The shared check has no app-specific names or routes. It does not judge
+whether a tool name or description conveys the right meaning.
+
+Recorded responses named `create_order` and `purple_teapot` both passed for `POST /orders`.
+Both included a conflicting `DELETE /invented` field that could not override the candidate.
+Removing the worker assignment, work-list check, duplicate check, required coverage or
+empty-list guard one at a time caused test failures. Restored source hashes matched.
+`pnpm test` passed **138 tests** (90 runtime, 48 worker) and `pnpm -r typecheck` passed.
+No live model was called.

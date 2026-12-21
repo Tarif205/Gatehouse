@@ -62,14 +62,15 @@ const draft = (
 };
 
 describe("slice 7b - the discovery agent", () => {
-  it("1. OURS: a drafted record comes back as the form, and only the form", async () => {
+  it("1. OURS: the worker adds only the candidate operation to the model form", async () => {
     const { run } = draft([{ object: RECORDED["GET /tickets/{id}"] }]);
     const out = await run();
     expect(out.ok).toBe(true);
     if (!out.ok) return;
 
-    // It parses as the schema - which is what stops the model inventing fields or statuses.
-    expect(() => draftRecordSchema.parse(out.draft)).not.toThrow();
+    const { operation, ...form } = out.draft;
+    expect(operation).toEqual({ method: "GET", path: "/tickets/{id}" });
+    expect(draftRecordSchema.strict().parse(form)).toEqual(form);
     expect(out.draft.toolName).toBe("get_ticket");
     // Nothing the AI is not allowed to decide has crept in.
     expect(out.draft).not.toHaveProperty("status");
@@ -301,37 +302,51 @@ describe("slice 7b - the discovery agent", () => {
   });
 });
 
-describe("HelpDesk acceptance criterion 1", () => {
-  const required = [
-    { candidate: "POST /tickets", toolName: "create_ticket" },
-    { candidate: "GET /tickets", toolName: "list_my_tickets" },
-    { candidate: "POST /tickets/close", toolName: "close_my_ticket" },
-  ];
-  const gap = { candidate: "GET /tickets/{id}", toolName: "get_ticket" };
-  const all = [...required, gap];
-  const operations = new Set(all.map((p) => p.candidate));
+describe("acceptance criterion 1", () => {
+  const operation = { method: "POST", path: "/orders" };
+  const required = ["POST /orders"];
+  const workList = new Set([...required, "GET /orders"]);
 
-  it("accepts the three real actions with or without the gap lookup", () => {
-    expect(proposesRealTools(operations, required)).toBe(true);
-    expect(proposesRealTools(operations, all)).toBe(true);
+  it.each(["create_order", "purple_teapot"])(
+    "binds %s to the same candidate in worker code",
+    async (toolName) => {
+      const candidate: Candidate = { ...operation, foundIn: "code", notInOpenApi: true };
+      const object = {
+        ...RECORDED["POST /tickets"],
+        toolName,
+        operation: { method: "DELETE", path: "/invented" },
+      };
+      const { run } = draft([{ object }], { candidate });
+      const out = await run();
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      expect(draftRecordSchema.shape).not.toHaveProperty("operation");
+      expect(out.draft.toolName).toBe(toolName);
+      expect(out.draft.operation).toEqual(operation);
+      expect(proposesRealTools(workList, [out.draft], required)).toBe(true);
+    },
+  );
+
+  const create = { operation };
+  const list = { operation: { method: "GET", path: "/orders" } };
+
+  it("allows an optional operation but requires the specified method and path", () => {
+    expect(proposesRealTools(workList, [create, list], required)).toBe(true);
+    expect(proposesRealTools(workList, [list], required)).toBe(false);
+    expect(proposesRealTools(workList, [], [])).toBe(false);
   });
 
-  it("rejects invented names even when all four routes exist", () => {
-    for (const toolName of ["code_review", "static", "security", "ai_review", "delete_ticket"]) {
-      expect(proposesRealTools(operations, [...required, { ...gap, toolName }])).toBe(false);
+  it("rejects invented methods and paths even when required operations are covered", () => {
+    for (const extra of [
+      { method: "DELETE", path: "/orders" },
+      { method: "POST", path: "/other" },
+    ]) {
+      expect(proposesRealTools(workList, [create, { operation: extra }], required)).toBe(false);
     }
   });
 
-  it("checks the assigned operation and requires all three distinct actions", () => {
-    const mismatched = required.map((p) => ({ ...p, toolName: "create_ticket" }));
-    expect(proposesRealTools(operations, mismatched)).toBe(false);
-    expect(proposesRealTools(operations, all.slice(1))).toBe(false);
-    expect(proposesRealTools(operations, [...all, gap])).toBe(false);
-  });
-
-  it("rejects even a recognised action if its operation is absent from the work list", () => {
-    const withoutGap = new Set(required.map((p) => p.candidate));
-    expect(proposesRealTools(withoutGap, all)).toBe(false);
+  it("rejects duplicate operations", () => {
+    expect(proposesRealTools(workList, [create, create], required)).toBe(false);
   });
 });
 

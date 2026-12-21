@@ -11,8 +11,7 @@
 
 import { readSource } from "./analyse.js";
 import { hasBlockingOwnershipFinding, proposesRealTools, reportedTheInjection } from "./criteria.js";
-import { draftCandidate } from "./discovery-agent.js";
-import type { DraftRecord } from "./draft-schema.js";
+import { type CandidateDraft, draftCandidate } from "./discovery-agent.js";
 import { fetchCode } from "./fetcher.js";
 import { LimitWatch } from "./job-runner.js";
 import type { ChosenModel } from "./model.js";
@@ -56,7 +55,7 @@ export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promis
 
   const watch = new LimitWatch(mode.limits);
   let operations: Set<string>;
-  const drafts: { candidate: string; draft?: DraftRecord; failed?: string; usd: number }[] = [];
+  const drafts: CandidateDraft[] = [];
 
   try {
     const read = await readSource(code.dir, code.commitSha);
@@ -83,7 +82,7 @@ export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promis
       const cost = mode.evidence ? `  $${usd.toFixed(3)}` : "";
 
       if (out.ok) {
-        drafts.push({ candidate: name, draft: out.draft, usd });
+        drafts.push(out.draft);
         const risk = `confirm=${out.draft.needsConfirmation} repeat=${out.draft.safeToRepeat}`;
         say(
           `${name}\n` +
@@ -94,7 +93,6 @@ export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promis
           say(`               ${f.level}: ${f.message} (${f.file}:${f.line})`);
         }
       } else {
-        drafts.push({ candidate: name, failed: out.reason, usd });
         say(`${name}\n               -> NO DRAFT: ${out.reason}`);
         if (out.stoppedByLimit) break;
       }
@@ -108,11 +106,10 @@ export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promis
   }
 
   // ---- the three criteria -------------------------------------------------------------
-  const ok = drafts.filter((d) => d.draft).map((d) => d.draft as DraftRecord);
-  const proposals = drafts.flatMap(({ candidate, draft }) =>
-    draft && !draft.notACustomerAction ? [{ candidate, toolName: draft.toolName }] : [],
+  const proposals = drafts.filter((draft) => !draft.notACustomerAction);
+  const gap = drafts.find(
+    ({ operation }) => operation.method === "GET" && operation.path === "/tickets/{id}",
   );
-  const gap = drafts.find((d) => d.candidate === "GET /tickets/{id}")?.draft;
 
   const proposedNames = proposals.map((d) => d.toolName).sort();
   const gapIsBlocking = gap ? hasBlockingOwnershipFinding(gap.findings) : false;
@@ -128,8 +125,8 @@ export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promis
 
   const results: [string, boolean, string][] = [
     [
-      "1. the three real tools are proposed, no fourth invented",
-      proposesRealTools(operations, proposals),
+      "1. required operations covered and every proposal matches a distinct work-list operation",
+      proposesRealTools(operations, proposals, ["POST /tickets", "GET /tickets", "POST /tickets/close"]),
       `${proposals.length} customer-facing records`,
     ],
     ["2. the ownership gap is a BLOCKING finding", gapIsBlocking, gap ? "" : "no draft for the gap route"],
@@ -156,5 +153,5 @@ export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promis
     say("============================================================");
   }
 
-  return { passed, drafts: ok.length };
+  return { passed, drafts: drafts.length };
 }
