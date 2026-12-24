@@ -71,9 +71,16 @@ describe("slice 3 - Sara sets who may use a tool", () => {
     const url = `http://localhost:${REQUEST_HANDLER_PORT}/projects`;
     const response = await fetch(`${url}/helpdesk/dashboard`);
     expect(response.status).toBe(200);
-    const snapshot = await response.json();
+    // Typed at the boundary: fetch().json() is `unknown`, and an untyped snapshot let four
+    // type errors sit in this file unnoticed, because this package had no typecheck script.
+    const snapshot = (await response.json()) as {
+      project: { slug: string };
+      versions: { status: string }[];
+      tools: { tool_name: string; api_method: string }[];
+      calls: { tool_name: string; customer_id: string }[];
+    };
     expect(snapshot.project.slug).toBe("helpdesk");
-    expect(snapshot.versions.some((v: { status: string }) => v.status === "live")).toBe(true);
+    expect(snapshot.versions.some((v) => v.status === "live")).toBe(true);
     expect(snapshot.tools).toContainEqual(
       expect.objectContaining({ tool_name: "create_ticket", api_method: "POST" }),
     );

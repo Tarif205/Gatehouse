@@ -8,6 +8,7 @@
     "db:push": "tsx --env-file-if-exists=../../.env src/db/push.ts",
     "seed": "tsx --env-file-if-exists=../../.env src/db/seed-helpdesk.ts",
     "test": "vitest run",
+    "typecheck": "tsc --noEmit",
     "keygen": "tsx --env-file-if-exists=../../.env src/db/make-identity-key.ts"
   },
   "dependencies": {
