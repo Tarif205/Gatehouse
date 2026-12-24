@@ -48,6 +48,33 @@ const asked = (r: Reply) => {
   return { message: requests?.confirm?.params?.message ?? "", state: String(res.requestState ?? "") };
 };
 
+/** The signature's bytes, decoded the way the SDK's codec decodes them. */
+function signatureBytes(state: string): string {
+  const mac = state.slice(state.lastIndexOf(".") + 1);
+  return atob(mac.replaceAll("-", "+").replaceAll("_", "/"));
+}
+
+/**
+ * Change the signature so the DECODED bytes differ - and assert that they do.
+ *
+ * The assertion is the point. Two earlier versions of this tamper were silently no-ops (see
+ * test 9), and a tamper that is not a tamper turns a security test into a test that cannot
+ * fail. If the arithmetic below is ever wrong again, this says so instead of the test
+ * reporting a product bug that is not there.
+ */
+function tamperSignature(state: string): string {
+  const dot = state.lastIndexOf(".");
+  const mac = state.slice(dot + 1);
+  const at = Math.floor(mac.length / 2); // the middle: every bit here is data
+  const tampered = `${state.slice(0, dot + 1)}${mac.slice(0, at)}${mac[at] === "A" ? "B" : "A"}${mac.slice(at + 1)}`;
+  expect(tampered, "the tamper changed nothing at all").not.toBe(state);
+  expect(
+    signatureBytes(tampered),
+    "the tamper changed the text but not the decoded signature, so it is not a forgery",
+  ).not.toBe(signatureBytes(state));
+  return tampered;
+}
+
 /** Makes a ticket for Alice directly at the app, so there is something to close. */
 async function ticketFor(owner: string, title = "To close"): Promise<number> {
   const res = await fetch(`http://localhost:${HELPDESK_PORT}/tickets`, {
@@ -345,10 +372,24 @@ describe("slice 6 - confirming a risky action", () => {
     for (const state of [
       "v1.not-a-real-state.signature",
       `${question?.state}tampered`,
-      // Flip the last character to one it is definitely not, so this case is a real
-      // change every run. (Replacing it with a fixed "A" quietly did nothing whenever
-      // the signature already ended in "A", and the test passed without testing.)
-      (question?.state ?? "").replace(/(.)$/, (c) => (c === "A" ? "B" : "A")),
+      // A real change to the SIGNATURE, every run.
+      //
+      // Twice now this case has been a no-op. First it replaced the final character with a
+      // fixed "A", which did nothing whenever the signature already ended in "A". Then it
+      // flipped the final character to "A", or to "B" when it was already "A" - and that
+      // failed about one run in sixteen, which is the flake this test was known for.
+      //
+      // Why: the signature is HMAC-SHA256, 32 bytes in 43 base64url characters. 43 x 6 bits
+      // carries 256 bits of data with two bits spare, so the FINAL character holds only four
+      // data bits and its low two bits are padding the decoder throws away. "A" and "B"
+      // differ only in those bits, so "A" -> "B" produced a different string that decodes to
+      // the SAME signature. The confirmation was genuine, the runtime rightly performed the
+      // action, and the test called that a forgery reaching the app. Measured: 25 of 320
+      // minted states still verified after that tamper; 0 of 320 did after this one.
+      //
+      // So tamper in the middle of the signature, where every bit is data - and prove it,
+      // below, rather than trusting this comment.
+      tamperSignature(question?.state ?? ""),
     ]) {
       const res = await askToClose(id, {
         inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
@@ -361,7 +402,14 @@ describe("slice 6 - confirming a risky action", () => {
       // The security-critical property first, and unconditionally: whatever shape the
       // answer takes, the forged yes must not have reached the app. Asserted per case, so
       // a failure names the case that got through instead of being masked by the next.
-      expect(await hd.requests(), `forged state ${state.slice(-8)} reached the app`).toHaveLength(0);
+      // The message carries the requests themselves. Twice this failure has been investigated
+      // without knowing WHICH request arrived, which is the difference between "a forgery was
+      // accepted" and "the create from earlier was logged late" - opposite conclusions.
+      const seen = await hd.requests();
+      expect(
+        seen,
+        `forged state ...${state.slice(-8)} reached the app: ${JSON.stringify(seen)}`,
+      ).toHaveLength(0);
       const tickets = (await hd.tickets()) as { id: number; closed?: boolean }[];
       expect(tickets.find((t) => t.id === id)?.closed, "the ticket was closed").toBeFalsy();
 

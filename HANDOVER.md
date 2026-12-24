@@ -607,3 +607,53 @@ AFTER VALIDATOR is not a measure of judgement, only of whether a judgement arriv
 form.
 
 The acceptance run on `claude-opus-5-5` has still never happened.
+
+## 14. The flaky slice 6 test 9, diagnosed and fixed — 25 Dec 2026
+
+Branch `fix/test9`. Test 9 of `apps/tool-runtime/tests/slice6.test.ts` ("a forged confirmation
+is refused") failed intermittently for several sessions. It is **a test problem, not a product
+bug**: in every failing run the runtime behaved correctly.
+
+**Measured, in isolation:** 4 failures in 72 runs (5.6%). Every failure was the third forged
+case, and in every one the tampered state ended in `B`.
+
+**Cause, proven by probe.** The state is `...<payload>.<mac>`, where the mac is HMAC-SHA256 —
+32 bytes carried in 43 base64url characters. 43 × 6 = 258 bits for 256 bits of data, so the
+**final character holds only four data bits**; its low two bits are padding the decoder throws
+away. The test flipped that final character `A`→`B` (or anything→`A`), which differ *only* in
+the discarded bits. The "forgery" therefore decoded to the **identical signature**, verified
+correctly, and the runtime performed a genuinely confirmed action — which the test then
+reported as a forged yes reaching the app.
+
+Counted over freshly minted states: **25 of 320 (7.8%) still verified after the final-character
+tamper; 0 of 320 after a middle-character tamper.** (A first probe of this was wrong — it minted
+one payload repeatedly inside the same second, so all 400 states were identical and the final
+character never varied. Re-run with a fresh nonce per iteration, the final character took
+exactly 16 distinct values: `0 4 8 A E I M Q U Y c g k o s w`.)
+
+This was the test's **second** silent no-op. The original replaced the final character with a
+fixed `"A"`, which changed nothing whenever the signature already ended in `A`; the "fix" for
+that flipped `A`→`B`, which is the flake above. A security test that cannot fail is worse than
+no test, so the fix does not just move the tamper — it **asserts that the tamper tampered**:
+
+- `tamperSignature()` changes a character in the **middle** of the mac, where every bit is data,
+  and asserts both that the string changed and that `signatureBytes()` (decoded the way the
+  SDK's codec decodes them) **differ**.
+- The failure message now carries the requests the app actually received, not just their count.
+  Twice this failure was investigated without knowing *which* request arrived — the difference
+  between "a forgery was accepted" and "the create from earlier was logged late", which are
+  opposite conclusions.
+
+**Mutation check of the guard.** With `const at = mac.length - 1` (the old behaviour), run 10 of
+20 failed at `tamperSignature tests/slice6.test.ts:74` with *"the tamper changed the text but
+not the decoded signature, so it is not a forgery"*. The test now accuses itself instead of the
+product. Mutant reverted, diff confirmed to hold only the intended change.
+
+**Verification after the fix: the full suite 15 times, 15 green** — 90 tool-runtime tests and 76
+analysis-worker tests every run, `slice6.test.ts (16 tests)` in all 15. Complete output saved to
+`/tmp/test9/full/suite-01..15.log`, isolated baseline in `/tmp/test9/alone-001..072.log`.
+
+Also on this branch: a stray `allowBuilds: esbuild: set this to true or false` placeholder that
+pnpm had written into `pnpm-workspace.yaml` was discarded — it is a prompt, not a setting.
+
+`main` pushed to GitHub at `f97fa32` (`6538d6f..f97fa32`).
