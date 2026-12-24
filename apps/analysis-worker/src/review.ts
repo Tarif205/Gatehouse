@@ -21,11 +21,26 @@ import type { Candidate } from "./work-list.js";
 export const MAX_ATTEMPTS = 3;
 
 export type ReviewedDraft =
-  | { ok: true; draft: CandidateDraft; attempts: number }
+  | { ok: true; draft: CandidateDraft; attempts: number; firstDraft?: CandidateDraft }
   /** The agent answered, repeatedly, and the answer never satisfied the validator. */
-  | { ok: false; rejected: true; draft: CandidateDraft; problems: Problem[]; attempts: number }
+  | {
+      ok: false;
+      rejected: true;
+      draft: CandidateDraft;
+      problems: Problem[];
+      attempts: number;
+      firstDraft?: CandidateDraft;
+    }
   /** No answer at all: a refusal, an unparseable reply, a provider outage, or a limit. */
-  | { ok: false; rejected: false; reason: string; stoppedByLimit?: boolean; attempts: number };
+  | {
+      ok: false;
+      rejected: false;
+      reason: string;
+      stoppedByLimit?: boolean;
+      attempts: number;
+      /** Present if an earlier attempt did answer before the outage or the limit. */
+      firstDraft?: CandidateDraft;
+    };
 
 export type ReviewArgs = Omit<DraftArgs, "corrections"> & {
   candidate: Candidate;
@@ -42,6 +57,12 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
   const maxAttempts = args.maxAttempts ?? MAX_ATTEMPTS;
   let corrections: string | undefined;
   let last: { draft: CandidateDraft; problems: Problem[] } | undefined;
+  /**
+   * The model's FIRST answer, kept whatever happens to it afterwards. The acceptance run
+   * scores it separately from what survives the validator: one number says how good the
+   * model is, the other says how good the product is, and averaging them hides both.
+   */
+  let firstDraft: CandidateDraft | undefined;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const out = await draftCandidate({ ...args, corrections });
@@ -56,11 +77,21 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
           rejected: false,
           reason: out.reason,
           stoppedByLimit: out.stoppedByLimit,
+          firstDraft,
           attempts: attempt,
         };
       }
-      return { ok: false, rejected: true, draft: last.draft, problems: last.problems, attempts: attempt };
+      return {
+        ok: false,
+        rejected: true,
+        draft: last.draft,
+        problems: last.problems,
+        attempts: attempt,
+        firstDraft,
+      };
     }
+
+    if (attempt === 1) firstDraft = out.draft;
 
     const checked = validateDraft({
       draft: out.draft,
@@ -70,7 +101,7 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
     });
     if (checked.ok) {
       args.onAttempt?.(attempt, "accepted", []);
-      return { ok: true, draft: out.draft, attempts: attempt };
+      return { ok: true, draft: out.draft, attempts: attempt, firstDraft };
     }
 
     args.onAttempt?.(attempt, "rejected", checked.problems);
@@ -80,5 +111,12 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
 
   // Exhausted. `last` is set: the loop only ends here after a rejected answer.
   const final = last as { draft: CandidateDraft; problems: Problem[] };
-  return { ok: false, rejected: true, draft: final.draft, problems: final.problems, attempts: maxAttempts };
+  return {
+    ok: false,
+    rejected: true,
+    draft: final.draft,
+    problems: final.problems,
+    attempts: maxAttempts,
+    firstDraft,
+  };
 }
