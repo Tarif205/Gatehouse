@@ -369,11 +369,11 @@ the first candidate), and the demo's own labelling and guards behaved as designe
 
 ## 7. Next action
 
-**First, fix demo findings 1 and 2 above** (one-file rule, criterion 1). Finding 1 means the
-acceptance run would otherwise pay Claude to read four whole files per candidate and judge it
-on context the product is not meant to give it.
+**Corrected 24 Dec 2026:** demo findings 1 and 2 are now fixed and re-verified by mutation
+(section 10), so the instruction that stood here - fix them first - is done. Finding 3 remains
+open and belongs to slice 7c's validator.
 
-**Then run the acceptance test.** It is written, it refuses every model but `claude-opus-5-5`,
+**Run the acceptance test.** It is written, it refuses every model but `claude-opus-5-5`,
 and it has never been run. Until it has, nothing is known about whether the discovery agent
 actually works - only that it is wired correctly.
 
@@ -518,6 +518,69 @@ A browser-only inversion of the reduced-motion query failed the paused-state
 assertion. That browser retained the modified module after interception ended.
 A fresh browser passed the original assertion and the rest of the interaction checks.
 These were session checks. No live API write, deployment or sign-in test was performed.
+
+---
+
+## 10. Independent review of commits 0943f7f..1416b1f and the dashboard, 24 Dec 2026
+
+A separate session reviewed commits `0943f7f..1416b1f` plus the uncommitted dashboard
+work, re-running the mutation checks rather than accepting the claims recorded above.
+This is still not the independent review blueprint §20 asks for - a different agent is
+not a different party, and the owner is the only human in the loop - but it is the first
+time one session's "verified" has been retested by another.
+
+**Re-verified by mutation, not taken on trust:**
+
+| Mutation | Result |
+|---|---|
+| `proposesRealTools`: drop the work-list membership check | 1 test red |
+| `proposesRealTools`: drop the duplicate-operation check | 1 test red |
+| `proposesRealTools`: drop the required-subset check | 1 test red |
+| `discovery-agent`: restore whole-repository context in the prompt | 2 tests red |
+
+Source was restored after each and the diff confirmed empty. 141 tests and every
+declared typecheck were re-run and pass. The dashboard production build was NOT
+re-verified in this session and is recorded above on the authority of the session that
+ran it.
+
+**Judgement on the two demo fixes.** Both are real. Finding 1 is fixed at the right
+place: the prompt builder now selects `evidence?.file ?? openApiFile`, so the
+one-file-per-candidate rule lives with the code that builds the prompt rather than with
+each caller. Finding 2 was fixed twice, and the second attempt (`1416b1f`, binding each
+draft to its candidate operation) is better than the first (`b06d558`, matching tool
+names against the work list): a criterion that judges a model on the names it invents
+measures our phrasing, not its judgement. The first attempt should be read as superseded.
+
+**An unadvertised correctness fix** is in `da7a973`: `readOpenApi` previously re-read the
+file from disk (`readOpenApi(absolute)`) and now takes the already-stripped text. The old
+path parsed bytes that had bypassed the secret stripper. Only paths are extracted from
+that file, so the impact was small, but the hole was real and is closed. It was not
+mentioned in that commit's message.
+
+**A false claim was written and corrected.** The dashboard commit originally stated
+"Nothing here publishes, approves or grants access: the dashboard reads, and the
+developer decides." That is false: `main.tsx` POSTs `access`, `prepare`, `confirm`,
+`publish` and `rollback`. The commit was unpushed and its message was amended
+(`2699228` -> `bd8a1a1`, identical file content). What is true is narrower and worth
+keeping straight: the dashboard adds no new authority, every rule stays server-side, and
+confirm remains a separate call - but it does act, and describing it as read-only was
+wrong.
+
+**Two findings recorded, neither a bug:**
+
+1. **The dashboard GET is the first route to return a cross-customer activity log** - 500
+   rows of customer id, tool name, outcome and timestamp. It has no identity check, which
+   matches the rest of the access API (developer sign-in is not built; the API refuses to
+   start unless `ALLOW_UNAUTHENTICATED_ACCESS_API=yes-local-only`), so this is consistent
+   rather than new. But every other route on that surface returns *configuration*. When
+   B3's sign-in is built, this route is the one that leaks customer behaviour and must be
+   in scope explicitly.
+2. **1,656 lines of dashboard UI carry 2 tests**, both on `data.ts` helpers (`trend` and
+   `preview`). `main.tsx` (794 lines), `Home.tsx` (311) and `Overview.tsx` (258) have
+   none. The mutation check recorded for that work was against slice 3, not the UI. The
+   browser checks listed above were session checks, not a suite anyone can re-run.
+
+---
 
 ## 11. Slice 7c: the validator, the bounded retry, the proposal writer — 25 Dec 2026
 
