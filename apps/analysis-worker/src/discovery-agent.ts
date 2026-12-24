@@ -75,6 +75,12 @@ export type DraftArgs = {
   watch?: LimitWatch;
   /** Cost of this provider's tokens, so the limit can be enforced in dollars. */
   pricePerMTok?: { input: number; output: number };
+  /**
+   * What the validator rejected last time, to be fixed. It is appended AFTER the evidence,
+   * so a correction can never be mistaken for part of the repository text, and it is written
+   * by us - never by the repository and never by the model.
+   */
+  corrections?: string;
 };
 
 /**
@@ -103,6 +109,9 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
       : "",
     "",
     evidence,
+    args.corrections
+      ? `\n<correction source="the platform's validator">\n${args.corrections}\n</correction>`
+      : "",
   ]
     .filter(Boolean)
     .join("\n");

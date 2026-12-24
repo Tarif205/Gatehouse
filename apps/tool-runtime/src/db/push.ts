@@ -154,6 +154,38 @@ CREATE TABLE IF NOT EXISTS "source_index" (
   "secrets_found" integer NOT NULL DEFAULT 0,
   "created_at" timestamp NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS "proposal" (
+  "id" text PRIMARY KEY,
+  "job_id" text NOT NULL REFERENCES "job"("id") ON DELETE CASCADE,
+  "project_slug" text NOT NULL REFERENCES "project"("slug"),
+  "api_method" text NOT NULL,
+  "api_path" text NOT NULL,
+  "tool_name" text,
+  "description" text,
+  "effect" text,
+  "input_schema" jsonb,
+  "evidence" jsonb NOT NULL DEFAULT '[]'::jsonb,
+  "needs_confirmation" text,
+  "safe_to_repeat" text,
+  "not_a_customer_action" boolean NOT NULL DEFAULT false,
+  "reason_not_a_customer_action" text,
+  "outcome" text NOT NULL,
+  "problems" jsonb NOT NULL DEFAULT '[]'::jsonb,
+  "attempts" integer NOT NULL DEFAULT 0,
+  "detail" text,
+  "created_at" timestamp NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "proposal_job_operation_idx" ON "proposal" ("job_id","api_method","api_path");
+CREATE TABLE IF NOT EXISTS "finding" (
+  "id" text PRIMARY KEY,
+  "proposal_id" text NOT NULL REFERENCES "proposal"("id") ON DELETE CASCADE,
+  "level" text NOT NULL,
+  "message" text NOT NULL,
+  "file" text NOT NULL,
+  "line" integer NOT NULL,
+  "created_at" timestamp NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "finding_proposal_idx" ON "finding" ("proposal_id");
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

@@ -1,0 +1,77 @@
+/**
+ * Draft, check, and send it back - a bounded number of times.
+ *
+ * The loop is bounded for two reasons, and the second matters more than the first. The cheap
+ * one is money: an agent that cannot satisfy the validator will not satisfy it on the tenth
+ * attempt either, and each attempt is a paid request. The real one is that an unbounded
+ * "try again until it passes" turns the validator into a thing the agent negotiates with,
+ * and the point of the validator is that it does not negotiate. After the last attempt the
+ * draft is recorded as rejected, with the problems, and a human reads that instead.
+ *
+ * A rejected candidate is not a failed job. It is a candidate the developer is told about.
+ */
+
+import type { EvidenceFile } from "./analyse.js";
+import { type CandidateDraft, type DraftArgs, draftCandidate } from "./discovery-agent.js";
+import type { LimitWatch } from "./job-runner.js";
+import { type Problem, problemsForAgent, validateDraft } from "./validator.js";
+import type { Candidate } from "./work-list.js";
+
+/** Three attempts: the first answer, and two chances to fix what was named. */
+export const MAX_ATTEMPTS = 3;
+
+export type ReviewedDraft =
+  | { ok: true; draft: CandidateDraft; attempts: number }
+  /** The agent answered, repeatedly, and the answer never satisfied the validator. */
+  | { ok: false; rejected: true; draft: CandidateDraft; problems: Problem[]; attempts: number }
+  /** No answer at all: a refusal, an unparseable reply, a provider outage, or a limit. */
+  | { ok: false; rejected: false; reason: string; stoppedByLimit?: boolean; attempts: number };
+
+export type ReviewArgs = Omit<DraftArgs, "corrections"> & {
+  candidate: Candidate;
+  files: EvidenceFile[];
+  watch?: LimitWatch;
+  maxAttempts?: number;
+  /** Told what happened on each attempt, so a run can show the loop rather than hide it. */
+  onAttempt?: (at: number, result: "accepted" | "rejected" | "no-answer", problems: Problem[]) => void;
+};
+
+export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft> {
+  const maxAttempts = args.maxAttempts ?? MAX_ATTEMPTS;
+  let corrections: string | undefined;
+  let last: { draft: CandidateDraft; problems: Problem[] } | undefined;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const out = await draftCandidate({ ...args, corrections });
+
+    if (!out.ok) {
+      args.onAttempt?.(attempt, "no-answer", []);
+      // A limit or an outage ends the candidate: retrying cannot help, and on a limit it is
+      // forbidden. Any earlier rejected draft is still reported rather than thrown away.
+      if (out.stoppedByLimit || !last) {
+        return {
+          ok: false,
+          rejected: false,
+          reason: out.reason,
+          stoppedByLimit: out.stoppedByLimit,
+          attempts: attempt,
+        };
+      }
+      return { ok: false, rejected: true, draft: last.draft, problems: last.problems, attempts: attempt };
+    }
+
+    const checked = validateDraft({ draft: out.draft, candidate: args.candidate, files: args.files });
+    if (checked.ok) {
+      args.onAttempt?.(attempt, "accepted", []);
+      return { ok: true, draft: out.draft, attempts: attempt };
+    }
+
+    args.onAttempt?.(attempt, "rejected", checked.problems);
+    last = { draft: out.draft, problems: checked.problems };
+    corrections = problemsForAgent(checked.problems);
+  }
+
+  // Exhausted. `last` is set: the loop only ends here after a rejected answer.
+  const final = last as { draft: CandidateDraft; problems: Problem[] };
+  return { ok: false, rejected: true, draft: final.draft, problems: final.problems, attempts: maxAttempts };
+}

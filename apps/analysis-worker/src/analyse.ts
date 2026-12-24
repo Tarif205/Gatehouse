@@ -8,11 +8,14 @@
 
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
+import type { LanguageModel } from "ai";
 import type { Sql } from "./db.js";
 import { fetchCode } from "./fetcher.js";
 import { finishJob, type Job, type Limits, LimitWatch, saveProgress } from "./job-runner.js";
+import { type CandidateOutcome, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
 import { type ScanOutcome, scanText } from "./redact.js";
+import { draftAndValidate } from "./review.js";
 import { buildWorkList } from "./work-list.js";
 
 /** Files worth reading at all. Everything else is listed but not opened. */
@@ -128,12 +131,24 @@ export async function readSource(dir: string, commitSha: string): Promise<ReadRe
 
 export const DEFAULT_LIMITS: Limits = { maxSeconds: 600, maxCostUsd: 2 };
 
-/** One job, end to end, as far as slice 7a goes. */
+/**
+ * One job, end to end.
+ *
+ * Without a model it stops at the work list, which is all slice 7a promised and is what
+ * `pnpm test` exercises: the suite stays free and offline. With a model it goes on to draft,
+ * validate and write proposals - and still publishes nothing.
+ */
 export async function runOneJob(
   sql: Sql,
   job: Job,
-  opts: { repoPath: string; limits?: Limits },
-): Promise<{ ok: true; read: ReadResult } | { ok: false; reason: string }> {
+  opts: {
+    repoPath: string;
+    limits?: Limits;
+    /** Supply one to run the discovery pass. Omitted, the job stops at the work list. */
+    model?: LanguageModel;
+    pricePerMTok?: { input: number; output: number };
+  },
+): Promise<{ ok: true; read: ReadResult; written?: WriteResult } | { ok: false; reason: string }> {
   const watch = new LimitWatch(opts.limits ?? DEFAULT_LIMITS);
   let code: Awaited<ReturnType<typeof fetchCode>> | undefined;
   try {
@@ -173,10 +188,41 @@ export async function runOneJob(
       candidates: read.workList.candidates.length,
       ...read.workList.counts,
     });
-    // 7a stops here on purpose: a work list is not a proposal. The job stays running until
-    // the discovery agent (7b) and the proposal writer (7c) have had their turn, so nothing
-    // can reach a reviewer that no AI has drafted and no validator has checked.
-    return { ok: true, read };
+    // Without a model, stop here: a work list is not a proposal, and nothing may reach a
+    // reviewer that no agent has drafted and no validator has checked.
+    if (!opts.model) return { ok: true, read };
+
+    // ---- the discovery pass ----------------------------------------------------------
+    const outcomes: CandidateOutcome[] = [];
+    for (const candidate of read.workList.candidates) {
+      await saveProgress(sql, job.id, {
+        step: "drafting",
+        candidate: `${candidate.method} ${candidate.path}`,
+        done: outcomes.length,
+        of: read.workList.candidates.length,
+      });
+      const reviewed = await draftAndValidate({
+        model: opts.model,
+        candidate,
+        files: read.files,
+        policy: String((job.policies as { summary?: unknown }).summary ?? ""),
+        watch,
+        pricePerMTok: opts.pricePerMTok,
+      });
+      outcomes.push({ candidate, reviewed });
+      // No break on a spent budget, deliberately. draftAndValidate returns before calling the
+      // model once a limit is reached, so carrying on costs nothing - and every remaining
+      // candidate gets a proposal row saying the budget ran out before it was reached.
+      // Stopping the loop would leave those candidates with no row at all, and a gap nobody
+      // mentions is exactly what this writer exists to prevent. Mutation testing found this:
+      // deleting the break changed no test, which was the clue that it earned nothing.
+    }
+
+    await saveProgress(sql, job.id, { step: "writing proposals", drafted: outcomes.length });
+    const written = await writeProposals(sql, { jobId: job.id, projectSlug: job.projectSlug }, outcomes);
+    // Not "done": the proposals exist and a human has not looked at them yet.
+    await finishJob(sql, job.id, { status: "ready_for_review" });
+    return { ok: true, read, written };
   } catch (err) {
     const reason = (err as Error).message;
     await finishJob(sql, job.id, { status: "failed", reason });

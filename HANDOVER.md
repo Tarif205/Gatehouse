@@ -441,3 +441,59 @@ Removing the worker assignment, work-list check, duplicate check, required cover
 empty-list guard one at a time caused test failures. Restored source hashes matched.
 `pnpm test` passed **138 tests** (90 runtime, 48 worker) and `pnpm -r typecheck` passed.
 No live model was called.
+
+---
+
+## 11. Slice 7c: the validator, the bounded retry, the proposal writer — 25 Dec 2026
+
+**What it does.** A draft now has to survive three checks before a human is asked to read it,
+and the checks are ours, not the model's: every evidence and finding link must name a file in
+the scanned index at a line that exists; the caller's identity must not be among the inputs,
+however spelled or nested; and at least one citation must come from the file the agent was
+actually shown. A draft that fails goes back to the agent with the problems named, at most
+three attempts in total, and is then recorded as rejected. The job ends by writing one
+proposal per candidate, the findings against it, and - only if something was accepted - a
+**draft** version with a capability record per accepted draft at status `proposed`.
+
+**Verified:** 161 tests (90 runtime, 71 worker), every typecheck, lint clean. **18 mutants,
+all 18 red**, source restored and the diff confirmed empty after each.
+
+**Four things worth keeping, three of them found by the tests rather than by reasoning:**
+
+1. **`${JSON.stringify(x)}::jsonb` double-encodes, and every jsonb column the first version
+   of the proposal writer wrote was corrupt.** postgres.js sends the string as json and the
+   cast is then a no-op, so the column holds a JSON *string*. A probe settled it:
+   `'{"a":1}'::jsonb` returns an object, `${JSON.stringify({a:1})}::jsonb` returns a string,
+   `sql.json({a:1})` returns an object. Use `sql.json`/`tx.json`. Note this is a property of
+   the raw postgres.js clients (worker, request handler); drizzle parses jsonb itself, which
+   is why the tool runtime never showed it.
+2. **A `break` on a spent budget was removed as wrong.** Mutation testing found that deleting
+   it changed no test, which was the clue. Stopping the loop left every remaining candidate
+   with no proposal row at all - a silent gap, in the one component whose stated purpose is
+   that a gap the developer can see beats a gap nobody mentions. Carrying on costs nothing,
+   because the agent returns before calling the model once a limit is reached, and now every
+   unreached candidate gets a row that says the budget ran out.
+3. **Two mutants survived the first pass** and each named a case no test had: a rejection
+   *followed* by a limit (losing `stoppedByLimit` means the job above keeps spending), and a
+   job with an accepted and a rejected candidate at once (with nothing accepted there is no
+   version, so the branch that would turn a rejected draft into a callable tool was never
+   reached). Both now have tests.
+4. **Identity is written as `{"type":"unset"}` on purpose.** It fails
+   `resolveIdentityMechanism`, so a proposed tool refuses every caller in every environment
+   until the developer chooses. A worker that guessed here would be deciding how a customer is
+   identified. Equally deliberate: no `access_setting` row is written, so a new tool is one
+   nobody can call.
+
+**A judgement call left open for the owner.** `acceptance-core.ts` still calls `draftCandidate`
+directly, not `draftAndValidate`, so the acceptance run measures the model's *first* answer
+rather than what the product would accept after a retry. That was kept on purpose - adding
+retries before the run would change the instrument - but it means the acceptance run does not
+exercise the validator. Decide which is wanted before the run, not after.
+
+**Slice 6's test 9 failed again, for the second time ever, during a full run, and passed on
+re-run.** Not reproduced in six isolated runs afterwards. **The failure detail was lost**
+because the run was grepped for the FAIL header only - a process failure, not a test failure.
+Any future run that touches this must keep the whole output: the test already prints the
+payload and names the failing case, so the information exists if nobody throws it away. The
+earlier hypothesis that slice 7c's new `helpdesk` rows interfere is ruled out: test 9 reads
+the fixture's in-memory state, not the database.
