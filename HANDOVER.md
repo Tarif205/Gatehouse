@@ -444,6 +444,81 @@ No live model was called.
 
 ---
 
+## Documentation session, 21 Dec 2026
+
+Added PROJECT_DOCUMENTATION.md covering implementation through commit 1416b1f.
+The document traces all 22 commits and inventories all 100 files tracked at that
+snapshot, with file responsibilities, introduction commits, explicit imports,
+physical source line counts, declared functions, package scripts, direct dependencies,
+environment variable names and 137 test declarations. Parameterized declarations
+account for the difference from the previously verified 138 executed tests.
+Coverage was checked against git ls-files, and test titles were extracted with the
+TypeScript parser. Historical commit bodies were retained in full. Earlier coding
+model assignments and IDE modes are explicitly unknown where no record establishes
+them. No implementation changed and no test suite or live model was run during this
+documentation task. The document and this appended note are local and uncommitted.
+
+The complete document was also exported as PROJECT_DOCUMENTATION.docx with native
+headings, an updated table of contents, page fields, repeated table headers and a
+landscape inventory section. Microsoft Word updated the fields and exported the
+layout preview. The Word document preserves the Markdown content; no implementation
+or model acceptance run changed during this export. The export remains uncommitted.
+
+## Developer dashboard, 22 Dec 2026
+
+Local branch `feature/developer-dashboard` starts from 1416b1f. Run `pnpm dev:dashboard`
+and open http://127.0.0.1:5173/. See apps/dashboard/README.md for local connection steps.
+The React dashboard opens with synthetic HelpDesk data. Preview permission changes last
+until reload. Discovery is a sample walkthrough even when connected. Live access edits,
+version preparation, confirmation, publication and rollback use the request handler.
+Individual draft permission edits still use the API. Developer sign-in remains absent.
+The new project dashboard GET returns version and approved tool metadata and at most 500
+recent action records. The displayed MCP address assumes runtime port 8420.
+
+Verified 141 tests (91 runtime, 48 worker, 2 dashboard), both declared typechecks and
+the dashboard production build. The initial install reported an ignored esbuild script
+and the first build caught an optional response reference. The corrected build succeeded.
+Returning input fingerprints and counting app errors as refusals each caused the intended
+test to fail in separate mutations. Source was restored before the passing run.
+
+Edge checks covered desktop and mobile preview layout, a preview permission change and
+history, and a temporary loopback API connection to the local database. The live project
+showed version 1, three tools, six permissions and zero calls. No live browser write,
+publication, rollback, real discovery acceptance run or deployment was performed.
+
+### 2026-12-22 — Animated dashboard home page
+
+The dashboard now serves Home.tsx and home.css at / and keeps the console at
+/overview. The console wordmark returns home. The Human and Agent buttons
+change introductory text only. The three HelpDesk examples simulate the five
+checks in the browser. They never grant access or invoke a tool.
+
+Verified 141 tests with pnpm test (91 runtime, 48 worker, 2 dashboard),
+pnpm -r typecheck and the dashboard production build. Edge checks at 1360 and
+390 pixels covered layout, pause and resume, reduced motion, the mobile menu,
+the Agent view, all three examples and opening /overview. A browser-only
+mutation moved denial from check 3 to 5. The assertion failed as intended
+and still failed on reload in that browser context. A fresh browser passed
+the original check 3 assertion. The Home.tsx file hash stayed unchanged.
+These browser checks were manual session scripts. No deployment was made.
+
+### Dark console and workspace entry
+
+The homepage still opens /overview directly. Switch workspace in the sidebar opens
+/login, which offers the HelpDesk preview or the existing local developer connection.
+Workspace.tsx renders the picker and the animated canvas shared with the overview.
+This is a workspace picker only. The developer API still has no authentication.
+Home.tsx retained its original hash and home.css was left alone.
+
+Verified 141 passing tests (91 runtime, 48 worker, 2 dashboard), pnpm -r typecheck
+and the dashboard production build. Edge checks covered 1360 and 390 pixel layouts,
+preview entry, invalid slug rejection, navigation, pause and play, and recovery
+from a simulated API 503. All six remaining console pages fit at 390 pixels.
+A browser-only inversion of the reduced-motion query failed the paused-state
+assertion. That browser retained the modified module after interception ended.
+A fresh browser passed the original assertion and the rest of the interaction checks.
+These were session checks. No live API write, deployment or sign-in test was performed.
+
 ## 11. Slice 7c: the validator, the bounded retry, the proposal writer — 25 Dec 2026
 
 **What it does.** A draft now has to survive three checks before a human is asked to read it,

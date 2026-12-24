@@ -3,11 +3,12 @@
   "private": true,
   "packageManager": "pnpm@12.30.1",
   "scripts": {
+    "dev:dashboard": "pnpm --filter @apps/dashboard dev",
     "dev:helpdesk": "pnpm --filter @fixtures/helpdesk dev",
     "dev:runtime": "pnpm --filter @apps/tool-runtime dev",
     "db:push": "pnpm --filter @apps/tool-runtime db:push",
     "seed": "pnpm --filter @apps/tool-runtime seed",
-    "test": "pnpm --filter @apps/tool-runtime test && pnpm --filter @apps/analysis-worker test",
+    "test": "pnpm --filter @apps/tool-runtime test && pnpm --filter @apps/analysis-worker test && pnpm --filter @apps/dashboard test",
     "test:worker": "pnpm --filter @apps/analysis-worker test",
     "check": "biome check .",
     "dev:access": "pnpm --filter @apps/request-handler dev"

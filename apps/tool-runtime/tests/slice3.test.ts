@@ -61,6 +61,28 @@ beforeEach(async () => {
 });
 
 describe("slice 3 - Sara sets who may use a tool", () => {
+  it("returns only the project's dashboard metadata, without request or response content", async () => {
+    await callTool(rt.fetchHandler, {
+      app: "helpdesk",
+      pass: alicePass,
+      tool: "create_ticket",
+      args: { title: "Private dashboard test", description: "must stay private" },
+    });
+    const url = `http://localhost:${REQUEST_HANDLER_PORT}/projects`;
+    const response = await fetch(`${url}/helpdesk/dashboard`);
+    expect(response.status).toBe(200);
+    const snapshot = await response.json();
+    expect(snapshot.project.slug).toBe("helpdesk");
+    expect(snapshot.versions.some((v: { status: string }) => v.status === "live")).toBe(true);
+    expect(snapshot.tools).toContainEqual(
+      expect.objectContaining({ tool_name: "create_ticket", api_method: "POST" }),
+    );
+    expect(snapshot.calls[0]).toMatchObject({ tool_name: "create_ticket", customer_id: "alice" });
+    expect(JSON.stringify(snapshot)).not.toMatch(
+      /Private dashboard test|inputs_fingerprint|app_key_secret_name/,
+    );
+    expect((await fetch(`${url}/missing-project/dashboard`)).status).toBe(404);
+  });
   it("1. OURS: Alice can act, Sara removes her access, Alice's next request is refused", async () => {
     // Before: Alice can create a ticket.
     const before = await callTool(rt.fetchHandler, {

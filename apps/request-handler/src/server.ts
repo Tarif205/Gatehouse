@@ -38,6 +38,21 @@ export function createAccessApi(sql: Sql) {
       if (parts[0] !== "projects" || !parts[1]) return json(res, 404, { error: "not found" });
       const projectSlug = parts[1];
 
+      // Only expose the fields the console displays. In particular, omit app keys,
+      // request bodies, fingerprints, result payloads and raw check details.
+      if (req.method === "GET" && parts[2] === "dashboard") {
+        const [project] = await sql`select name, slug from project where slug = ${projectSlug}`;
+        if (!project) return json(res, 404, { error: "Project not found" });
+        const versions = await sql`select id, number, status, published_at, published_by,
+          access_copied_from from version where project_slug = ${projectSlug} order by number desc`;
+        const tools = await sql`select version_id, tool_name, description, effect, api_method,
+          api_path, needs_confirmation, safe_to_repeat, access_review from capability_record
+          where project_slug = ${projectSlug} and status = 'approved' order by tool_name`;
+        const calls = await sql`select tool_name, customer_id, outcome, created_at, app_called
+          from action_record where project_slug = ${projectSlug} order by created_at desc limit 500`;
+        return json(res, 200, { project, versions, tools, calls });
+      }
+
       const readBody = async <T>(): Promise<T> => {
         let raw = "";
         for await (const chunk of req) raw += chunk;

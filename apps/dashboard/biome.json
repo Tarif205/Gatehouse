@@ -1,0 +1,7 @@
+{
+ "root":false,
+ "extends":"//",
+ "files":{"includes":["src/**","vite.config.ts","index.html","package.json","tsconfig.json"]},
+ "css":{"parser":{"tailwindDirectives":true},"formatter":{"enabled":true}},
+ "html":{"formatter":{"enabled":true}}
+}
