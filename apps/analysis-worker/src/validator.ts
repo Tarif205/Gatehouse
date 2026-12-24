@@ -26,7 +26,8 @@ export type Problem = {
     | "link-unreadable-file"
     | "link-past-end-of-file"
     | "identity-input"
-    | "no-link-to-source";
+    | "no-link-to-source"
+    | "tool-name-taken";
   /** Addressed to the agent: it is handed back verbatim on a retry. */
   message: string;
 };
@@ -43,29 +44,68 @@ export type Validation = { ok: true } | { ok: false; problems: Problem[] };
  * fine, so they are not here. Anything matching is a blocking problem, not a warning.
  */
 const IDENTITY_INPUT = [
-  /^(customer|user|account|tenant|org|organisation|organization|workspace)[-_]?id$/i,
-  /^(customer|user|account|tenant|org)$/i,
-  /^(caller|requester|requestor|principal|actor|subject|identity|whoami)([-_]?id)?$/i,
-  /^(auth|bearer|access|api)[-_]?(token|key)$/i,
-  /^(email|user[-_]?email|customer[-_]?email)$/i,
+  /^(customer|user|account|tenant|org|organisation|organization|workspace|member|owner)[-_]?id$/i,
+  /^(customer|user|account|tenant|org|member)$/i,
+  /^(caller|requester|requestor|principal|actor|subject|identity|whoami|me|my)([-_]?id)?$/i,
+  /^(auth|bearer|access|api|id|refresh)[-_]?(token|key)$/i,
+  /^(token|jwt|sub|uid|userid|username|user[-_]?name|login)$/i,
+  /^(email|user[-_]?email|customer[-_]?email|email[-_]?address)$/i,
   /^(on[-_]?behalf[-_]?of|impersonate|as[-_]?user|run[-_]?as|act[-_]?as)$/i,
-  /^(jwt|session|session[-_]?id|pass)$/i,
+  /^(session|session[-_]?id|pass|credential|credentials)$/i,
 ];
 
-/** Every property name in a JSON Schema, however deeply nested. */
-function propertyNames(node: unknown, found: string[] = [], depth = 0): string[] {
-  if (depth > 12 || node === null || typeof node !== "object") return found;
-  if (Array.isArray(node)) {
-    for (const item of node) propertyNames(item, found, depth + 1);
+/**
+ * Names deliberately NOT treated as identity, with the reason, so nobody adds them in a hurry.
+ *
+ *   key           - a cache key, a config key, an idempotency key. Too often legitimate.
+ *   assignee_id, reporter_id, author_id - facts about the record, not about who is asking.
+ *   customer_name - a field of a ticket, not a claim about the caller.
+ *
+ * A validator that fails honest drafts is one developers learn to route around, and that
+ * costs more than the handful of cases these would have caught.
+ */
+
+/**
+ * The name with its decoration removed, so a match does not depend on spelling habits.
+ *
+ * Strips a leading `x_`, `x-` or `_`, and the anchors of a regular expression: a
+ * `patternProperties` key is a pattern, not a name, and `^customer_id$` names exactly the
+ * field we are trying to refuse.
+ */
+function bareName(name: string): string {
+  return name
+    .replace(/^\^/, "")
+    .replace(/\$$/, "")
+    .replace(/^(x[-_]|_)+/i, "");
+}
+
+/**
+ * Every name in the schema that could be an input, whatever shape the schema is in.
+ *
+ * Reading only the keys under `properties` was not enough, and the review that found this is
+ * the reason for the comment: `inputSchema` is `z.record(z.string(), z.unknown())`, so a bare
+ * `{ "customer_id": { "type": "string" } }` with no `properties` wrapper is a VALID draft, and
+ * that is the shape a model reaches for most readily. Nine shapes got through the old version,
+ * including bare records, `patternProperties` and a `required` list naming a field the
+ * properties block omitted.
+ *
+ * So this collects every key of every object, plus every string inside a `required` array, and
+ * does not care which JSON Schema keyword it sits under. Schema keywords ("type", "items") get
+ * collected too; that costs nothing, because no keyword looks like an identity field.
+ */
+function candidateNames(node: unknown, found: string[] = [], depth = 0, underRequired = false): string[] {
+  if (depth > 12 || node === null || typeof node !== "object") {
+    if (underRequired && typeof node === "string") found.push(node);
     return found;
   }
-  const record = node as Record<string, unknown>;
-  const properties = record.properties;
-  if (properties && typeof properties === "object" && !Array.isArray(properties)) {
-    for (const name of Object.keys(properties)) found.push(name);
+  if (Array.isArray(node)) {
+    for (const item of node) candidateNames(item, found, depth + 1, underRequired);
+    return found;
   }
-  // Walk everything, so a name nested under items/anyOf/$defs is still seen.
-  for (const value of Object.values(record)) propertyNames(value, found, depth + 1);
+  for (const [name, value] of Object.entries(node as Record<string, unknown>)) {
+    found.push(name);
+    candidateNames(value, found, depth + 1, name === "required");
+  }
   return found;
 }
 
@@ -79,6 +119,8 @@ export function validateDraft(args: {
   candidate: Candidate;
   /** The scanned index for this job - the only files that exist as far as we are concerned. */
   files: EvidenceFile[];
+  /** Tool names already used by an accepted draft in this job. */
+  taken?: ReadonlySet<string>;
 }): Validation {
   const problems: Problem[] = [];
   const byPath = new Map(args.files.map((f) => [f.path, f]));
@@ -122,8 +164,11 @@ export function validateDraft(args: {
   }
 
   // ---- 2. the caller's identity is not an input ---------------------------------------
-  for (const name of propertyNames(args.draft.inputSchema)) {
-    if (IDENTITY_INPUT.some((pattern) => pattern.test(name))) {
+  const reported = new Set<string>();
+  for (const name of candidateNames(args.draft.inputSchema)) {
+    if (reported.has(name)) continue;
+    if (IDENTITY_INPUT.some((pattern) => pattern.test(bareName(name)))) {
+      reported.add(name);
       problems.push({
         kind: "identity-input",
         message:
@@ -133,7 +178,20 @@ export function validateDraft(args: {
     }
   }
 
-  // ---- 3. at least one link is to the file the agent was actually shown ---------------
+  // ---- 3. the tool name is not already taken by another operation --------------------
+  // A version may not hold two tools with the same name, and the database says so with a
+  // unique index. Caught here, it is a sentence the agent can act on; left to the writer it
+  // was an exception that discarded an entire job's analysis.
+  if (args.taken?.has(args.draft.toolName)) {
+    problems.push({
+      kind: "tool-name-taken",
+      message:
+        `The name "${args.draft.toolName}" is already used by another operation in this ` +
+        `analysis. Choose a name that describes THIS operation and is not already taken.`,
+    });
+  }
+
+  // ---- 4. at least one link is to the file the agent was actually shown ---------------
   // Without this, a draft can cite a real file from elsewhere in the index and look sound
   // while having nothing to say about the operation it was asked about.
   const shown = args.candidate.evidence?.file ?? args.candidate.openApiFile;

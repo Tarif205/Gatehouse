@@ -32,6 +32,8 @@ export type ReviewArgs = Omit<DraftArgs, "corrections"> & {
   files: EvidenceFile[];
   watch?: LimitWatch;
   maxAttempts?: number;
+  /** Tool names already accepted in this job, so a collision is a fixable problem. */
+  taken?: ReadonlySet<string>;
   /** Told what happened on each attempt, so a run can show the loop rather than hide it. */
   onAttempt?: (at: number, result: "accepted" | "rejected" | "no-answer", problems: Problem[]) => void;
 };
@@ -60,7 +62,12 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
       return { ok: false, rejected: true, draft: last.draft, problems: last.problems, attempts: attempt };
     }
 
-    const checked = validateDraft({ draft: out.draft, candidate: args.candidate, files: args.files });
+    const checked = validateDraft({
+      draft: out.draft,
+      candidate: args.candidate,
+      files: args.files,
+      taken: args.taken,
+    });
     if (checked.ok) {
       args.onAttempt?.(attempt, "accepted", []);
       return { ok: true, draft: out.draft, attempts: attempt };

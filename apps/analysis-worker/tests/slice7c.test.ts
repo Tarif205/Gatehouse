@@ -166,6 +166,29 @@ describe("slice 7c - the validator", () => {
     }
   });
 
+  it("6a. OURS: identity is caught whatever SHAPE the schema is in", () => {
+    // From a review of this slice: the first version read only the keys under `properties`,
+    // and nine shapes walked straight through. `inputSchema` is z.record(z.string(), unknown),
+    // so a bare `{ customer_id: {...} }` with no wrapper is a VALID draft - and it is the
+    // shape a model reaches for most readily. A rule that only holds for the shape its author
+    // pictured is not a rule.
+    const shapes: [string, Record<string, unknown>][] = [
+      ["a bare record with no properties wrapper", { customer_id: { type: "string" } }],
+      ["a patternProperties regex naming it", { type: "object", patternProperties: { "^customer_id$": {} } }],
+      ["a required list the properties block omits", { type: "object", required: ["customer_id"] }],
+      ["a decorated name", { type: "object", properties: { x_customer_id: {} } }],
+    ];
+    for (const [label, inputSchema] of shapes) {
+      const out = check({ inputSchema });
+      expect(out.ok, label).toBe(false);
+      if (out.ok) continue;
+      expect(
+        out.problems.map((p) => p.kind),
+        label,
+      ).toContain("identity-input");
+    }
+  });
+
   it("6b. OURS: a nested identity input is found too", () => {
     const out = check({
       inputSchema: {
@@ -192,11 +215,38 @@ describe("slice 7c - the validator", () => {
           assignee_id: { type: "string" },
           reporter_id: { type: "string" },
           customer_name: { type: "string" },
+          author_id: { type: "string" },
+          // A cache key, a config key, an idempotency key: too often legitimate to refuse.
+          key: { type: "string" },
           title: { type: "string" },
         },
       },
     });
     expect(out).toEqual({ ok: true });
+  });
+
+  it("6d. OURS: a tool name already used in this job is a fixable problem", () => {
+    // A version may not hold two tools with the same name - the database says so with a unique
+    // index. Before this check, a repeated name reached the writer and the insert aborted the
+    // whole transaction, discarding every proposal and finding in the job. Found in review.
+    const out = validateDraft({
+      draft: soundDraft({ toolName: "read_ticket" }),
+      candidate,
+      files,
+      taken: new Set(["read_ticket"]),
+    });
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.problems[0]?.kind).toBe("tool-name-taken");
+    // A name nobody has taken is still fine.
+    expect(
+      validateDraft({
+        draft: soundDraft({ toolName: "read_ticket" }),
+        candidate,
+        files,
+        taken: new Set(["something_else"]),
+      }),
+    ).toEqual({ ok: true });
   });
 
   it("7. OURS: a draft that cites only an unrelated real file is rejected", () => {
@@ -327,8 +377,8 @@ describe("slice 7c - what the job leaves behind", () => {
     const out = await writeProposals(sql, { jobId, projectSlug: "helpdesk" }, [
       { candidate, reviewed: { ok: true, draft: soundDraft(), attempts: 1 } },
     ]);
-    expect(out.accepted).toBe(1);
     createdVersions.push(out.versionId as string);
+    expect(out.accepted).toBe(1);
     const [version] =
       await sql`select status, published_at from version where id = ${out.versionId as string}`;
     expect(version?.status).toBe("draft");
@@ -555,6 +605,125 @@ describe("slice 7c - what the job leaves behind", () => {
     expect(undrafted.length).toBe(out.written?.undrafted);
     // The row says why, so the developer is not left guessing at a silent gap.
     expect(undrafted[0]?.detail).toMatch(/limit/i);
+  });
+
+  it("16g. OURS: the job carries taken names from one candidate to the next", async () => {
+    // Found by mutation during review: deleting the line that records an accepted tool name
+    // left every test green, because the writer's safety net demotes a duplicate too - so the
+    // proposals looked identical either way. What differs is whether the AGENT was ever told:
+    // wired, it is rejected by the validator and given its three chances to rename; unwired,
+    // it is accepted and silently demoted afterwards, having never been asked.
+    const jobId = await job();
+    const [row] = await sql`select number from "job" where id = ${jobId}`;
+    // One recording, repeated: every candidate answers with the same tool name, each citing
+    // the file it is actually shown (all four HelpDesk candidates are shown src/server.ts).
+    const rec = recordedModel([
+      {
+        object: {
+          ...(RECORDED["GET /tickets/{id}"] as DraftRecord),
+          toolName: "same_name",
+          evidence: [{ file: "src/server.ts", line: 10, supports: "the route is here" }],
+          findings: [],
+        },
+      },
+    ]);
+    const out = await runOneJob(
+      sql,
+      {
+        id: jobId,
+        number: Number(row?.number),
+        projectSlug: "helpdesk",
+        sourceKind: "local-git",
+        sourceRef: "HEAD",
+        sourceSubpath: "fixtures/helpdesk",
+        policies: { summary: "x" },
+        status: "running",
+        requestedBy: "slice7c",
+        commitSha: null,
+        progress: null,
+        failureReason: null,
+      },
+      { repoPath: REPO, model: rec.model, limits: { maxSeconds: 600, maxCostUsd: 5 } },
+    );
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    if (out.written?.versionId) createdVersions.push(out.written.versionId);
+
+    expect(out.written?.accepted).toBe(1);
+    const rejected = await sql`select attempts, problems from proposal
+      where job_id = ${jobId} and outcome = 'rejected'`;
+    expect(rejected.length).toBeGreaterThan(0);
+    for (const r of rejected) {
+      // Three attempts, not one: the agent was told the name was taken and had its chances.
+      expect(r.attempts).toBe(MAX_ATTEMPTS);
+      expect((r.problems as { kind: string }[])[0]?.kind).toBe("tool-name-taken");
+    }
+  });
+
+  it("16e. OURS: a repeated tool name costs one proposal, not the whole job", async () => {
+    // The writer's safety net. The validator normally prevents this; if one slips through,
+    // demoting the duplicate must not take the other candidates' analysis with it.
+    const jobId = await job();
+    const other = (p: string): Candidate => ({ method: "GET", path: p, foundIn: "code", notInOpenApi: true });
+    const out = await writeProposals(sql, { jobId, projectSlug: "helpdesk" }, [
+      {
+        candidate: other("/a"),
+        reviewed: { ok: true, draft: soundDraft({ toolName: "same_name" }), attempts: 1 },
+      },
+      {
+        candidate: other("/b"),
+        reviewed: { ok: true, draft: soundDraft({ toolName: "same_name" }), attempts: 1 },
+      },
+      {
+        candidate: other("/c"),
+        reviewed: { ok: true, draft: soundDraft({ toolName: "other_name" }), attempts: 1 },
+      },
+    ]);
+    if (out.versionId) createdVersions.push(out.versionId);
+
+    // Every candidate still reported, and every finding still kept.
+    expect(out.proposals).toBe(3);
+    expect(out.accepted).toBe(2);
+    expect(out.rejected).toBe(1);
+    expect(out.findings).toBe(3);
+
+    const rows = await sql`select api_path, outcome from proposal where job_id = ${jobId} order by api_path`;
+    expect(rows.map((r) => r.outcome)).toEqual(["accepted", "rejected", "accepted"]);
+    // One record per name, so the unique index is never tested in anger.
+    const records =
+      await sql`select tool_name from capability_record where version_id = ${out.versionId as string}`;
+    expect(records.map((r) => r.tool_name).sort()).toEqual(["other_name", "same_name"]);
+  });
+
+  it("16f. OURS: in a mixed job, a dismissed candidate still becomes no tool", async () => {
+    // Found by mutation during review: dropping the notACustomerAction guard left all tests
+    // green, because test 17 has ONLY a dismissed candidate - no accepted draft means no
+    // version, so the branch that would create the record was never reached. The same blind
+    // spot had already been fixed for rejected drafts and not carried across.
+    const jobId = await job();
+    const health: Candidate = { method: "GET", path: "/healthz", foundIn: "code", notInOpenApi: true };
+    const out = await writeProposals(sql, { jobId, projectSlug: "helpdesk" }, [
+      { candidate, reviewed: { ok: true, draft: soundDraft(), attempts: 1 } },
+      {
+        candidate: health,
+        reviewed: {
+          ok: true,
+          draft: soundDraft({
+            toolName: "health_check",
+            notACustomerAction: true,
+            reasonNotACustomerAction: "a health check",
+          }),
+          attempts: 1,
+        },
+      },
+    ]);
+    createdVersions.push(out.versionId as string);
+    expect(out.accepted).toBe(1);
+    expect(out.dismissed).toBe(1);
+    const records =
+      await sql`select tool_name from capability_record where version_id = ${out.versionId as string}`;
+    expect(records).toHaveLength(1);
+    expect(records.map((r) => r.tool_name)).not.toContain("health_check");
   });
 
   it("17. OURS: a dismissed candidate writes no tool and no version", async () => {

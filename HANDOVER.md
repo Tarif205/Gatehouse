@@ -497,3 +497,66 @@ Any future run that touches this must keep the whole output: the test already pr
 payload and names the failing case, so the information exists if nobody throws it away. The
 earlier hypothesis that slice 7c's new `helpdesk` rows interfere is ruled out: test 9 reads
 the fixture's in-memory state, not the database.
+
+---
+
+## 12. Review of slice 7c, and the four defects it found — 25 Dec 2026
+
+A later session reviewed `6538d6f` as if someone else had written it: re-ran the suite, probed
+the rules adversarially, and invented its own mutations rather than re-running the recorded
+eighteen. **Three claims in §11 were re-verified independently and hold**: the transaction
+rolls back cleanly (draft-version and record counts measured before and after a deliberately
+failing write, unchanged); a `proposed` record is doubly unreachable, because `tool-loader.ts`
+requires a `live` version *and* `approved` records; and the `proposal` unique index cannot be
+tripped by the normal path, because `buildWorkList` dedupes by `METHOD path`.
+
+Four defects were found. All four are fixed, each with a test, and each fix was mutation
+checked.
+
+**1. The headline security claim was false as written.** §11 said identity can never be an
+input "however spelled or nested". Eleven adversarial shapes were tried and **nine got
+through**: a bare record with no `properties` wrapper, `patternProperties`, a `required` list
+naming a field the properties block omits, a plain `token`, `uid`, `sub`, `username`, and
+`x_`-prefixed names. The worst is the first, because `inputSchema` is
+`z.record(z.string(), z.unknown())` - a bare `{ "customer_id": {...} }` is a *valid draft*, and
+it is the shape a model reaches for most readily. The check now walks every key of every
+object plus every string in a `required` array, ignores JSON Schema keywords by not caring
+about them, and strips `x_`/`_` prefixes and regex anchors before matching. Names deliberately
+NOT treated as identity are listed in the source with reasons - `key`, `assignee_id`,
+`reporter_id`, `author_id`, `customer_name` - because a validator that fails honest drafts is
+one developers learn to route around.
+
+**2. One repeated tool name destroyed an entire job's output.** Two accepted drafts choosing
+the same `toolName` violate `capability_version_tool_idx`; the transaction aborted and **zero
+proposals were written** - every finding on every other route lost with it. Measured, not
+theorised. Two fixes, because the two layers answer different questions: the validator now
+treats a taken name as a problem the agent is told about and can fix, and the writer demotes a
+duplicate that arrives anyway to a rejected proposal instead of aborting. Re-measured: three
+candidates with one repeated name now yield three proposals, two accepted, three findings
+kept - previously nothing at all.
+
+**3. The "dismissed candidates are not tools" rule was untested where it could break.**
+Removing the `notACustomerAction` guard left all 71 tests green: test 17 has *only* a dismissed
+candidate, so no version exists and the branch is never reached. Exactly the blind spot mutant
+M14 had already exposed for *rejected* drafts, fixed there and not carried across. A mixed
+accepted-plus-dismissed job now covers it.
+
+**4. Test cleanup leaked draft versions.** `createdVersions.push` sat after the assertions, so
+a failing test leaked its version; residue had accumulated in the dev database and was removed
+(the seed's live version 1 is the only version now). The push now happens immediately after the
+write.
+
+**A fifth defect was found while fixing the second.** Deleting the line in `runOneJob` that
+records an accepted tool name left every test green, because the writer's safety net demotes a
+duplicate too - so the proposals looked identical either way. What differs is whether the agent
+was ever *told*: wired, it is rejected by the validator and given its three chances to rename;
+unwired, it is accepted and silently demoted, having never been asked. A test now asserts the
+rejected proposals carry three attempts and the `tool-name-taken` problem.
+
+**Verified after the fixes:** 166 tests (90 runtime, 76 worker), typecheck and lint clean, and
+every mutation above red with source restored and the diff confirmed empty.
+
+**The lesson worth keeping.** §11 reported "18 mutants, all 18 red", and that was true. An
+author-chosen mutation set measures the rules its author thought of; it said nothing about the
+schema shapes nobody had pictured. Mutation testing is necessary and is not sufficient - for a
+rule that matters, probe it adversarially from outside as well.

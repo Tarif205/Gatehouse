@@ -194,6 +194,8 @@ export async function runOneJob(
 
     // ---- the discovery pass ----------------------------------------------------------
     const outcomes: CandidateOutcome[] = [];
+    /** Names already spoken for, so the next candidate is told rather than colliding. */
+    const taken = new Set<string>();
     for (const candidate of read.workList.candidates) {
       await saveProgress(sql, job.id, {
         step: "drafting",
@@ -208,8 +210,10 @@ export async function runOneJob(
         policy: String((job.policies as { summary?: unknown }).summary ?? ""),
         watch,
         pricePerMTok: opts.pricePerMTok,
+        taken,
       });
       outcomes.push({ candidate, reviewed });
+      if (reviewed.ok && !reviewed.draft.notACustomerAction) taken.add(reviewed.draft.toolName);
       // No break on a spent budget, deliberately. draftAndValidate returns before calling the
       // model once a limit is reached, so carrying on costs nothing - and every remaining
       // candidate gets a proposal row saying the budget ran out before it was reached.

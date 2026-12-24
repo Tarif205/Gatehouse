@@ -36,6 +36,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Sql } from "./db.js";
+import type { CandidateDraft } from "./discovery-agent.js";
 import { UNKNOWN } from "./draft-schema.js";
 import type { ReviewedDraft } from "./review.js";
 import type { Candidate } from "./work-list.js";
@@ -92,20 +93,43 @@ export async function writeProposals(
     }
 
     // ---- one proposal per candidate, whatever happened --------------------------------
+    /** Names already written as a record. The database forbids a second; so do we, safely. */
+    const written = new Set<string>();
+
     for (const { candidate, reviewed } of outcomes) {
       const id = randomUUID();
       const draft = reviewed.ok || reviewed.rejected ? reviewed.draft : undefined;
-      const outcome = reviewed.ok
-        ? reviewed.draft.notACustomerAction
-          ? "dismissed"
-          : "accepted"
-        : reviewed.rejected
-          ? "rejected"
-          : "undrafted";
+
+      // The validator normally stops a collision and the agent renames it. If one arrives
+      // anyway, it is demoted to a rejected proposal rather than inserted: the unique index
+      // would abort the transaction, and one repeated name would then discard the whole job's
+      // analysis - every finding on every other route with it. Found in review.
+      const collides =
+        reviewed.ok && !reviewed.draft.notACustomerAction && written.has(reviewed.draft.toolName);
+
+      const outcome = collides
+        ? "rejected"
+        : reviewed.ok
+          ? reviewed.draft.notACustomerAction
+            ? "dismissed"
+            : "accepted"
+          : reviewed.rejected
+            ? "rejected"
+            : "undrafted";
       if (outcome === "rejected") result.rejected++;
       if (outcome === "undrafted") result.undrafted++;
+      if (collides) result.accepted--;
 
-      const problems = !reviewed.ok && reviewed.rejected ? reviewed.problems : [];
+      const problems: { kind: string; message: string }[] = collides
+        ? [
+            {
+              kind: "tool-name-taken",
+              message: `Another operation in this analysis was already recorded as "${(draft as CandidateDraft).toolName}".`,
+            },
+          ]
+        : !reviewed.ok && reviewed.rejected
+          ? reviewed.problems
+          : [];
       const detail = !reviewed.ok && !reviewed.rejected ? reviewed.reason : null;
 
       await tx`insert into proposal (
@@ -134,7 +158,8 @@ export async function writeProposals(
       }
 
       // ---- the capability record, for accepted customer-facing drafts only -------------
-      if (versionId && reviewed.ok && !reviewed.draft.notACustomerAction) {
+      if (versionId && reviewed.ok && !reviewed.draft.notACustomerAction && !collides) {
+        written.add(reviewed.draft.toolName);
         const d = reviewed.draft;
         await tx`insert into capability_record (
           id, project_slug, version_id, tool_name, description, input_schema, connection_type,
