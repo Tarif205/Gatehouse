@@ -12,7 +12,7 @@
  */
 
 import type { EvidenceFile } from "./analyse.js";
-import { type CandidateDraft, type DraftArgs, draftCandidate } from "./discovery-agent.js";
+import { type CandidateDraft, type DraftArgs, type DraftOutcome, draftCandidate } from "./discovery-agent.js";
 import type { LimitWatch } from "./job-runner.js";
 import { type Problem, problemsForAgent, validateDraft } from "./validator.js";
 import type { Candidate } from "./work-list.js";
@@ -50,7 +50,13 @@ export type ReviewArgs = Omit<DraftArgs, "corrections"> & {
   /** Tool names already accepted in this job, so a collision is a fixable problem. */
   taken?: ReadonlySet<string>;
   /** Told what happened on each attempt, so a run can show the loop rather than hide it. */
-  onAttempt?: (at: number, result: "accepted" | "rejected" | "no-answer", problems: Problem[]) => void;
+  onAttempt?: (
+    at: number,
+    result: "accepted" | "rejected" | "no-answer",
+    problems: Problem[],
+    /** The answer itself, so that one the validator threw away can still be judged. */
+    answer: DraftOutcome,
+  ) => void;
 };
 
 export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft> {
@@ -68,7 +74,7 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
     const out = await draftCandidate({ ...args, corrections });
 
     if (!out.ok) {
-      args.onAttempt?.(attempt, "no-answer", []);
+      args.onAttempt?.(attempt, "no-answer", [], out);
       // A limit or an outage ends the candidate: retrying cannot help, and on a limit it is
       // forbidden. Any earlier rejected draft is still reported rather than thrown away.
       if (out.stoppedByLimit || !last) {
@@ -100,11 +106,11 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
       taken: args.taken,
     });
     if (checked.ok) {
-      args.onAttempt?.(attempt, "accepted", []);
+      args.onAttempt?.(attempt, "accepted", [], out);
       return { ok: true, draft: out.draft, attempts: attempt, firstDraft };
     }
 
-    args.onAttempt?.(attempt, "rejected", checked.problems);
+    args.onAttempt?.(attempt, "rejected", checked.problems, out);
     last = { draft: out.draft, problems: checked.problems };
     corrections = problemsForAgent(checked.problems);
   }

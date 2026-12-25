@@ -11,7 +11,7 @@
     "demo": "tsx --env-file-if-exists=../../.env src/demo-run.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.125",
+    "@ai-sdk/anthropic": "^4.0.128",
     "@ai-sdk/groq": "^4.0.99",
     "@ai-sdk/provider": "^4.0.43",
     "@packages/shared": "workspace:*",

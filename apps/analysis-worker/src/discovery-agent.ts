@@ -18,10 +18,11 @@
  */
 
 import type { LanguageModel } from "ai";
-import { generateObject } from "ai";
+import { generateObject, NoObjectGeneratedError } from "ai";
 import type { EvidenceFile } from "./analyse.js";
 import { type DraftRecord, draftRecordSchema } from "./draft-schema.js";
 import type { LimitWatch } from "./job-runner.js";
+import { MODEL_SETTINGS } from "./model.js";
 import type { Candidate } from "./work-list.js";
 
 export const SYSTEM_PROMPT = `You are filling in one form about one HTTP operation in an application, from evidence only.
@@ -61,9 +62,20 @@ function numberLines(text: string): string {
 /** The worker owns the operation. It is never a field on the model's form. */
 export type CandidateDraft = DraftRecord & { operation: Pick<Candidate, "method" | "path"> };
 
+export type Usage = { inputTokens: number; outputTokens: number };
+
 export type DraftOutcome =
-  | { ok: true; draft: CandidateDraft; usage: { inputTokens: number; outputTokens: number } }
-  | { ok: false; reason: string; stoppedByLimit?: boolean };
+  /** `modelId` is what the provider says answered, not what we asked for. */
+  | { ok: true; draft: CandidateDraft; usage: Usage; modelId?: string }
+  | {
+      ok: false;
+      reason: string;
+      stoppedByLimit?: boolean;
+      /** Set when the model did answer and the answer could not be used. It was still billed. */
+      usage?: Usage;
+      modelId?: string;
+      unusableText?: string;
+    };
 
 export type DraftArgs = {
   model: LanguageModel;
@@ -90,9 +102,6 @@ export type DraftArgs = {
  * candidate must not take down a job that can still draft the rest.
  */
 export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
-  const stop = args.watch?.exceeded();
-  if (stop) return { ok: false, reason: stop, stoppedByLimit: true };
-
   const source = args.candidate.evidence?.file ?? args.candidate.openApiFile;
   const file = args.files.find((f) => f.path === source);
   const evidence = file ? renderFile(file) : "";
@@ -116,30 +125,52 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
     .filter(Boolean)
     .join("\n");
 
+  const price = args.pricePerMTok ?? { input: 0, output: 0 };
+  const costOf = (usage: Usage) =>
+    (usage.inputTokens * price.input + usage.outputTokens * price.output) / 1_000_000;
+  // Counted high on purpose: two characters a token, plus the form itself.
+  const callAtMostUsd = costOf({
+    inputTokens: Math.ceil((SYSTEM_PROMPT.length + prompt.length) / 2) + 3_000,
+    outputTokens: MODEL_SETTINGS.maxOutputTokens,
+  });
+
+  const stop = args.watch?.exceeded(callAtMostUsd);
+  if (stop) return { ok: false, reason: stop, stoppedByLimit: true };
+
   try {
     const result = await generateObject({
       model: args.model,
       schema: draftRecordSchema,
       system: SYSTEM_PROMPT,
       prompt,
-      maxRetries: 2,
+      maxRetries: MODEL_SETTINGS.maxRetries,
+      maxOutputTokens: MODEL_SETTINGS.maxOutputTokens,
+      providerOptions: { anthropic: { effort: MODEL_SETTINGS.effort } },
+      abortSignal: args.watch ? AbortSignal.timeout(args.watch.remainingMs) : undefined,
     });
 
-    const inputTokens = result.usage?.inputTokens ?? 0;
-    const outputTokens = result.usage?.outputTokens ?? 0;
-    if (args.watch && args.pricePerMTok) {
-      args.watch.spend(
-        (inputTokens / 1_000_000) * args.pricePerMTok.input +
-          (outputTokens / 1_000_000) * args.pricePerMTok.output,
-      );
-    }
+    const usage = {
+      inputTokens: result.usage?.inputTokens ?? 0,
+      outputTokens: result.usage?.outputTokens ?? 0,
+    };
+    args.watch?.spend(costOf(usage));
     const { method, path } = args.candidate;
     const draft = { ...result.object, operation: { method, path } };
-    return { ok: true, draft, usage: { inputTokens, outputTokens } };
+    return { ok: true, draft, usage, modelId: result.response?.modelId };
   } catch (err) {
     // A refusal, a malformed answer or a provider outage all land here. The candidate is
     // recorded as undrafted and the job carries on; silence would be worse than a gap the
     // developer can see.
-    return { ok: false, reason: `the model did not produce a usable draft: ${(err as Error).message}` };
+    const reason = `the model did not produce a usable draft: ${(err as Error).message}`;
+    if (NoObjectGeneratedError.isInstance(err) && err.usage) {
+      // It answered, uselessly. That was paid for, and a limit that did not count it would
+      // be blind to exactly the run that is going wrong.
+      const usage = { inputTokens: err.usage.inputTokens ?? 0, outputTokens: err.usage.outputTokens ?? 0 };
+      args.watch?.spend(costOf(usage));
+      return { ok: false, reason, usage, modelId: err.response?.modelId, unusableText: err.text };
+    }
+    args.watch?.holdUnmeasured(callAtMostUsd);
+    const late = args.watch?.exceeded();
+    return late ? { ok: false, reason: late, stoppedByLimit: true } : { ok: false, reason };
   }
 }

@@ -7,7 +7,7 @@
  * local model is enough to show what the agent DOES - one candidate per request, evidence it
  * must cite, a form it cannot exceed.
  *
- * Why it is not evidence: a 3B model running on a laptop and claude-opus-5-5 are not the same
+ * Why it is not evidence: a 3B model running on a laptop and claude-opus-5-6 are not the same
  * instrument. If this run passes all three checks, that is a pleasant surprise and not a
  * product claim; if it fails criterion 2 or 3, that tells you about the small model, not about
  * the agent. Only `pnpm acceptance` can answer whether the drafts are any good - which is why

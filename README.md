@@ -126,7 +126,7 @@ not part of `pnpm test`:
 
 ```bash
 pnpm --filter @apps/analysis-worker smoke       # free model: proves a call works, nothing more
-pnpm --filter @apps/analysis-worker acceptance  # claude-opus-5-5 only; costs money
+pnpm --filter @apps/analysis-worker acceptance  # claude-opus-5-6 only; costs money
 ```
 
 The acceptance script refuses to run on any other model and exits 2, because a green tick
