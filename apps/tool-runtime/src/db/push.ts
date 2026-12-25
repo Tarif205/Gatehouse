@@ -197,6 +197,14 @@ ALTER TABLE "capability_record"
   -- Only true when the app documents that a 503 means nothing was processed.
   ADD COLUMN IF NOT EXISTS "unavailable_means_not_processed" boolean NOT NULL DEFAULT false;
 
+-- One record per SEND, however many runtimes and customers reach it at once. Attempts that sent
+-- nothing have no send number. A late answer updates the record of the send it belongs to.
+ALTER TABLE "action_record" ADD COLUMN IF NOT EXISTS "send_number" integer;
+CREATE UNIQUE INDEX IF NOT EXISTS "action_record_send_idx"
+  ON "action_record" ("claim_id","send_number") WHERE "send_number" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "action_claim_deadline_idx"
+  ON "action_claim" ("deadline_at") WHERE "status" = 'in_progress';
+
 -- What each request ID was first used for. When the table is new, every ID already used is
 -- carried over, earliest first, so an upgrade does not free them. Used means the attempt passed
 -- the five checks, whether or not it was sent: one that waited, or was given a saved answer, was

@@ -1,6 +1,6 @@
 # HANDOVER — takeover packet
 
-**Updated: 26 Dec 2026, after a reused request ID stopped being told "already done" (§17).**
+**Updated: 26 Dec 2026, after sends lost to a crash started being recorded on their own (§18).**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -893,7 +893,7 @@ enforced twice: an advisory lock around each decision, and the unique index
 crash just before sending also blocks. Reworded inputs are a different action. The runtime does not
 ask the app whether an action happened, which the blueprint wants (§13.1): that needs a lookup
 operation in the capability record. The developer has no screen for releasing a claim. A crashed
-attempt gets its action record only when the same customer next uses that tool.
+attempt gets its action record only when the same customer next uses that tool (*fixed, §18*).
 
 **Found, not fixed:** a request ID reused with *different* inputs, after the first succeeded, gets
 the first one's saved answer. Nothing acts twice, but the second request is not done, and the reply
@@ -956,5 +956,33 @@ an ID told "already done" before claims existed could act again. All fixed, and 
 because only raw text was stored. On 26 Dec there were no action rows in any Gatehouse database, so
 nobody is affected, nor by old 5xx answers staying plain failures.
 
-**Proposed, not built:** recording crashed attempts without waiting for the customer to return, and a
-logged way for a developer to release a block. Awaiting the owner.
+**Proposed:** recording crashed attempts without waiting for the customer to return (built, §18), and
+a logged way for a developer to release a block (approved in principle by the owner, not built).
+
+---
+
+## 18. A send lost to a crash is recorded without its customer — 26 Dec 2026
+
+Branch `feature/crashed-attempt-check`, on top of `fix/request-id-reuse` (§17).
+
+`abandoned-check.ts` runs at startup and every 30 s (`ABANDONED_CHECK_MS`) in each runtime. A claim
+still in progress past its deadline becomes `unknown` and gets the action record its sender never
+wrote. It never calls an app and never lifts a block.
+
+- **Deadline:** the sender's app time limit plus 5 s, stored with the claim by the database's clock.
+- **One record per send:** `action_record.send_number`, unique with `claim_id`. A late answer now
+  updates the record of its own send; before, it added a second one. If a person had already decided,
+  the record keeps its outcome and only notes what arrived.
+- **A slow sender taken for dead** can still settle its own claim.
+- **Failures:** each claim is its own transaction, so a bad one is logged by claim ID and database
+  code, passed over, and tried again next time. An outage is logged and retried.
+- A re-send now puts its own request ID on the claim, so a crashed re-send is recorded under it.
+
+**Verified in test:** 243 tests pass (165 runtime, 76 worker, 2 dashboard), typecheck clean in all
+four apps. The main test kills the real runtime after the real HelpDesk fixture has made the ticket,
+restarts it, and finds one record and one ticket with no customer call. Another cuts a real
+runtime's database connection, at startup and again later. 13 mutants, all red once two tests were
+tightened (15, and the new 3b).
+
+**Limits.** A record that can never be saved is logged on every check, with no alert. A crash still
+shows up only after the deadline plus the wait for the next check.

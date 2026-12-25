@@ -19,6 +19,8 @@ export async function saveActionRecord(
   r: {
     /** Only when the caller has to know the ID first. */
     id?: string;
+    /** Only when replacing a record of the same send, which keeps its time. */
+    createdAt?: Date;
     projectSlug: string;
     customerId: string | null;
     toolName: string;
@@ -35,6 +37,8 @@ export async function saveActionRecord(
     safeToRepeat?: boolean;
     /** The action this attempt was about, when it is known to be the same one. */
     claimId?: string | null;
+    /** Which send of that action this is. Leave out when nothing was sent. */
+    sendNumber?: number;
     /** The app's answer in the clear. It is encrypted below and never stored like this. */
     result?: unknown;
   },

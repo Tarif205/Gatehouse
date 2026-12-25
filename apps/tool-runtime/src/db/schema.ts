@@ -150,6 +150,8 @@ export const actionRecords = pgTable("action_record", {
   resultKeyId: text("result_key_id"),
   /** Which action this attempt was about (`actionClaims`). */
   claimId: text("claim_id"),
+  /** Which send of that action this records. Null when nothing was sent. Unique per action. */
+  sendNumber: integer("send_number"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
