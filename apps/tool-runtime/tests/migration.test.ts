@@ -108,7 +108,10 @@ it("1. earlier successes, and earlier unknown outcomes, are still never repeated
   for (const id of ["R-lost-1", "R-lost-2", "R-lost-3"]) {
     expect(await create("lost", id), id).toMatch(/never learned/);
   }
-  expect(JSON.parse(await create("resolved", "R-resolved"))).toMatchObject({ result: { was: "resolved" } });
+  // Under a new ID too: a matched ID is answered before any block is looked at.
+  for (const id of ["R-resolved", "R-new-id"]) {
+    expect(JSON.parse(await create("resolved", id)), id).toMatchObject({ result: { was: "resolved" } });
+  }
   expect(sent).toBe(0);
   expect(JSON.parse(await create("new", "R-new"))).toEqual({ id: 1 });
 });

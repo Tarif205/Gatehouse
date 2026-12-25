@@ -912,5 +912,6 @@ the new code ignored the old rows: a finished request and an unanswered one were
 `push.ts` now gives every earlier send a claim. It is safe to run twice, and does not bring back a
 block that was cleared. An old unknown row whose fingerprint has no key ID blocks that whole tool
 for that customer, because nobody can compare it. Earlier 5xx answers were recorded as `app_error`
-and are *not* turned into blocks. `tests/migration.test.ts` covers this in a schema of its own;
-5 mutants, all red.
+and are *not* turned into blocks. `tests/migration.test.ts` covers this in a schema of its own.
+5 mutants, all red once one test was strengthened. The architecture test, which bans the word
+"order" from the runtime, now ignores SQL's `ORDER BY` and nothing else.
