@@ -22,7 +22,7 @@ import {
   McpServer,
 } from "@modelcontextprotocol/server";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
-import { fingerprintInputs, REQUEST_ID_META_KEY, resolvePort, startListening } from "@packages/shared";
+import { REQUEST_ID_META_KEY, resolvePort, startListening } from "@packages/shared";
 import { z } from "zod";
 import { callApp } from "./app-caller.js";
 import {
@@ -36,6 +36,7 @@ import {
 import { makeDb } from "./db/client.js";
 import { runFiveChecks } from "./five-checks.js";
 import { identityJwks } from "./identity-token.js";
+import { loadRecordProtection } from "./record-protection.js";
 import { saveActionRecord } from "./recorder.js";
 import { checkForRepeat, unresolvedMessage } from "./repeat-guard.js";
 import { checkPass } from "./sign-in-check.js";
@@ -115,7 +116,42 @@ export function createRuntime(deps = { db: makeDb().db }) {
           // sends none we make one, so every action record still carries one - it just
           // cannot match a repeat the client never marked.
           const requestId = readRequestId(ctx2) ?? randomUUID();
-          const fingerprint = fingerprintInputs(args);
+
+          // Without both keys this attempt could not be recorded safely, and finding that out
+          // after the app has acted is too late. So refuse now, like any other broken set-up.
+          const loaded = await loadRecordProtection();
+          if (!loaded.ok) {
+            await saveActionRecord(
+              db,
+              {
+                projectSlug: appSlug,
+                customerId,
+                toolName: record.toolName,
+                versionId: version?.id ?? null,
+                checks: [
+                  { check: "pass_valid", passed: true },
+                  { check: "tool_live", passed: false, reason: `records unprotected: ${loaded.reason}` },
+                ],
+                outcome: "refused",
+                detail: loaded.reason,
+                appCalled: false,
+                requestId,
+                safeToRepeat: record.safeToRepeat,
+              },
+              null,
+            );
+            return {
+              isError: true,
+              content: [
+                { type: "text" as const, text: "That tool is not set up correctly, so it cannot be used." },
+              ],
+            };
+          }
+          const { protection } = loaded;
+          const fingerprint = protection.fingerprint(
+            { projectSlug: appSlug, customerId, toolName: record.toolName },
+            args,
+          );
           const record4 = {
             requestId,
             inputsFingerprint: fingerprint,
@@ -132,7 +168,7 @@ export function createRuntime(deps = { db: makeDb().db }) {
                 answeredYes: acceptedContent(ctx2.mcpReq?.inputResponses, CONFIRM_KEY, yesNoSchema)?.confirm,
                 projectSlug: appSlug,
                 toolName: record.toolName,
-                inputs: args,
+                fingerprint,
               })
             : undefined;
 
@@ -145,20 +181,25 @@ export function createRuntime(deps = { db: makeDb().db }) {
           });
 
           if (!checked.ok) {
-            await saveActionRecord(db, {
-              projectSlug: appSlug,
-              customerId,
-              toolName: record.toolName,
-              versionId: version?.id ?? null,
-              checks: checked.checks,
-              outcome: "refused",
-              // When check 5 is the one that failed, the confirmation step knows more than
-              // "needs confirmation": that one was forged, expired, for another action, or
-              // for another person. The record keeps that reason, not the generic text.
-              detail: confirmationOutcome?.kind === "invalid" ? confirmationOutcome.reason : checked.refusal,
-              appCalled: false, // the app is never called when a check says no
-              ...record4,
-            });
+            await saveActionRecord(
+              db,
+              {
+                projectSlug: appSlug,
+                customerId,
+                toolName: record.toolName,
+                versionId: version?.id ?? null,
+                checks: checked.checks,
+                outcome: "refused",
+                // When check 5 is the one that failed, the confirmation step knows more than
+                // "needs confirmation": that one was forged, expired, for another action, or
+                // for another person. The record keeps that reason, not the generic text.
+                detail:
+                  confirmationOutcome?.kind === "invalid" ? confirmationOutcome.reason : checked.refusal,
+                appCalled: false, // the app is never called when a check says no
+                ...record4,
+              },
+              protection,
+            );
             // A failing check 5 is not a dead end: it is the moment to put the action to
             // the person. Every other failure stays a plain refusal.
             const failed = checked.checks.find((c) => !c.passed);
@@ -166,7 +207,7 @@ export function createRuntime(deps = { db: makeDb().db }) {
               const payload = newConfirmationPayload({
                 projectSlug: appSlug,
                 toolName: record.toolName,
-                inputs: args,
+                fingerprint,
               });
               // An invalid confirmation is not the same as a missing one: say what is wrong
               // and ask again for THIS action, rather than acting or failing silently.
@@ -206,20 +247,24 @@ export function createRuntime(deps = { db: makeDb().db }) {
               toolName: record.toolName,
             });
             if (!spent.ok) {
-              await saveActionRecord(db, {
-                projectSlug: appSlug,
-                customerId,
-                toolName: record.toolName,
-                versionId: version?.id ?? null,
-                checks: [
-                  ...checked.checks.slice(0, -1),
-                  { check: "confirmation" as const, passed: false, reason: spent.reason },
-                ],
-                outcome: "refused",
-                detail: spent.reason,
-                appCalled: false,
-                ...record4,
-              });
+              await saveActionRecord(
+                db,
+                {
+                  projectSlug: appSlug,
+                  customerId,
+                  toolName: record.toolName,
+                  versionId: version?.id ?? null,
+                  checks: [
+                    ...checked.checks.slice(0, -1),
+                    { check: "confirmation" as const, passed: false, reason: spent.reason },
+                  ],
+                  outcome: "refused",
+                  detail: spent.reason,
+                  appCalled: false,
+                  ...record4,
+                },
+                protection,
+              );
               return { isError: true, content: [{ type: "text" as const, text: spent.reason }] };
             }
           }
@@ -234,29 +279,45 @@ export function createRuntime(deps = { db: makeDb().db }) {
           });
 
           if (repeat.kind === "return_saved") {
-            await saveActionRecord(db, {
-              projectSlug: appSlug,
-              customerId,
-              toolName: record.toolName,
-              versionId: version?.id ?? null,
-              checks: checked.checks,
-              outcome: "repeat",
-              detail: `matched an earlier attempt by ${repeat.because}`,
-              appCalled: false, // nothing was done a second time
-              ...record4,
-              result: repeat.earlier.result,
-            });
+            // It was done, whether or not its answer can still be opened. An unreadable one
+            // (a rotated key, a changed row) must never turn into acting a second time.
+            const saved = protection.open(repeat.earlier, repeat.earlier.result, repeat.earlier.resultKeyId);
+            await saveActionRecord(
+              db,
+              {
+                projectSlug: appSlug,
+                customerId,
+                toolName: record.toolName,
+                versionId: version?.id ?? null,
+                checks: checked.checks,
+                outcome: "repeat",
+                detail:
+                  `matched an earlier attempt by ${repeat.because}` +
+                  (saved.ok ? "" : `; its saved answer could not be opened: ${saved.reason}`),
+                appCalled: false, // nothing was done a second time
+                ...record4,
+                result: saved.ok ? saved.value : null,
+              },
+              protection,
+            );
             // Say that it is the earlier answer, so neither the customer nor the assistant
             // reads it as a second action having happened.
             return {
               content: [
                 {
                   type: "text" as const,
-                  text: JSON.stringify({
-                    alreadyDone: true,
-                    note: "This was already done a moment ago; this is that same result, not a new one.",
-                    result: repeat.earlier.result,
-                  }),
+                  text: JSON.stringify(
+                    saved.ok
+                      ? {
+                          alreadyDone: true,
+                          note: "This was already done a moment ago; this is that same result, not a new one.",
+                          result: saved.value,
+                        }
+                      : {
+                          alreadyDone: true,
+                          note: `This was already done, so it was not done again, but its result can no longer be shown here. Please check in ${project!.name}.`,
+                        },
+                  ),
                 },
               ],
             };
@@ -265,17 +326,21 @@ export function createRuntime(deps = { db: makeDb().db }) {
           if (repeat.kind === "unresolved") {
             // Sent once, never answered, and the app cannot dedupe. Say so; guess nothing.
             const message = unresolvedMessage(project!.name);
-            await saveActionRecord(db, {
-              projectSlug: appSlug,
-              customerId,
-              toolName: record.toolName,
-              versionId: version?.id ?? null,
-              checks: checked.checks,
-              outcome: "outcome_unknown",
-              detail: "earlier attempt unresolved and the app does not honour the request id",
-              appCalled: false,
-              ...record4,
-            });
+            await saveActionRecord(
+              db,
+              {
+                projectSlug: appSlug,
+                customerId,
+                toolName: record.toolName,
+                versionId: version?.id ?? null,
+                checks: checked.checks,
+                outcome: "outcome_unknown",
+                detail: "earlier attempt unresolved and the app does not honour the request id",
+                appCalled: false,
+                ...record4,
+              },
+              protection,
+            );
             return { isError: true, content: [{ type: "text" as const, text: message }] };
           }
 
@@ -304,25 +369,29 @@ export function createRuntime(deps = { db: makeDb().db }) {
                     ? "outcome_unknown"
                     : "unavailable";
 
-          await saveActionRecord(db, {
-            projectSlug: appSlug,
-            customerId,
-            toolName: record.toolName,
-            versionId: version?.id ?? null,
-            checks: checked.checks,
-            outcome,
-            detail:
-              result.kind === "unavailable" ||
-              result.kind === "identity_unavailable" ||
-              result.kind === "outcome_unknown"
-                ? result.detail
-                : `status ${(result as { status: number }).status}`,
-            // Identity failures happen before anything is sent, so the app was not called.
-            appCalled: result.kind !== "identity_unavailable",
-            ...record4,
-            // Saved so a repeat carrying this id can be answered without acting again.
-            result: result.kind === "success" ? result.body : null,
-          });
+          await saveActionRecord(
+            db,
+            {
+              projectSlug: appSlug,
+              customerId,
+              toolName: record.toolName,
+              versionId: version?.id ?? null,
+              checks: checked.checks,
+              outcome,
+              detail:
+                result.kind === "unavailable" ||
+                result.kind === "identity_unavailable" ||
+                result.kind === "outcome_unknown"
+                  ? result.detail
+                  : `status ${(result as { status: number }).status}`,
+              // Identity failures happen before anything is sent, so the app was not called.
+              appCalled: result.kind !== "identity_unavailable",
+              ...record4,
+              // Saved so a repeat carrying this id can be answered without acting again.
+              result: result.kind === "success" ? result.body : null,
+            },
+            protection,
+          );
 
           // The app's own result is returned as it is - including its refusals (C8).
           if (result.kind === "success") {

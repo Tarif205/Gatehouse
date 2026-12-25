@@ -92,6 +92,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS "action_request_id_idx"
   WHERE "request_id" IS NOT NULL AND "safe_to_repeat" = false AND "outcome" = 'success';
 CREATE INDEX IF NOT EXISTS "action_repeat_window_idx"
   ON "action_record" ("project_slug","customer_id","tool_name","inputs_fingerprint","created_at");
+-- Which key hashed the inputs and which encrypted the saved answer, so keys can be rotated.
+-- Nullable: a refusal saves no answer, and a call refused for a missing key has neither.
+ALTER TABLE "action_record"
+  ADD COLUMN IF NOT EXISTS "inputs_fingerprint_key_id" text,
+  ADD COLUMN IF NOT EXISTS "result_key_id" text;
 
 -- Slice 5 (publishing). Additive, same reason as above.
 ALTER TABLE "capability_record"

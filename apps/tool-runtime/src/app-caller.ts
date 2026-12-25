@@ -136,7 +136,15 @@ export async function callApp(args: {
       bodyTimeout: appCallTimeoutMs(),
     });
     const text = await res.body.text();
-    const body: unknown = text ? JSON.parse(text) : null;
+    let body: unknown = null;
+    try {
+      if (text) body = JSON.parse(text);
+    } catch {
+      // The parser's own message quotes the answer, and `detail` is stored in the action
+      // record, so say what went wrong without it. The request WAS sent, so the outcome is
+      // unknown, exactly as before.
+      return { kind: "outcome_unknown", detail: `status ${res.statusCode} | the answer was not JSON` };
+    }
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return { kind: "success", status: res.statusCode, body };
     }

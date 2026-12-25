@@ -28,7 +28,6 @@
 
 import { randomUUID } from "node:crypto";
 import { createRequestStateCodec } from "@modelcontextprotocol/server";
-import { fingerprintInputs } from "@packages/shared";
 import type { Db } from "./db/client.js";
 import { confirmationsUsed } from "./db/schema.js";
 import { getConfirmationSigningKey } from "./vault.js";
@@ -37,15 +36,15 @@ import { getConfirmationSigningKey } from "./vault.js";
  * What is sealed inside a confirmation.
  *
  * The seal is SIGNED, NOT ENCRYPTED: the client can decode and read this. Nothing secret
- * belongs here. The fingerprint is derived from inputs the client sent us in the first
- * place, and the nonce is a one-time identifier that is useless without a valid signature.
+ * belongs here. The fingerprint is a keyed hash, so it does not reveal the inputs, and the
+ * nonce is a one-time identifier that is useless without a valid signature.
  */
 export type ConfirmationPayload = {
   /** Makes each confirmation single-use. */
   nonce: string;
   projectSlug: string;
   toolName: string;
-  /** The exact inputs this confirmation was shown for. */
+  /** A keyed hash of the exact inputs this confirmation was shown for. */
   fingerprint: string;
 };
 
@@ -143,7 +142,8 @@ export function checkConfirmation(args: {
   answeredYes: boolean | undefined;
   projectSlug: string;
   toolName: string;
-  inputs: Record<string, unknown>;
+  /** The keyed hash of THIS call's inputs. */
+  fingerprint: string;
 }): ConfirmationCheck {
   if (!args.verifiedState) return { kind: "not_confirmed", reason: "no confirmation yet" };
 
@@ -161,7 +161,7 @@ export function checkConfirmation(args: {
   if (args.verifiedState.toolName !== args.toolName) {
     return { kind: "invalid", reason: "that confirmation was for a different action" };
   }
-  if (args.verifiedState.fingerprint !== fingerprintInputs(args.inputs)) {
+  if (args.verifiedState.fingerprint !== args.fingerprint) {
     return { kind: "invalid", reason: "the details changed after you confirmed" };
   }
   if (args.answeredYes !== true) {
@@ -211,12 +211,12 @@ export async function spendConfirmation(
 export function newConfirmationPayload(a: {
   projectSlug: string;
   toolName: string;
-  inputs: Record<string, unknown>;
+  fingerprint: string;
 }): ConfirmationPayload {
   return {
     nonce: randomUUID(),
     projectSlug: a.projectSlug,
     toolName: a.toolName,
-    fingerprint: fingerprintInputs(a.inputs),
+    fingerprint: a.fingerprint,
   };
 }

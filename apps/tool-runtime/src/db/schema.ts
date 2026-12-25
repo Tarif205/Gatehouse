@@ -125,10 +125,14 @@ export const actionRecords = pgTable("action_record", {
   appCalled: boolean("app_called").notNull(),
   /** Slice 4: the request ID this attempt carried, and what was answered. */
   requestId: text("request_id"),
+  /** A keyed hash, never the inputs. The ID says which key made it (record-protection.ts). */
   inputsFingerprint: text("inputs_fingerprint"),
+  inputsFingerprintKeyId: text("inputs_fingerprint_key_id"),
   /** The tool's "safe to repeat" as it was at the time of this attempt. */
   safeToRepeat: boolean("safe_to_repeat").notNull().default(true),
+  /** The app's answer, ENCRYPTED. The ID says which key opens it. */
   result: jsonb("result"),
+  resultKeyId: text("result_key_id"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
