@@ -84,6 +84,16 @@ describe("slice 4 - a repeat does not act twice", () => {
     expect((await hd.tickets()) as unknown[]).toHaveLength(1);
   });
 
+  it("1b. OURS: the same request id with DIFFERENT inputs is refused, not called 'already done'", async () => {
+    await create({ title: "Printer broken" }, "R-55");
+    const second = await create({ title: "Screen broken" }, "R-55");
+
+    expect(shown(second.payload)).not.toMatch(/already ?done/i);
+    expect(shown(second.payload)).toMatch(/already used for a different request.*new request ID/i);
+    expect(isError(second.payload)).toBe(true);
+    expect((await hd.tickets()) as unknown[]).toHaveLength(1);
+  });
+
   it("2. OURS (layer 1): a DIFFERENT request id with the same inputs is still only one ticket", async () => {
     // Layer 2 catches what layer 1 cannot: the agent app forgot to reuse the id.
     await create({ title: "Same text", description: "d" }, "R-1");
