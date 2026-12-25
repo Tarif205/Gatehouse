@@ -352,6 +352,10 @@ describe("a late answer", () => {
     expect(await statuses()).toEqual(["unknown"]);
     await settle();
     expect((await claims())[0]).toMatchObject({ status: "done", settled_by: "app" });
+    const sends = await rt.sql`select outcome, detail from action_record where app_called`;
+    expect(sends).toEqual([
+      { outcome: "success", detail: "late answer: status 201; first recorded as unknown" },
+    ]);
     expect(json(await create("M-2"))).toMatchObject({ alreadyDone: true, result: { id: 1 } });
     expect(acted).toBe(1);
   });
@@ -369,8 +373,11 @@ describe("a late answer", () => {
       await settle();
       expect(await claims()).toEqual(before);
       expect(acted).toBe(choice === "run_again" ? 2 : 1);
-      const late = await rt.sql`select 1 from action_record where detail like 'arrived too late%'`;
+      const late = await rt.sql`select 1 from action_record
+        where detail like 'no answer within%; an answer arrived too late%'`;
       expect(late, "the late answer is not on record").toHaveLength(1);
+      const sends = await rt.sql`select 1 from action_record where app_called`;
+      expect(sends, "not one record per send").toHaveLength(acted);
     },
   );
 
@@ -472,7 +479,7 @@ describe("an app with its own duplicate rule", () => {
     await leaveUnknown();
     expect(json(await create("Q-2"))).toEqual({ id: 2 }); // this stub does not dedupe; the key is the point
     expect(keys[1]).toBe(keys[0]);
-    expect((await claims())[0]).toMatchObject({ status: "done", attempt: 2 });
+    expect((await claims())[0]).toMatchObject({ status: "done", attempt: 2, request_id: "Q-2" });
   });
 
   it("24. is not re-sent when no window is stated, or once it has passed since the FIRST send", async () => {

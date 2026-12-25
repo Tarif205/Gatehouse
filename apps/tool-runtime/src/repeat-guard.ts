@@ -30,7 +30,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { CheckOutcome } from "@packages/shared";
-import { and, desc, eq, getTableColumns, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gt, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import type { EarlierChoice } from "./confirmation.js";
 import type { Db } from "./db/client.js";
 import { actionClaims, actionRecords } from "./db/schema.js";
@@ -41,8 +41,12 @@ import type { LiveTool } from "./tool-loader.js";
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Scope = { projectSlug: string; customerId: string; toolName: string };
 
-/** Added to the answer limit before a silent claim counts as abandoned. */
-const DEADLINE_MARGIN_MS = 2_000;
+/**
+ * Added to the app's time limit before a silent claim counts as abandoned. The deadline is
+ * stored with the claim, by the database's clock, so it is judged by the limit the sender had.
+ * Being wrong is not dangerous: a slow sender that is still alive can settle its claim anyway.
+ */
+const DEADLINE_MARGIN_MS = 5_000;
 
 const claimColumns = {
   ...getTableColumns(actionClaims),
@@ -270,9 +274,11 @@ export async function beginAction(
         const attempt = only.attempt + 1;
         await tx
           .update(actionClaims)
-          .set({ status: "in_progress", attempt, deadlineAt: deadline })
+          // The ID this send carries. The one before it is on that send's own record.
+          .set({ status: "in_progress", attempt, deadlineAt: deadline, requestId: a.requestId })
           .where(eq(actionClaims.id, only.id));
-        const { id, idempotencyKey, requestId } = only;
+        const { id, idempotencyKey } = only;
+        const { requestId } = a;
         return {
           kind: "send",
           claim: { ...scope, id, attempt, idempotencyKey, requestId },
@@ -307,19 +313,16 @@ export async function beginAction(
 
 /**
  * Whoever was sending these has gone: a crash, most likely. It was claimed, so it may have
- * been sent, so nobody knows. This is also the only place that attempt gets written down.
+ * been sent, so nobody knows. Marks them unknown and writes the record the sender never did.
+ *
+ * Call it holding the lock. Only one caller can move a claim out of "in progress", and the
+ * record is saved with that move or not at all, so each send is written down exactly once.
  */
-async function markAbandoned(tx: Tx, scope: Scope) {
+async function markAbandoned(tx: Tx, scope: Scope, onlyId?: string): Promise<number> {
   const gone = await tx
     .update(actionClaims)
     .set({ status: "unknown" })
-    .where(
-      and(
-        inScope(scope),
-        eq(actionClaims.status, "in_progress"),
-        lt(actionClaims.deadlineAt, sql`clock_timestamp()`),
-      ),
-    )
+    .where(and(inScope(scope), isAbandoned, onlyId ? eq(actionClaims.id, onlyId) : undefined))
     .returning();
   for (const c of gone) {
     await saveActionRecord(
@@ -333,12 +336,60 @@ async function markAbandoned(tx: Tx, scope: Scope) {
         appCalled: true, // it may not have been, and that is the point
         requestId: c.requestId,
         claimId: c.id,
+        sendNumber: c.attempt,
         inputsFingerprint: c.inputsFingerprint,
         inputsFingerprintKeyId: c.inputsFingerprintKeyId,
         safeToRepeat: false,
       },
       null,
     );
+  }
+  return gone.length;
+}
+
+const isAbandoned = and(
+  eq(actionClaims.status, "in_progress"),
+  lt(actionClaims.deadlineAt, sql`clock_timestamp()`),
+);
+const PAGE = 100;
+
+/**
+ * Records every abandoned send, without waiting for its customer to come back. It never calls
+ * an app and never lifts a block: all it knows is that nobody knows.
+ *
+ * Each claim is its own transaction, so one that cannot be saved is reported and passed over,
+ * and tried again next time. Safe to run in any number of runtimes at once.
+ */
+export async function recordAbandoned(
+  db: Db,
+  onFailure: (claimId: string, err: unknown) => void,
+): Promise<number> {
+  let recorded = 0;
+  let after = "";
+  for (;;) {
+    const page = await db
+      .select({
+        id: actionClaims.id,
+        projectSlug: actionClaims.projectSlug,
+        customerId: actionClaims.customerId,
+        toolName: actionClaims.toolName,
+      })
+      .from(actionClaims)
+      .where(and(isAbandoned, gt(actionClaims.id, after)))
+      .orderBy(actionClaims.id)
+      .limit(PAGE);
+    for (const claim of page) {
+      after = claim.id; // whatever happens to it, so a bad one is not met again this time round
+      try {
+        recorded += await db.transaction(async (tx) => {
+          await lock(tx, claim);
+          return await markAbandoned(tx, claim, claim.id);
+        });
+      } catch (err) {
+        onFailure(claim.id, err);
+      }
+    }
+    if (page.length < PAGE) return recorded;
   }
 }
 
@@ -371,7 +422,11 @@ export async function settleAction(
 ): Promise<boolean> {
   return await db.transaction(async (tx) => {
     await lock(tx, claim);
-    const id = randomUUID();
+    const thisSend = and(eq(actionRecords.claimId, claim.id), eq(actionRecords.sendNumber, claim.attempt));
+    // Already there if this send was given up on: by us at the time limit, or by a check that
+    // took us for dead. One send, one record, so that one is brought up to date.
+    const [written] = await tx.select().from(actionRecords).where(thisSend);
+    const id = written?.id ?? randomUUID();
     const settled = await tx
       .update(actionClaims)
       .set(
@@ -387,18 +442,28 @@ export async function settleAction(
       .where(and(eq(actionClaims.id, claim.id), eq(actionClaims.attempt, claim.attempt), isOpen))
       .returning({ id: actionClaims.id });
     const mine = settled.length > 0;
+    const tooLate = `an answer arrived too late to count (${record.outcome}: ${record.detail ?? ""})`;
+
+    if (written && !mine) {
+      await tx
+        .update(actionRecords)
+        .set({ detail: `${written.detail ?? ""}; ${tooLate}` })
+        .where(thisSend);
+      return false;
+    }
+    if (written) await tx.delete(actionRecords).where(thisSend);
     await saveActionRecord(
       tx,
-      mine
-        ? { ...record, id, claimId: claim.id }
-        : {
-            ...record,
-            id,
-            claimId: claim.id,
-            outcome: "outcome_unknown",
-            detail: `arrived too late to count (${record.outcome}: ${record.detail ?? ""}); the action had already been settled or re-sent`,
-            result: null,
-          },
+      {
+        ...record,
+        ...(mine
+          ? { detail: written ? `${record.detail ?? ""}; first recorded as unknown` : record.detail }
+          : { outcome: "outcome_unknown" as const, detail: tooLate, result: null }),
+        id,
+        claimId: claim.id,
+        sendNumber: claim.attempt,
+        createdAt: written?.createdAt,
+      },
       protection,
     );
     return mine;

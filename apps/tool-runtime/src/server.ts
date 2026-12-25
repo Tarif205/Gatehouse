@@ -25,6 +25,7 @@ import {
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
 import { type CheckOutcome, REQUEST_ID_META_KEY, resolvePort, startListening } from "@packages/shared";
 import { z } from "zod";
+import { startAbandonedCheck } from "./abandoned-check.js";
 import { type AppCallResult, appCallTimeoutMs, callApp, positive } from "./app-caller.js";
 import {
   type ConfirmationPayload,
@@ -599,7 +600,7 @@ export function createRuntime(deps = { db: makeDb().db }) {
                       ...attempt,
                       outcome: end.outcome,
                       detail: `late answer: ${end.detail}`,
-                      appCalled: false, // the call itself is already on record
+                      appCalled: true,
                       result: late.kind === "success" ? late.body : null,
                     },
                     protection,
@@ -754,7 +755,9 @@ export async function listen(port: number, fetchHandler: (r: Request) => Promise
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { port, from } = resolvePort({ fallbackEnvName: "TOOL_RUNTIME_PORT", default: 8420 });
   console.log(`[tool-runtime] port ${port} (from ${from})`);
-  const { fetchHandler } = createRuntime();
+  const { db } = makeDb();
+  const { fetchHandler } = createRuntime({ db });
+  startAbandonedCheck(db);
   try {
     await listen(port, fetchHandler);
   } catch (err) {
