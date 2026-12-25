@@ -167,10 +167,14 @@ export type CheckOutcome = { check: CheckName; passed: boolean; reason?: string 
 export const REQUEST_ID_META_KEY = "com.gatehouse/request-id";
 
 /**
- * A stable fingerprint of a call's inputs, for layer 2's "same inputs" test.
- * Keys are sorted so that `{a,b}` and `{b,a}` are the same call.
+ * A call's inputs as one stable string. Keys are sorted so that `{a,b}` and `{b,a}` are the
+ * same call.
+ *
+ * This is the inputs THEMSELVES, in plain text: never store it, log it or send it anywhere.
+ * It exists to be fed to the keyed hash in the runtime's `record-protection.ts`. It used to
+ * be called `fingerprintInputs`, which is how raw inputs came to be stored as a "fingerprint".
  */
-export function fingerprintInputs(inputs: Record<string, unknown>): string {
+export function canonicalInputs(inputs: Record<string, unknown>): string {
   const stable = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(stable);
     if (v && typeof v === "object") {

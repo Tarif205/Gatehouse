@@ -4,13 +4,14 @@
  *
  * Written for EVERY attempt, including refusals - that is what makes the records
  * auditable and what acceptance criterion 7 compares against the app's own data.
- * Inputs are not stored in slice 1; section 11 requires them trimmed of sensitive
- * content, which is its own piece of work.
+ * Inputs are never stored, only a keyed hash of them, and the app's answer is encrypted
+ * here, so no caller can save a readable one by accident (see record-protection.ts).
  */
 import { randomUUID } from "node:crypto";
 import type { CheckOutcome } from "@packages/shared";
 import type { Db } from "./db/client.js";
 import { actionRecords } from "./db/schema.js";
+import type { RecordProtection } from "./record-protection.js";
 
 export async function saveActionRecord(
   db: Db,
@@ -27,17 +28,30 @@ export async function saveActionRecord(
     requestId?: string | null;
     inputsFingerprint?: string | null;
     safeToRepeat?: boolean;
+    /** The app's answer in the clear. It is encrypted below and never stored like this. */
     result?: unknown;
   },
+  /** Null only when the keys are missing, and then the call was refused with nothing to save. */
+  protection: RecordProtection | null,
 ): Promise<void> {
+  const id = randomUUID();
+  const sealed =
+    protection && r.result !== null && r.result !== undefined
+      ? protection.seal(
+          { id, projectSlug: r.projectSlug, customerId: r.customerId, toolName: r.toolName },
+          r.result,
+        )
+      : null;
   await db.insert(actionRecords).values({
-    id: randomUUID(),
     ...r,
+    id,
     detail: r.detail ?? null,
     requestId: r.requestId ?? null,
     inputsFingerprint: r.inputsFingerprint ?? null,
+    inputsFingerprintKeyId: r.inputsFingerprint ? (protection?.fingerprintKeyId ?? null) : null,
     safeToRepeat: r.safeToRepeat ?? true,
-    result: (r.result ?? null) as never,
+    result: sealed,
+    resultKeyId: sealed ? (protection?.answerKeyId ?? null) : null,
   });
 }
 

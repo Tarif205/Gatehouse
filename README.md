@@ -56,7 +56,7 @@ Requires Node (22 works; the stack targets 26 LTS), pnpm and Docker.
 
 ```bash
 pnpm install
-cp .env.example .env          # then fill in the two dev values
+cp .env.example .env          # then fill in the values; each has a note
 docker compose up -d          # PostgreSQL on 5433
 pnpm db:push                  # create slice 1's tables
 pnpm seed                     # one project, one live version, one tool, access rows
@@ -192,5 +192,7 @@ each one was a test of mine that proved less than it claimed:
 Real values live only in `.env`, which is git-ignored and has never been committed.
 `.env.example` carries **names only**. The product code holds no fallback secret: it reads
 the environment and fails closed. The identity signing key is generated locally with
-`pnpm --filter @apps/tool-runtime keygen`; no key material is in the repo. The two credential-shaped strings in the repo belong to
+`pnpm --filter @apps/tool-runtime keygen`; no key material is in the repo.
+Two more keys protect the action records, `INPUT_FINGERPRINT_KEY` and `SAVED_ANSWER_KEY`:
+without both, every tool call is refused before the app is called. The two credential-shaped strings in the repo belong to
 the dev fixtures, which cannot run in production.

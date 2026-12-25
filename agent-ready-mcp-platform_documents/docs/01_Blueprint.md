@@ -1661,7 +1661,7 @@ The architecture is complete enough to build a first version, but its value rest
 ### Open questions
 
 - Which cloud provider, AI model provider and OAuth product to use.
-- How long action records and request ID records are kept.
+- How long action records and request ID records are kept. Input for this decision: the saved answer is only needed during the repeat window, so it could be removed much sooner than the rest of the record. (As built, a repeat marked with the same request ID is matched with no time limit, so that would need a limit too.)
 - The exact repeat window and confirmation screens.
 - Roles inside a developer's organization beyond owner and administrator.
 - How customers find an app's MCP link.

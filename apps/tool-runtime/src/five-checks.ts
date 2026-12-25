@@ -96,7 +96,9 @@ export async function runFiveChecks(args: {
   }
   const validate = ajv.compile(record.inputSchema as object);
   if (!validate(inputs)) {
-    const why = (validate.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message}`).join("; ");
+    // schemaPath, not instancePath: this text is stored in the action record, and an
+    // instance path can contain a key the customer typed. A schema path is the developer's.
+    const why = (validate.errors ?? []).map((e) => `${e.schemaPath} ${e.message}`).join("; ");
     return stop(
       { check: "inputs_correct", passed: false, reason: why },
       `Those inputs are not valid: ${why}`,

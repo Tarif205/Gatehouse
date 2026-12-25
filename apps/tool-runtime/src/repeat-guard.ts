@@ -27,8 +27,14 @@ import type { LiveTool } from "./tool-loader.js";
 
 /** An earlier attempt that decides what happens to this one. */
 export type EarlierAttempt = {
+  id: string;
+  projectSlug: string;
+  customerId: string | null;
+  toolName: string;
   outcome: string;
+  /** Encrypted. Only record-protection.ts can open it. */
   result: unknown;
+  resultKeyId: string | null;
   requestId: string | null;
   createdAt: Date;
 };

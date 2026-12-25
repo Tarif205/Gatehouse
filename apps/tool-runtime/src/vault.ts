@@ -33,3 +33,24 @@ export async function getConfirmationSigningKey(): Promise<string> {
   if (value.length < 32) throw new Error("CONFIRMATION_SIGNING_KEY must be at least 32 bytes");
   return value;
 }
+
+/** Exactly 32 random bytes as base64url. Strict, so a truncated or typed-in key is refused. */
+function read32ByteKey(name: string): Buffer {
+  const value = process.env[name];
+  if (!value) throw new Error(`secret ${name} is not available`);
+  const key = Buffer.from(value, "base64url");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(value) || key.length !== 32) {
+    throw new Error(`${name} must be 32 random bytes in base64url`);
+  }
+  return key;
+}
+
+/** Hashes a call's inputs for the action record (record-protection.ts). */
+export async function getInputFingerprintKey(): Promise<Buffer> {
+  return read32ByteKey("INPUT_FINGERPRINT_KEY");
+}
+
+/** Encrypts the app's saved answer in the action record (record-protection.ts). */
+export async function getSavedAnswerKey(): Promise<Buffer> {
+  return read32ByteKey("SAVED_ANSWER_KEY");
+}

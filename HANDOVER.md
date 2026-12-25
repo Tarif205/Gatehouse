@@ -1,6 +1,6 @@
 # HANDOVER — takeover packet
 
-**Updated: 21 Dec 2026, after slice 7b and the first local demo run.**
+**Updated: 25 Dec 2026, after action records stopped holding readable customer text (§15).**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -219,7 +219,7 @@ State these in any demo. None is an oversight.
 | **Developer sign-in for the access API** — it trusts its caller and refuses to start without `ALLOW_UNAUTHENTICATED_ACCESS_API=yes-local-only` | with the request handler proper |
 | CIMD / client registration | with the sign-in service |
 | Managed secret vault — one env var behind `vault.ts` | B2 |
-| Trimming inputs before storing them (section 11 wants sensitive content removed), so `action_record` stores a fingerprint of the inputs and not the inputs | its own piece of work |
+| Storing trimmed inputs in the action record (section 11). No inputs are stored at all, only a keyed hash. *Corrected 25 Dec: this row used to say a fingerprint was stored, but until §15 the "fingerprint" was the raw inputs as JSON* | its own piece of work, if anyone needs to read them |
 | **Anything that creates a draft version.** The analysis worker is what will; until then a draft has to be written directly, as `slice5.test.ts` does | slice 7 |
 | A dashboard. "Review" is an HTTP endpoint returning the pre-filled access, not a screen | with the dashboard |
 | Confirmation flow — the check exists and fails closed, but no record uses it | slice 6 |
@@ -237,6 +237,7 @@ Each needs the project owner. None can be decided by an agent.
 | ~~**B1**~~ | **Decided and built, 19 Dec.** Three identity modes, signed token by default, failing closed in production. See section 2. | done |
 | **B2** | Cloud provider and region. Blocks deploying, not building. | before first live verification |
 | **B3** | **WorkOS AuthKit agreed for the pilot, built so it can be replaced.** Still open: the owner is confirming per-connection pricing with WorkOS directly. Each developer's app login is expected to count as one connection, so cost scales with developers, not users. Fallback: self-hosted Keycloak, whose RFC 8707 support is experimental. **Not built.** | before slice 5 |
+| **Retention** | How long action records are kept (blueprint, open questions). Input from the owner, 25 Dec: **the saved answer is only needed during the repeat window**, so it could be removed long before the rest of the row. Note for whoever builds it: the code matches a repeat marked with the same request ID with **no** time limit, so removing answers early also means giving that match a limit, or replying "already done" without the answer. **Not built.** | before real customer data |
 
 **Spec gap found during B3 research (19 Dec), now recorded:** MCP revision 2026-07-28
 **deprecates Dynamic Client Registration** in favour of Client ID Metadata Documents
@@ -290,6 +291,12 @@ the attempt leaves no trace. A test covers exactly that case.
   it back, so the cause is unconfirmed. The test now asserts the app-was-not-called
   property per case and prints the payload, so a recurrence will say what broke. Treat an
   unexplained slice 6 failure as a real signal, not a flake.
+- **An unmarked retry after an unknown outcome acts twice.** Found and reproduced 25 Dec, not
+  fixed: a request the app received but never answered, then the same inputs with a *different*
+  request ID, made two tickets in HelpDesk. `findInWindow` only matches rows with a saved
+  answer, and an unknown outcome has none. By the same condition, a success with an empty body
+  is not matched either (read from the code, not reproduced). With the *same* request ID the
+  retry is refused correctly (slice 4, test 6).
 - **Running on Node 22**, while `03_Tech_Stack.md` specifies Node 26 LTS. Upgrade before
   deploying.
 
@@ -795,3 +802,45 @@ Also on this branch: a stray `allowBuilds: esbuild: set this to true or false` p
 pnpm had written into `pnpm-workspace.yaml` was discarded — it is a prompt, not a setting.
 
 `main` pushed to GitHub at `f97fa32` (`6538d6f..f97fa32`).
+
+## 15. Action records no longer hold readable customer text — 25 Dec 2026
+
+Branch `fix/input-fingerprint`. Found while mutation-checking the dashboard test:
+`inputs_fingerprint` held the raw inputs as sorted JSON. Hashing it alone would not have been
+enough, because the same text reached the row three ways:
+
+| Column | Before | Now |
+|---|---|---|
+| `inputs_fingerprint` | the inputs, in plain text | HMAC-SHA256 over project, customer, tool and sorted inputs |
+| `result` | the app's answer, which echoes inputs | AES-256-GCM, bound to its own row |
+| `detail` | for a non-JSON answer, a parser error quoting that answer | status and a fixed message |
+
+A check 4 refusal could also have stored a key the customer typed. The SDK refuses those calls
+first today, so this was not reachable, but the text now names the schema path instead.
+
+**Keys.** `INPUT_FINGERPRINT_KEY` and `SAVED_ANSWER_KEY`, separate and required to differ. If
+either is missing or malformed, the call is refused before the app is reached, and the refusal
+is recorded. New columns `inputs_fingerprint_key_id` and `result_key_id` name the key used; an
+ID is derived from its key, so the two cannot be mismatched.
+
+**Rotation is prepared for, not built.** Only the current key is loaded. After a change, a
+marked repeat is still recognised and does not act twice, but its answer is not shown. An
+unmarked repeat is *not* matched across a fingerprint key change, so rotate at a quiet moment
+or load old keys by ID first. Pending confirmations are asked again.
+
+**Confirmations** compare the hash too. The sealed state is signed, not encrypted, so it used
+to carry the inputs readably to the client; it no longer does.
+
+**What this does not cover:** the customer ID and the request ID are stored as they are, and a
+client could put anything in a request ID. Someone holding both the database and the keys can
+read the saved answers.
+
+**Verified in test:** 183 tests pass (105 runtime, 76 worker, 2 dashboard), 14 of them new in
+`record-protection.test.ts`, which reads whole rows across every outcome against an app that
+echoes the text. 17 mutants, all red: 16 on the new code, and removing the confirmation's
+fingerprint comparison fails slice 6 test 6. The dev database holds no old plain-text rows.
+
+**Also:** the developer dashboard was merged to `main` (`40ae1b4`) and its branch deleted.
+`apps/tool-runtime` and `apps/request-handler` had no typecheck script, so nothing checked
+them; both do now. The request handler had no type errors. `biome check .` reports 84 errors
+across the repo, left for a separate clean-up session.
