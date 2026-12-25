@@ -183,7 +183,8 @@ describe("slice 4 - a repeat does not act twice", () => {
 
   it("7. OURS+APP'S (layer 3): where the app dedupes, the repeat IS sent and still makes one ticket", async () => {
     await rt.sql`
-      update capability_record set app_honours_request_id = true where tool_name = 'create_ticket'`;
+      update capability_record set app_honours_request_id = true, idempotency_window_seconds = 3600
+      where tool_name = 'create_ticket'`;
 
     await hd.hang(true);
     await create({ title: "Dedupe", description: "x" }, "R-50");
@@ -198,10 +199,15 @@ describe("slice 4 - a repeat does not act twice", () => {
     expect((await hd.tickets()) as unknown[]).toHaveLength(1); // and still one ticket
   });
 
-  it("8. APP'S rule: HelpDesk is sent the request id as an Idempotency-Key", async () => {
+  it("8. APP'S rule: HelpDesk is sent our own Idempotency-Key, one per action", async () => {
     await create({ title: "Keyed", description: "x" }, "R-60");
     const log = (await hd.requests()) as { method: string; path: string }[];
     expect(log.some((r) => r.method === "POST" && r.path === "/tickets")).toBe(true);
+
+    // Ours, not the client's: two customers may both call their request "R-60".
+    const [claim] = await rt.sql`select idempotency_key as key from action_claim where request_id = 'R-60'`;
+    const key = (claim as { key: string }).key;
+    expect(key).not.toBe("R-60");
 
     // Proven at the app, not just asserted of ourselves: a second call with that key,
     // made directly, returns the same ticket instead of making another.
@@ -210,7 +216,7 @@ describe("slice 4 - a repeat does not act twice", () => {
       headers: {
         authorization: `Bearer ${APP_KEY}`,
         "content-type": "application/json",
-        "idempotency-key": "R-60",
+        "idempotency-key": key,
         ...(await import("./helpers.js").then((m) => m.asCustomer("alice"))),
       },
       body: JSON.stringify({ title: "Keyed", description: "x" }),

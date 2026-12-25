@@ -46,6 +46,12 @@ export type ConfirmationPayload = {
   toolName: string;
   /** A keyed hash of the exact inputs this confirmation was shown for. */
   fingerprint: string;
+  /**
+   * Present only when the question was about earlier attempts whose outcome nobody knows:
+   * the claims the answer decides. An ordinary confirmation has none, so it can never be
+   * read as "run it again".
+   */
+  decides?: string[];
 };
 
 /** How long a confirmation stays good. Short: it is an answer to "right now?". */
@@ -164,10 +170,72 @@ export function checkConfirmation(args: {
   if (args.verifiedState.fingerprint !== args.fingerprint) {
     return { kind: "invalid", reason: "the details changed after you confirmed" };
   }
+  // This one answers a different question. checkDecision is what reads it.
+  if (args.verifiedState.decides) return { kind: "not_confirmed", reason: "no confirmation yet" };
   if (args.answeredYes !== true) {
     return { kind: "not_confirmed", reason: "not confirmed" };
   }
   return { kind: "confirmed", nonce: args.verifiedState.nonce };
+}
+
+/** What a person can say about an earlier attempt whose outcome nobody knows. */
+export type EarlierChoice = "already_happened" | "run_again";
+
+export type DecisionCheck =
+  | { kind: "none" }
+  | { kind: "decided"; claimIds: string[]; choice: EarlierChoice }
+  | { kind: "invalid"; reason: string };
+
+/**
+ * Does this call carry a person's decision about an earlier attempt?
+ *
+ * Bound exactly like a confirmation: one customer, one tool, the same inputs, a short life.
+ * That it works only ONCE is not decided here but by the claims it names (repeat-guard.ts).
+ */
+export function checkDecision(args: {
+  verifiedState: VerifiedConfirmation | undefined;
+  choice: EarlierChoice | undefined;
+  projectSlug: string;
+  toolName: string;
+  fingerprint: string;
+}): DecisionCheck {
+  const state = args.verifiedState;
+  if (!state || !args.choice) return { kind: "none" };
+  if (state === INVALID_CONFIRMATION) {
+    return { kind: "invalid", reason: "that answer could not be verified" };
+  }
+  if (!state.decides) return { kind: "none" };
+  if (
+    state.projectSlug !== args.projectSlug ||
+    state.toolName !== args.toolName ||
+    state.fingerprint !== args.fingerprint
+  ) {
+    return { kind: "invalid", reason: "that answer was about a different action" };
+  }
+  return { kind: "decided", claimIds: state.decides, choice: args.choice };
+}
+
+/** Asks a person to settle what we cannot. They need to know when it was sent, and what it was. */
+export function earlierAttemptMessage(args: {
+  effect: string;
+  appName: string;
+  inputs: Record<string, unknown>;
+  earlier: { firstSentAt: Date; sameInputs: boolean }[];
+}): string {
+  const when = (d: Date) => `${d.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+  const times = args.earlier.map((e) => when(e.firstSentAt)).join(", ");
+  const certain = args.earlier.every((e) => e.sameInputs);
+  const details = Object.entries(args.inputs).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
+  return [
+    certain
+      ? `This was already sent to ${args.appName} (${times}), and we never learned whether it worked.`
+      : `Something was sent to ${args.appName} with this tool (${times}), and we never learned whether it worked. We cannot tell whether it was this same action.`,
+    "",
+    args.effect,
+    ...details,
+    "",
+    `Please check in ${args.appName} first. Running it again may do it twice.`,
+  ].join("\n");
 }
 
 /**
@@ -181,7 +249,7 @@ export function checkConfirmation(args: {
 const UNIQUE_VIOLATION = "23505";
 
 /** The driver's error code, however many layers of wrapping sit on top of it. */
-function postgresErrorCode(err: unknown): string | undefined {
+export function databaseErrorCode(err: unknown): string | undefined {
   for (let at = err, depth = 0; at && depth < 5; depth++) {
     const code = (at as { code?: unknown }).code;
     if (typeof code === "string") return code;
@@ -200,7 +268,7 @@ export async function spendConfirmation(
   } catch (err) {
     // Drizzle wraps the driver's error, so the Postgres code sits on the cause, not on
     // the error we catch. Walk the chain rather than assume one particular depth.
-    if (postgresErrorCode(err) === UNIQUE_VIOLATION) {
+    if (databaseErrorCode(err) === UNIQUE_VIOLATION) {
       return { ok: false, reason: "that confirmation has already been used" };
     }
     throw err;
@@ -212,8 +280,10 @@ export function newConfirmationPayload(a: {
   projectSlug: string;
   toolName: string;
   fingerprint: string;
+  decides?: string[];
 }): ConfirmationPayload {
   return {
+    ...(a.decides ? { decides: a.decides } : {}),
     nonce: randomUUID(),
     projectSlug: a.projectSlug,
     toolName: a.toolName,

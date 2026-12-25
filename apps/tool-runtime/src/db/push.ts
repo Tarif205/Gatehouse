@@ -98,6 +98,48 @@ ALTER TABLE "action_record"
   ADD COLUMN IF NOT EXISTS "inputs_fingerprint_key_id" text,
   ADD COLUMN IF NOT EXISTS "result_key_id" text;
 
+-- One row per ACTION, written and committed BEFORE the app is called (blueprint 13.1, the
+-- "Request ID record"). The action record says what each attempt did; this says whether the
+-- action itself is still open, so a crash between sending and recording leaves a trace.
+CREATE TABLE IF NOT EXISTS "action_claim" (
+  "id" text PRIMARY KEY,
+  "project_slug" text NOT NULL,
+  "customer_id" text NOT NULL,
+  "tool_name" text NOT NULL,
+  "version_id" text,
+  "checks" jsonb NOT NULL,
+  "request_id" text NOT NULL,
+  "inputs_fingerprint" text NOT NULL,
+  "inputs_fingerprint_key_id" text NOT NULL,
+  "idempotency_key" text NOT NULL,
+  "status" text NOT NULL,
+  "attempt" integer NOT NULL DEFAULT 1,
+  "first_sent_at" timestamptz NOT NULL DEFAULT clock_timestamp(),
+  "deadline_at" timestamptz NOT NULL,
+  "settled_at" timestamptz,
+  "settled_by" text,
+  "answer_record_id" text,
+  "replaced_by" text
+);
+-- The slot. An action that MAY have happened holds it exactly like one still in progress,
+-- and nothing here expires: only an answer or a person's decision frees it.
+CREATE UNIQUE INDEX IF NOT EXISTS "action_claim_open_idx"
+  ON "action_claim" ("project_slug","customer_id","tool_name","inputs_fingerprint")
+  WHERE "status" IN ('in_progress','unknown');
+CREATE INDEX IF NOT EXISTS "action_claim_request_idx"
+  ON "action_claim" ("project_slug","customer_id","tool_name","request_id");
+ALTER TABLE "action_record"
+  -- Which action this attempt was about, so a repeat of ANY attempt finds the same action.
+  ADD COLUMN IF NOT EXISTS "claim_id" text;
+CREATE INDEX IF NOT EXISTS "action_record_request_idx"
+  ON "action_record" ("project_slug","customer_id","tool_name","request_id");
+ALTER TABLE "capability_record"
+  -- How long the app documents that it remembers an Idempotency-Key. Null: not stated, so
+  -- the platform never relies on it. There is deliberately no default length.
+  ADD COLUMN IF NOT EXISTS "idempotency_window_seconds" integer,
+  -- Only true when the app documents that a 503 means nothing was processed.
+  ADD COLUMN IF NOT EXISTS "unavailable_means_not_processed" boolean NOT NULL DEFAULT false;
+
 -- Slice 5 (publishing). Additive, same reason as above.
 ALTER TABLE "capability_record"
   -- Whether a developer still has to confirm this tool's access before the version can go

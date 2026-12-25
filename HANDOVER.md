@@ -1,6 +1,6 @@
 # HANDOVER — takeover packet
 
-**Updated: 25 Dec 2026, after action records stopped holding readable customer text (§15).**
+**Updated: 26 Dec 2026, after an action that may have happened stopped being repeated (§16).**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -73,7 +73,8 @@ A request that was **sent** and never answered is marked `outcome_unknown` and n
 guessed at. The customer is told plainly that we could not learn whether it completed; the
 reply deliberately never says "nothing was changed", because that is a claim we cannot make.
 A later repeat is re-sent **only** where the record says the app honours the request id;
-otherwise it is refused again.
+otherwise it is refused again. *Changed 26 Dec (§16): the key sent is now ours rather than the
+client's id, and a re-send also needs the app's documented window.*
 
 **Slice 5 — publishing a version, and what happens to access (blueprint 8.8).**
 Publishing marks a draft live in one transaction; the runtime serves it from the same link
@@ -271,6 +272,8 @@ the attempt leaves no trace. A test covers exactly that case.
   ~14ms apart and never reached it. And an index cannot stop the *app* from acting twice:
   if the app has no duplicate rule, two truly simultaneous sends can create two tickets.
   That is precisely why the blueprint has layer 3, and why `appHonoursRequestId` matters.
+  **Superseded 26 Dec (§16):** actions are now claimed before sending, under a lock and a unique
+  index, so two simultaneous sends of the same inputs reach the app once.
 - **"Only the human confirms" is only half enforceable by us.** What slice 6 can prove: the
   confirmation is never a tool input, so the assistant cannot pass one; and the real
   confirmation is sealed state the assistant cannot mint. What no server can prove: that
@@ -296,7 +299,7 @@ the attempt leaves no trace. A test covers exactly that case.
   request ID, made two tickets in HelpDesk. `findInWindow` only matches rows with a saved
   answer, and an unknown outcome has none. By the same condition, a success with an empty body
   is not matched either (read from the code, not reproduced). With the *same* request ID the
-  retry is refused correctly (slice 4, test 6).
+  retry is refused correctly (slice 4, test 6). **Fixed 26 Dec, both parts: §16.**
 - **Running on Node 22**, while `03_Tech_Stack.md` specifies Node 26 LTS. Upgrade before
   deploying.
 
@@ -844,3 +847,61 @@ fingerprint comparison fails slice 6 test 6. The dev database holds no old plain
 `apps/tool-runtime` and `apps/request-handler` had no typecheck script, so nothing checked
 them; both do now. The request handler had no type errors. `biome check .` reports 84 errors
 across the repo, left for a separate clean-up session.
+
+---
+
+## 16. An action that may have happened is not repeated by accident — 26 Dec 2026
+
+Branch `fix/unknown-outcome-repeats`. The failing tests were committed first (`a4948df`).
+
+**What was wrong.** Repeats were matched against finished action records, so anything that left
+no finished record was invisible. Measured against the real HelpDesk fixture, through a proxy that
+loses the answer after HelpDesk has acted. The second request always had a different request ID:
+
+| Case | Tickets before | Tickets after |
+|---|---|---|
+| Timeout | 2 | 1 |
+| Dropped connection | 2 | 1 |
+| Runtime killed after sending | 2 | 1 |
+| Two identical requests at once | 2 | 1 |
+| Success with an empty answer | 2 | 1 |
+
+**How it works now** (`repeat-guard.ts`). Every action on a tool that is not safe to repeat gets a
+row in `action_claim`, committed *before* the app is called. If it cannot be saved, nothing is
+sent. One open claim per customer, tool and inputs, held by both `in_progress` and `unknown`,
+enforced twice: an advisory lock around each decision, and the unique index
+`action_claim_open_idx`. An unknown claim has no expiry.
+
+- **What an answer proves:** 2xx, it happened. 4xx, it did not. Every 5xx, any 3xx, and a 2xx that
+  is not JSON: unknown. `unavailable_means_not_processed` opts a tool out for 503 only, and is for
+  apps that document it. Never connecting releases the claim.
+- **Who can settle an unknown claim:** the app, late (we listen 60 s longer, `LATE_ANSWER_WAIT_MS`),
+  or a person. A late answer cannot overwrite a person's decision or a newer send.
+- **The person's question** comes after all five checks. "Run it again" works once. A usual
+  confirmation is not accepted as one.
+- **Re-sending** uses the original `Idempotency-Key`, and needs `app_honours_request_id` *and*
+  `idempotency_window_seconds`, counted from the first send. There is no default window. A 4xx to a
+  re-send leaves the claim unknown: it says nothing about the first send.
+- **The key is ours**, one random value per action. It used to be the client's request ID, which two
+  customers could both choose.
+- **A second request** waits up to 5 s (`IN_PROGRESS_WAIT_MS`), then says "still in progress".
+- **After a fingerprint key change**, open claims made under the old key block every call by that
+  customer to that tool, because nobody can tell whether they match. Nobody else is affected.
+
+**Limits.** A client that cannot ask its user stays blocked. We cannot prove a person answered. A
+crash just before sending also blocks. Reworded inputs are a different action. The runtime does not
+ask the app whether an action happened, which the blueprint wants (§13.1): that needs a lookup
+operation in the capability record. The developer has no screen for releasing a claim. A crashed
+attempt gets its action record only when the same customer next uses that tool.
+
+**Found, not fixed:** a request ID reused with *different* inputs, after the first succeeded, gets
+the first one's saved answer. Nothing acts twice, but the second request is not done, and the reply
+says it was. This was so before too. Read from the code, not reproduced.
+
+**Verified in test:** 218 tests pass (140 runtime, 76 worker, 2 dashboard), typecheck clean in all
+four apps. 29 mutants, all red in the end. Two stayed green at first: removing the lock, because
+the race did not happen in that run, and treating unknown as not open, because the index stopped
+the send. Tests 1, 2 and 9b were strengthened or added for them.
+
+**The dev database was rebuilt** on 26 Dec, after confirming it was the local compose one, because
+its write-ahead log and an index still held old test inputs in plain text.
