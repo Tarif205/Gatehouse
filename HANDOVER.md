@@ -905,3 +905,12 @@ the send. Tests 1, 2 and 9b were strengthened or added for them.
 
 **The dev database was rebuilt** on 26 Dec, after confirming it was the local compose one, because
 its write-ahead log and an index still held old test inputs in plain text.
+
+**The upgrade on a database that already has rows.** Checked before merging, with rows written by
+the previous version's code in a throwaway container. The statements ran and no row was lost, but
+the new code ignored the old rows: a finished request and an unanswered one were both sent again.
+`push.ts` now gives every earlier send a claim. It is safe to run twice, and does not bring back a
+block that was cleared. An old unknown row whose fingerprint has no key ID blocks that whole tool
+for that customer, because nobody can compare it. Earlier 5xx answers were recorded as `app_error`
+and are *not* turned into blocks. `tests/migration.test.ts` covers this in a schema of its own;
+5 mutants, all red.

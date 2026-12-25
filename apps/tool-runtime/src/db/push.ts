@@ -133,6 +133,53 @@ ALTER TABLE "action_record"
   ADD COLUMN IF NOT EXISTS "claim_id" text;
 CREATE INDEX IF NOT EXISTS "action_record_request_idx"
   ON "action_record" ("project_slug","customer_id","tool_name","request_id");
+-- Attempts recorded BEFORE claims existed. Without this the upgrade forgets them, and a
+-- repeat of any of them acts a second time. Only sends with no claim_id are looked at, and
+-- each is given one here, so running this again finds nothing to do.
+--   A success becomes "done", so its request ID is still answered from the saved answer.
+INSERT INTO "action_claim" ("id","project_slug","customer_id","tool_name","version_id","checks",
+    "request_id","inputs_fingerprint","inputs_fingerprint_key_id","idempotency_key","status",
+    "first_sent_at","deadline_at","settled_at","settled_by","answer_record_id")
+  SELECT 'before-claims:' || a."id", a."project_slug", a."customer_id", a."tool_name", a."version_id",
+    a."checks", coalesce(a."request_id", a."id"),
+    -- With no key ID the column held the raw inputs, which must not be copied anywhere.
+    CASE WHEN a."inputs_fingerprint_key_id" IS NULL THEN 'none:' || a."id" ELSE a."inputs_fingerprint" END,
+    coalesce(a."inputs_fingerprint_key_id", 'none'),
+    coalesce(a."request_id", a."id"), -- what was really sent as the Idempotency-Key then
+    'done', a."created_at", a."created_at", a."created_at", 'app', a."id"
+  FROM "action_record" a
+  WHERE a."claim_id" IS NULL AND a."app_called" AND NOT a."safe_to_repeat"
+    AND a."customer_id" IS NOT NULL AND a."outcome" = 'success'
+  ON CONFLICT DO NOTHING;
+--   An unknown outcome blocks, unless a later send under the same request ID succeeded. The
+--   same inputs may have been lost more than once: one claim, from the first, covers them all.
+INSERT INTO "action_claim" ("id","project_slug","customer_id","tool_name","version_id","checks",
+    "request_id","inputs_fingerprint","inputs_fingerprint_key_id","idempotency_key","status",
+    "first_sent_at","deadline_at")
+  SELECT 'before-claims:' || a."id", a."project_slug", a."customer_id", a."tool_name", a."version_id",
+    a."checks", coalesce(a."request_id", a."id"),
+    CASE WHEN a."inputs_fingerprint_key_id" IS NULL THEN 'none:' || a."id" ELSE a."inputs_fingerprint" END,
+    coalesce(a."inputs_fingerprint_key_id", 'none'),
+    coalesce(a."request_id", a."id"), 'unknown', a."created_at", a."created_at"
+  FROM "action_record" a
+  WHERE a."claim_id" IS NULL AND a."app_called" AND NOT a."safe_to_repeat"
+    AND a."customer_id" IS NOT NULL AND a."outcome" = 'outcome_unknown'
+    AND NOT EXISTS (
+      SELECT 1 FROM "action_record" b
+      WHERE b."outcome" = 'success' AND b."app_called" AND b."request_id" = a."request_id"
+        AND b."project_slug" = a."project_slug" AND b."customer_id" = a."customer_id"
+        AND b."tool_name" = a."tool_name" AND b."created_at" >= a."created_at")
+  ORDER BY a."created_at"
+  ON CONFLICT DO NOTHING;
+UPDATE "action_record" a SET "claim_id" = c."id"
+  FROM "action_claim" c
+  WHERE a."claim_id" IS NULL AND a."app_called" AND NOT a."safe_to_repeat"
+    AND a."outcome" IN ('success','outcome_unknown') AND c."id" LIKE 'before-claims:%'
+    AND c."project_slug" = a."project_slug" AND c."customer_id" = a."customer_id"
+    AND c."tool_name" = a."tool_name"
+    AND (c."id" = 'before-claims:' || a."id"
+      OR (a."outcome" = 'outcome_unknown' AND (c."request_id" = a."request_id"
+        OR (c."status" = 'unknown' AND c."inputs_fingerprint" = a."inputs_fingerprint"))));
 ALTER TABLE "capability_record"
   -- How long the app documents that it remembers an Idempotency-Key. Null: not stated, so
   -- the platform never relies on it. There is deliberately no default length.
