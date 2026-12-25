@@ -180,12 +180,57 @@ UPDATE "action_record" a SET "claim_id" = c."id"
     AND (c."id" = 'before-claims:' || a."id"
       OR (a."outcome" = 'outcome_unknown' AND (c."request_id" = a."request_id"
         OR (c."status" = 'unknown' AND c."inputs_fingerprint" = a."inputs_fingerprint"))));
+--   An ID that was only told "already done" means that same action, or it would act next time.
+UPDATE "action_record" a SET "claim_id" = (
+    SELECT c."id" FROM "action_claim" c
+    WHERE c."project_slug" = a."project_slug" AND c."customer_id" = a."customer_id"
+      AND c."tool_name" = a."tool_name" AND c."status" = 'done'
+      AND c."inputs_fingerprint" = a."inputs_fingerprint"
+      AND c."inputs_fingerprint_key_id" = a."inputs_fingerprint_key_id"
+      AND c."first_sent_at" <= a."created_at"
+    ORDER BY c."first_sent_at" DESC LIMIT 1)
+  WHERE a."claim_id" IS NULL AND a."outcome" = 'repeat';
 ALTER TABLE "capability_record"
   -- How long the app documents that it remembers an Idempotency-Key. Null: not stated, so
   -- the platform never relies on it. There is deliberately no default length.
   ADD COLUMN IF NOT EXISTS "idempotency_window_seconds" integer,
   -- Only true when the app documents that a 503 means nothing was processed.
   ADD COLUMN IF NOT EXISTS "unavailable_means_not_processed" boolean NOT NULL DEFAULT false;
+
+-- What each request ID was first used for. When the table is new, every ID already used is
+-- carried over, earliest first, so an upgrade does not free them. Used means the attempt passed
+-- the five checks, whether or not it was sent: one that waited, or was given a saved answer, was
+-- answered under that ID. Claims are read too, because a crash leaves one and no action record.
+-- Raw inputs from before fingerprints were hashed are not copied; those IDs cannot be compared.
+DO $$ BEGIN
+  IF to_regclass('request_id') IS NULL THEN
+    CREATE TABLE "request_id" (
+      "project_slug" text NOT NULL,
+      "customer_id" text NOT NULL,
+      "request_id" text NOT NULL,
+      "tool_name" text NOT NULL,
+      "inputs_fingerprint" text NOT NULL,
+      "inputs_fingerprint_key_id" text NOT NULL,
+      "first_used_at" timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY ("project_slug","customer_id","request_id")
+    );
+    INSERT INTO "request_id"
+      SELECT DISTINCT ON (u."project_slug", u."customer_id", u."request_id") u.* FROM (
+        SELECT a."project_slug", a."customer_id", a."request_id", a."tool_name",
+          CASE WHEN a."inputs_fingerprint_key_id" IS NULL THEN 'none'
+            ELSE coalesce(a."inputs_fingerprint", 'none') END,
+          coalesce(a."inputs_fingerprint_key_id", 'none'), a."created_at" AS "used_at"
+        FROM "action_record" a
+        WHERE a."request_id" IS NOT NULL AND a."customer_id" IS NOT NULL
+          AND NOT (a."checks" @> '[{"passed": false}]')
+        UNION ALL
+        SELECT c."project_slug", c."customer_id", c."request_id", c."tool_name",
+          c."inputs_fingerprint", c."inputs_fingerprint_key_id", c."first_sent_at"
+        FROM "action_claim" c
+      ) u
+      ORDER BY u."project_slug", u."customer_id", u."request_id", u."used_at";
+  END IF;
+END $$;
 
 -- Slice 5 (publishing). Additive, same reason as above.
 ALTER TABLE "capability_record"

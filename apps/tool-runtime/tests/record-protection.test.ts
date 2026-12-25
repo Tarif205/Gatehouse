@@ -49,7 +49,8 @@ const rows = async () =>
 /** Every column of every row, as text, must be free of the marker in any form we can name. */
 async function expectNoText(...marks: string[]) {
   const found = await rt.sql`select row_to_json(a)::text as whole from action_record a
-    union all select row_to_json(c)::text from action_claim c`;
+    union all select row_to_json(c)::text from action_claim c
+    union all select row_to_json(i)::text from request_id i`;
   expect(found.length, "nothing was recorded, so this would prove nothing").toBeGreaterThan(0);
   for (const { whole } of found as unknown as { whole: string }[]) {
     for (const mark of marks) {

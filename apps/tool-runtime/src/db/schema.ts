@@ -5,7 +5,17 @@
  * (blueprint section 12, "Keeping developers' projects apart").
  */
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 
 /** One connected app. The MCP link is the main address + this slug. */
 export const projects = pgTable("project", {
@@ -181,6 +191,21 @@ export const actionClaims = pgTable("action_claim", {
   answerRecordId: text("answer_record_id"),
   replacedBy: text("replaced_by"),
 });
+
+/** What each request ID a client sent was first used for. See request-id.ts. */
+export const requestIds = pgTable(
+  "request_id",
+  {
+    projectSlug: text("project_slug").notNull(),
+    customerId: text("customer_id").notNull(),
+    requestId: text("request_id").notNull(),
+    toolName: text("tool_name").notNull(),
+    inputsFingerprint: text("inputs_fingerprint").notNull(),
+    inputsFingerprintKeyId: text("inputs_fingerprint_key_id").notNull(),
+    firstUsedAt: timestamp("first_used_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.projectSlug, t.customerId, t.requestId] })],
+);
 
 /**
  * Confirmations that have already been spent (slice 6).

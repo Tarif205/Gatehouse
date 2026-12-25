@@ -132,6 +132,7 @@ export async function seed(url = process.env.DATABASE_URL) {
   // have several versions, and leaving another version's rows behind blocks the delete
   // below with a foreign key error.
   await sql`DELETE FROM action_record WHERE project_slug = ${s.project.slug}`;
+  await sql`DELETE FROM request_id WHERE project_slug = ${s.project.slug}`;
   await sql`DELETE FROM action_claim WHERE project_slug = ${s.project.slug}`;
   await sql`
     DELETE FROM access_change

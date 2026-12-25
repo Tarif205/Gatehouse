@@ -1,6 +1,6 @@
 # HANDOVER — takeover packet
 
-**Updated: 26 Dec 2026, after an action that may have happened stopped being repeated (§16).**
+**Updated: 26 Dec 2026, after a reused request ID stopped being told "already done" (§17).**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -827,7 +827,8 @@ is recorded. New columns `inputs_fingerprint_key_id` and `result_key_id` name th
 ID is derived from its key, so the two cannot be mismatched.
 
 **Rotation is prepared for, not built.** Only the current key is loaded. After a change, a
-marked repeat is still recognised and does not act twice, but its answer is not shown. An
+marked repeat is still recognised and does not act twice, but its answer is not shown (*changed
+26 Dec, §17: after a change of the FINGERPRINT key a marked repeat is refused, not recognised*). An
 unmarked repeat is *not* matched across a fingerprint key change, so rotate at a quiet moment
 or load old keys by ID first. Pending confirmations are asked again.
 
@@ -896,9 +897,10 @@ attempt gets its action record only when the same customer next uses that tool.
 
 **Found, not fixed:** a request ID reused with *different* inputs, after the first succeeded, gets
 the first one's saved answer. Nothing acts twice, but the second request is not done, and the reply
-says it was. This was so before too. Read from the code, not reproduced.
+says it was. This was so before too. Read from the code, not reproduced. **Reproduced and fixed the
+same day: §17.**
 
-**Verified in test:** 218 tests pass (140 runtime, 76 worker, 2 dashboard), typecheck clean in all
+**Verified in test:** 218 tests pass, 221 with the upgrade tests below (140 runtime, 76 worker, 2 dashboard), typecheck clean in all
 four apps. 29 mutants, all red in the end. Two stayed green at first: removing the lock, because
 the race did not happen in that run, and treating unknown as not open, because the index stopped
 the send. Tests 1, 2 and 9b were strengthened or added for them.
@@ -915,3 +917,44 @@ for that customer, because nobody can compare it. Earlier 5xx answers were recor
 and are *not* turned into blocks. `tests/migration.test.ts` covers this in a schema of its own.
 5 mutants, all red once one test was strengthened. The architecture test, which bans the word
 "order" from the runtime, now ignores SQL's `ORDER BY` and nothing else.
+
+---
+
+## 17. A request ID names one request — 26 Dec 2026
+
+Branch `fix/request-id-reuse`. Failing tests first (`7234af1`). `main` holds §16.
+
+**What was wrong, reproduced on the real HelpDesk fixture:** a request ID used again with different
+inputs got the first request's answer and "already done", though the second was never done. After a
+*failure* the second one ran.
+
+**Now** (`request-id.ts`): the first attempt past the five checks takes the ID, in the `request_id`
+table. The primary key (app, customer, ID) decides between two sent at once.
+
+| Same customer, same ID | Result |
+|---|---|
+| Same tool and inputs | as before |
+| Different tool or inputs | refused: already used for a different request, use a new ID |
+| Fingerprint key changed since | refused: cannot tell whether it is the same |
+
+- This holds after a success, a failure or an unknown outcome, and while the first is in progress.
+  It covers reading tools too, since "different tool" cannot be known otherwise.
+- Another customer's ID is a different row: no effect, and nothing revealed.
+- An attempt stopped by the five checks, or still waiting for a yes, does not take the ID.
+- IDs the client did not send are not stored. IDs have no expiry, which belongs with **Retention**.
+- The upgrade carries over every ID already used, once, when the table is created. Used means the
+  attempt passed the five checks, sent or not. Claims are read too, for calls that crashed.
+
+**Verified in test:** 234 tests pass (156 runtime, 76 worker, 2 dashboard), typecheck clean in all
+four apps. 15 mutants, all red.
+
+**The upgrade, checked before merging** on rows written by three real versions: `40ae1b4` (raw
+inputs), `8f5d086` (hashed, no claims) and `9e9f438` (claims). The first version of it failed: IDs
+that had only waited or been given a saved answer, and IDs whose call crashed, were free again; and
+an ID told "already done" before claims existed could act again. All fixed, and in
+`migration.test.ts`. IDs from `40ae1b4` are all refused as "cannot tell", even with the same inputs,
+because only raw text was stored. On 26 Dec there were no action rows in any Gatehouse database, so
+nobody is affected, nor by old 5xx answers staying plain failures.
+
+**Proposed, not built:** recording crashed attempts without waiting for the customer to return, and a
+logged way for a developer to release a block. Awaiting the owner.

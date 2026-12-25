@@ -39,15 +39,30 @@ const create = async (title: string, requestId: string) => {
 };
 
 /** A send, written the way the version before claims wrote it. */
-async function oldRecord(title: string, requestId: string, outcome: "success" | "outcome_unknown") {
+async function oldRecord(
+  title: string,
+  requestId: string,
+  outcome: "success" | "outcome_unknown" | "repeat" | "refused",
+  passed = true,
+) {
   const loaded = await loadRecordProtection();
   if (!loaded.ok) throw new Error(loaded.reason);
   const scope = { projectSlug: "helpdesk", customerId: "alice", toolName: "create_ticket" };
   const id = randomUUID();
   const { protection } = loaded;
   const inputsFingerprint = protection.fingerprint(scope, { title });
+  const appCalled = outcome === "success" || outcome === "outcome_unknown";
   const result = outcome === "success" ? { id: 99, was: title } : null;
-  const row = { ...scope, id, versionId: null, checks: [], outcome, appCalled: true, requestId, result };
+  const row = {
+    ...scope,
+    id,
+    versionId: null,
+    checks: [{ check: "confirmation" as const, passed }],
+    outcome,
+    appCalled,
+    requestId,
+    result,
+  };
   await saveActionRecord(db, { ...row, inputsFingerprint, safeToRepeat: false }, protection);
   return id;
 }
@@ -116,6 +131,42 @@ it("1. earlier successes, and earlier unknown outcomes, are still never repeated
   expect(JSON.parse(await create("new", "R-new"))).toEqual({ id: 1 });
 });
 
+it("1b. an ID used before the upgrade still means that request, by the customer who used it", async () => {
+  await oldRecord("done", "R-done", "success");
+  await sql.unsafe(`drop table ${SCHEMA}.request_id`);
+  await push(url);
+  await push(url);
+  expect(await create("other", "R-done")).toMatch(/already used for a different request/);
+  expect(JSON.parse(await create("done", "R-done"))).toMatchObject({ result: { was: "done" } });
+  expect(sent).toBe(0);
+});
+
+it("1c. IDs that never reached the app, or crashed on the way, count as used too", async () => {
+  await oldRecord("a", "R-given-saved-answer", "repeat");
+  await oldRecord("b", "R-waited", "refused");
+  await oldRecord("c", "R-crashed", "outcome_unknown");
+  await push(url); // gives the last one its claim
+  await sql`delete from action_record where request_id = 'R-crashed'`; // a crash leaves only that
+  await oldRecord("d", "R-stopped-by-a-check", "refused", false);
+  await sql.unsafe(`drop table ${SCHEMA}.request_id`);
+  await push(url);
+  for (const id of ["R-given-saved-answer", "R-waited", "R-crashed"]) {
+    expect(await create("other", id), id).toMatch(/already used for a different request/);
+  }
+  expect(sent).toBe(0);
+  expect(JSON.parse(await create("other", "R-stopped-by-a-check"))).toEqual({ id: 1 });
+});
+
+it("1d. an ID that was told 'already done' before the upgrade does not act after it", async () => {
+  await oldRecord("a", "R-first", "success");
+  await oldRecord("a", "R-told", "repeat");
+  await push(url);
+  await sql`update action_claim set settled_at = now() - interval '1 day'`; // no window to help
+  expect(JSON.parse(await create("a", "R-told"))).toMatchObject({ alreadyDone: true, result: { id: 99 } });
+  expect(sent).toBe(0);
+  expect(JSON.parse(await create("a", "R-new"))).toEqual({ id: 1 });
+});
+
 it("2. a block that was cleared is not brought back by running the upgrade again", async () => {
   await oldRecord("lost", "R-1", "outcome_unknown");
   await oldRecord("lost", "R-2", "outcome_unknown");
@@ -129,7 +180,10 @@ it("3. rows from before fingerprints were hashed block too, and their text is no
   await oldRecord("x", "R-1", "outcome_unknown");
   await sql`update action_record set inputs_fingerprint = '{"title":"ZebraPrivateText"}',
     inputs_fingerprint_key_id = null`;
+  await sql.unsafe(`drop table ${SCHEMA}.request_id`);
   await push(url);
+  expect(JSON.stringify(await sql`select * from request_id`)).not.toContain("Zebra");
+  expect(await create("x", "R-1")).toMatch(/cannot tell whether this is the same/);
   const [claim] = await sql`select row_to_json(c)::text as whole from action_claim c`;
   expect(claim?.whole).not.toContain("Zebra");
   expect(await create("anything", "R-2")).toMatch(/never learned/); // nobody can compare them

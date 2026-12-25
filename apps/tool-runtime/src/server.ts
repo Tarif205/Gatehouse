@@ -23,7 +23,7 @@ import {
   McpServer,
 } from "@modelcontextprotocol/server";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
-import { REQUEST_ID_META_KEY, resolvePort, startListening } from "@packages/shared";
+import { type CheckOutcome, REQUEST_ID_META_KEY, resolvePort, startListening } from "@packages/shared";
 import { z } from "zod";
 import { type AppCallResult, appCallTimeoutMs, callApp, positive } from "./app-caller.js";
 import {
@@ -50,6 +50,7 @@ import {
   settlementFor,
   unresolvedMessage,
 } from "./repeat-guard.js";
+import { lookUpRequestId, type RequestIdCheck, requestIdRefusal, takeRequestId } from "./request-id.js";
 import { checkPass } from "./sign-in-check.js";
 import { isAllowedNow, loadLiveTools, loadLiveVersion, loadProject } from "./tool-loader.js";
 import { getAppKey } from "./vault.js";
@@ -163,7 +164,8 @@ export function createRuntime(deps = { db: makeDb().db }) {
           // Blueprint 13.1 layer 1: the agent app marks a repeat with the same id. When it
           // sends none we make one, so every action record still carries one - it just
           // cannot match a repeat the client never marked.
-          const requestId = readRequestId(ctx2) ?? randomUUID();
+          const sentRequestId = readRequestId(ctx2);
+          const requestId = sentRequestId ?? randomUUID();
 
           // Without both keys this attempt could not be recorded safely, and finding that out
           // after the app has acted is too late. So refuse now, like any other broken set-up.
@@ -206,6 +208,43 @@ export function createRuntime(deps = { db: makeDb().db }) {
             safeToRepeat: record.safeToRepeat,
           };
 
+          // An ID we made up has never been used, so there is nothing to look up or keep.
+          const idUse = sentRequestId && {
+            projectSlug: appSlug,
+            customerId,
+            requestId: sentRequestId,
+            toolName: record.toolName,
+            inputsFingerprint: fingerprint,
+            inputsFingerprintKeyId: protection.fingerprintKeyId,
+          };
+          const refuseRequestId = async (
+            why: Exclude<RequestIdCheck, "same_request">,
+            checks: CheckOutcome[],
+          ) => {
+            await saveActionRecord(
+              db,
+              {
+                projectSlug: appSlug,
+                customerId,
+                toolName: record.toolName,
+                versionId: version?.id ?? null,
+                checks,
+                outcome: "refused",
+                detail:
+                  why === "different_request"
+                    ? "that request id was already used for a different request"
+                    : "that request id was used under another fingerprint key, so it cannot be compared",
+                appCalled: false,
+                ...record4,
+              },
+              protection,
+            );
+            return {
+              isError: true,
+              content: [{ type: "text" as const, text: requestIdRefusal(why, project?.name ?? "the app") }],
+            };
+          };
+
           // Reading what the client sent is cheap and tells nobody anything, so it happens
           // before the checks. ASKING the person must not: a question would confirm the
           // tool exists and the inputs are valid to someone who may not be allowed at all.
@@ -240,6 +279,12 @@ export function createRuntime(deps = { db: makeDb().db }) {
           });
 
           if (!checked.ok) {
+            // Allowed, and only waiting for a yes: do not ask a person to confirm something
+            // that will be refused whatever they answer.
+            if (idUse && checked.checks.find((c) => !c.passed)?.check === "confirmation") {
+              const id = await lookUpRequestId(db, idUse);
+              if (id !== "same_request") return await refuseRequestId(id, checked.checks);
+            }
             await saveActionRecord(
               db,
               {
@@ -295,6 +340,12 @@ export function createRuntime(deps = { db: makeDb().db }) {
               }) as never;
             }
             return { isError: true, content: [{ type: "text" as const, text: checked.refusal }] };
+          }
+
+          // From here on this ID means this request, whatever becomes of it.
+          if (idUse) {
+            const id = await takeRequestId(db, idUse);
+            if (id !== "same_request") return await refuseRequestId(id, checked.checks);
           }
 
           // Confirmed. Spend it, so the same yes cannot be used a second time.
