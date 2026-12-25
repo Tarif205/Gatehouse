@@ -169,6 +169,18 @@ describe("slice 4 - a repeat does not act twice", () => {
     expect((await hd.tickets()) as unknown[]).toHaveLength(1); // still one
   });
 
+  it("6b. OURS: a retry with a DIFFERENT request id is refused after an unknown outcome too", async () => {
+    await hd.hang(true);
+    await create({ title: "Unknown", description: "x" }, "R-41");
+    await hd.hang(false);
+    await hd.clearLog();
+
+    const again = await create({ title: "Unknown", description: "x" }, "R-42");
+    expect((await hd.tickets()) as unknown[]).toHaveLength(1);
+    expect(await hd.requests()).toHaveLength(0);
+    expect(isError(again.payload)).toBe(true);
+  });
+
   it("7. OURS+APP'S (layer 3): where the app dedupes, the repeat IS sent and still makes one ticket", async () => {
     await rt.sql`
       update capability_record set app_honours_request_id = true where tool_name = 'create_ticket'`;
