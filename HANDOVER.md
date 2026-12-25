@@ -942,10 +942,19 @@ table. The primary key (app, customer, ID) decides between two sent at once.
 - Another customer's ID is a different row: no effect, and nothing revealed.
 - An attempt stopped by the five checks, or still waiting for a yes, does not take the ID.
 - IDs the client did not send are not stored. IDs have no expiry, which belongs with **Retention**.
-- The upgrade carries over IDs whose calls reached the app, once, when the table is created.
+- The upgrade carries over every ID already used, once, when the table is created. Used means the
+  attempt passed the five checks, sent or not. Claims are read too, for calls that crashed.
 
-**Verified in test:** 232 tests pass (154 runtime, 76 worker, 2 dashboard), typecheck clean in all
-four apps. 11 mutants, all red.
+**Verified in test:** 234 tests pass (156 runtime, 76 worker, 2 dashboard), typecheck clean in all
+four apps. 15 mutants, all red.
+
+**The upgrade, checked before merging** on rows written by three real versions: `40ae1b4` (raw
+inputs), `8f5d086` (hashed, no claims) and `9e9f438` (claims). The first version of it failed: IDs
+that had only waited or been given a saved answer, and IDs whose call crashed, were free again; and
+an ID told "already done" before claims existed could act again. All fixed, and in
+`migration.test.ts`. IDs from `40ae1b4` are all refused as "cannot tell", even with the same inputs,
+because only raw text was stored. On 26 Dec there were no action rows in any Gatehouse database, so
+nobody is affected, nor by old 5xx answers staying plain failures.
 
 **Proposed, not built:** recording crashed attempts without waiting for the customer to return, and a
 logged way for a developer to release a block. Awaiting the owner.
