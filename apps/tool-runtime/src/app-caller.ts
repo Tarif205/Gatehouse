@@ -14,9 +14,21 @@ import { mintIdentityToken } from "./identity-token.js";
 import type { LiveTool, Project } from "./tool-loader.js";
 
 /** How long we wait for the app. Read per call so a test can shorten it. */
-function appCallTimeoutMs(): number {
-  const raw = Number(process.env.APP_CALL_TIMEOUT_MS);
-  return Number.isFinite(raw) && raw > 0 ? raw : 10_000;
+export function appCallTimeoutMs(): number {
+  return positive(process.env.APP_CALL_TIMEOUT_MS, 10_000);
+}
+
+/**
+ * How much longer we keep listening after telling the customer we do not know. An answer
+ * that arrives in this time settles the question without anybody having to check.
+ */
+function lateAnswerWaitMs(): number {
+  return positive(process.env.LATE_ANSWER_WAIT_MS, 60_000);
+}
+
+export function positive(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
 export type AppCallResult =
@@ -27,7 +39,7 @@ export type AppCallResult =
    * The request WAS sent and no answer came back. Not the same as unavailable: the action
    * may well have happened, so it must never be quietly retried (blueprint 13.1).
    */
-  | { kind: "outcome_unknown"; detail: string }
+  | { kind: "outcome_unknown"; detail: string; late?: Promise<AppCallResult> }
   /** Identity could not be produced. The app was NOT called. */
   | { kind: "identity_unavailable"; detail: string };
 
@@ -102,8 +114,8 @@ export async function callApp(args: {
   customerToken?: string;
   /** Already resolved and allowed by check 2 - this function never resolves it itself. */
   identity: IdentityMechanism;
-  /** Sent on as `Idempotency-Key` so an app with its own duplicate rules can apply them. */
-  requestId?: string;
+  /** Ours, one per action: the same on every re-send of it, and never the client's own ID. */
+  idempotencyKey: string;
   inputs: Record<string, unknown>;
 }): Promise<AppCallResult> {
   const { project, record, appKey, customerId, identity, inputs } = args;
@@ -114,7 +126,7 @@ export async function callApp(args: {
   };
   // Blueprint 13.1 layer 3. Sent whether or not the app honours it; the record says
   // whether we may RELY on it, and only that decides whether a re-send is safe.
-  if (args.requestId) headers["idempotency-key"] = args.requestId;
+  headers["idempotency-key"] = args.idempotencyKey;
   const applied = await applyIdentity(headers, identity, customerId, args.customerToken).catch(
     (err: unknown) => ({ ok: false as const, detail: String((err as Error)?.message ?? err) }),
   );
@@ -124,31 +136,49 @@ export async function callApp(args: {
   }
 
   const hasBody = record.apiMethod !== "GET" && record.apiMethod !== "DELETE";
-  const url = new URL(record.apiPath, project.apiBaseUrl);
+  let url: URL;
+  try {
+    url = new URL(record.apiPath, project.apiBaseUrl);
+  } catch {
+    return { kind: "unavailable", detail: "the app's address is not a valid URL" };
+  }
   if (!hasBody) for (const [k, v] of Object.entries(inputs)) url.searchParams.set(k, String(v));
 
+  // One limit for the whole answer, not one per chunk, and the request outlives it: giving up
+  // on the customer's behalf is not the same as no longer wanting to know.
+  const limit = appCallTimeoutMs();
+  const answer = send(url, record, headers, hasBody ? JSON.stringify(inputs) : undefined, limit);
+  let timer: NodeJS.Timeout | undefined;
+  const gaveUp = new Promise<AppCallResult>((done) => {
+    timer = setTimeout(
+      () => done({ kind: "outcome_unknown", detail: `no answer within ${limit} ms`, late: answer }),
+      limit,
+    );
+  });
+  const first = await Promise.race([answer, gaveUp]);
+  clearTimeout(timer);
+  return first;
+}
+
+/** Never rejects: every way this can end is an AppCallResult. */
+async function send(
+  url: URL,
+  record: LiveTool,
+  headers: Record<string, string>,
+  body: string | undefined,
+  limit: number,
+): Promise<AppCallResult> {
   try {
     const res = await request(url, {
       method: record.apiMethod,
       headers,
-      body: hasBody ? JSON.stringify(inputs) : undefined,
-      headersTimeout: appCallTimeoutMs(),
-      bodyTimeout: appCallTimeoutMs(),
+      body,
+      headersTimeout: 0, // the signal below is the limit
+      bodyTimeout: 0,
+      signal: AbortSignal.timeout(limit + lateAnswerWaitMs()),
     });
     const text = await res.body.text();
-    let body: unknown = null;
-    try {
-      if (text) body = JSON.parse(text);
-    } catch {
-      // The parser's own message quotes the answer, and `detail` is stored in the action
-      // record, so say what went wrong without it. The request WAS sent, so the outcome is
-      // unknown, exactly as before.
-      return { kind: "outcome_unknown", detail: `status ${res.statusCode} | the answer was not JSON` };
-    }
-    if (res.statusCode >= 200 && res.statusCode < 300) {
-      return { kind: "success", status: res.statusCode, body };
-    }
-    return { kind: "app_error", status: res.statusCode, body };
+    return readAnswer(record, res.statusCode, text);
   } catch (err) {
     // undici wraps connection errors and often leaves message empty; keep code and cause.
     const e = err as { message?: string; code?: string; cause?: unknown };
@@ -156,4 +186,31 @@ export async function callApp(args: {
     const detail = parts.join(" | ") || String(err);
     return { kind: wasRequestSent(e) ? "outcome_unknown" : "unavailable", detail };
   }
+}
+
+/**
+ * What an answer proves. A 2xx proves it happened and a 4xx proves it did not. A 5xx proves
+ * neither: an app can save and then fail, and a gateway answers for an app it lost. Nor does
+ * a redirect, which is how some apps answer a form that worked.
+ */
+function readAnswer(record: LiveTool, status: number, text: string): AppCallResult {
+  const saidNo = status >= 400 && status < 500;
+  const succeeded = status >= 200 && status < 300;
+  const documentedNo = status === 503 && record.unavailableMeansNotProcessed;
+  if (!succeeded && !saidNo && !documentedNo && !record.safeToRepeat) {
+    return { kind: "outcome_unknown", detail: `status ${status}, which does not say whether it happened` };
+  }
+
+  let body: unknown = null;
+  try {
+    if (text) body = JSON.parse(text);
+  } catch {
+    // The parser's own message quotes the answer, and `detail` is stored in the action
+    // record, so say what went wrong without it.
+    if (succeeded) {
+      return { kind: "outcome_unknown", detail: `status ${status} | the answer was not JSON` };
+    }
+    return { kind: "app_error", status, body: { error: `the app refused with status ${status}` } };
+  }
+  return { kind: succeeded ? "success" : "app_error", status, body };
 }

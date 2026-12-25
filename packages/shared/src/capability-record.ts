@@ -123,8 +123,21 @@ export const capabilityRecordSchema = z.object({
    * (blueprint 13.1, layer 3). This is the ONLY thing that makes it safe to re-send a
    * request whose outcome we never learned: if the app dedupes, re-sending cannot double
    * the effect. When it is false an unknown outcome is reported, never guessed at.
+   *
+   * On its own it is not enough: `idempotencyWindowSeconds` must be stated too.
    */
   appHonoursRequestId: z.boolean().default(false),
+  /**
+   * How long the app DOCUMENTS that it remembers an Idempotency-Key, counted from the first
+   * send. There is no default: apps forget keys, and a re-send after that acts twice. When
+   * it is not stated, a person decides.
+   */
+  idempotencyWindowSeconds: z.number().int().positive().nullable().default(null),
+  /**
+   * Every 5xx is treated as "it may have happened". Set this only when the app documents
+   * that its 503 means nothing was processed. It affects 503 and nothing else.
+   */
+  unavailableMeansNotProcessed: z.boolean().default(false),
 
   status: z.enum(["draft", "approved"]),
 });

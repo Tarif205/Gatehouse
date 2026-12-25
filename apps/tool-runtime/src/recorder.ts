@@ -14,8 +14,11 @@ import { actionRecords } from "./db/schema.js";
 import type { RecordProtection } from "./record-protection.js";
 
 export async function saveActionRecord(
-  db: Db,
+  /** A transaction works too, so a record can be saved together with the claim it settles. */
+  db: Pick<Db, "insert">,
   r: {
+    /** Only when the caller has to know the ID first. */
+    id?: string;
     projectSlug: string;
     customerId: string | null;
     toolName: string;
@@ -27,14 +30,18 @@ export async function saveActionRecord(
     /** Slice 4: the request ID this attempt carried, and what was answered. */
     requestId?: string | null;
     inputsFingerprint?: string | null;
+    /** Only for a fingerprint made earlier, perhaps under a key that has since changed. */
+    inputsFingerprintKeyId?: string;
     safeToRepeat?: boolean;
+    /** The action this attempt was about, when it is known to be the same one. */
+    claimId?: string | null;
     /** The app's answer in the clear. It is encrypted below and never stored like this. */
     result?: unknown;
   },
   /** Null only when the keys are missing, and then the call was refused with nothing to save. */
   protection: RecordProtection | null,
 ): Promise<void> {
-  const id = randomUUID();
+  const id = r.id ?? randomUUID();
   const sealed =
     protection && r.result !== null && r.result !== undefined
       ? protection.seal(
@@ -48,7 +55,9 @@ export async function saveActionRecord(
     detail: r.detail ?? null,
     requestId: r.requestId ?? null,
     inputsFingerprint: r.inputsFingerprint ?? null,
-    inputsFingerprintKeyId: r.inputsFingerprint ? (protection?.fingerprintKeyId ?? null) : null,
+    inputsFingerprintKeyId: r.inputsFingerprint
+      ? (r.inputsFingerprintKeyId ?? protection?.fingerprintKeyId ?? null)
+      : null,
     safeToRepeat: r.safeToRepeat ?? true,
     result: sealed,
     resultKeyId: sealed ? (protection?.answerKeyId ?? null) : null,

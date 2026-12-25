@@ -4,6 +4,7 @@
  * Every table carries its project, so one developer's data never mixes with another's
  * (blueprint section 12, "Keeping developers' projects apart").
  */
+import { sql } from "drizzle-orm";
 import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 /** One connected app. The MCP link is the main address + this slug. */
@@ -62,6 +63,10 @@ export const capabilityRecords = pgTable(
     repeatWindowSeconds: integer("repeat_window_seconds").notNull().default(60),
     /** Slice 4 (F1 layer 3): whether the app dedupes on the request ID we send. */
     appHonoursRequestId: boolean("app_honours_request_id").notNull().default(false),
+    /** How long the app documents that it remembers an Idempotency-Key. Null: not stated. */
+    idempotencyWindowSeconds: integer("idempotency_window_seconds"),
+    /** The app documents that a 503 means nothing was processed. */
+    unavailableMeansNotProcessed: boolean("unavailable_means_not_processed").notNull().default(false),
     status: text("status", { enum: ["draft", "approved"] }).notNull(),
     /** Slice 5: whether the developer must still confirm this tool's access (8.8). */
     accessReview: text("access_review", { enum: ["not_required", "pending", "confirmed"] })
@@ -133,7 +138,48 @@ export const actionRecords = pgTable("action_record", {
   /** The app's answer, ENCRYPTED. The ID says which key opens it. */
   result: jsonb("result"),
   resultKeyId: text("result_key_id"),
+  /** Which action this attempt was about (`actionClaims`). */
+  claimId: text("claim_id"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/**
+ * One ACTION, claimed before the app is called (blueprint 13.1). See repeat-guard.ts.
+ *
+ *   in_progress       sent, or about to be
+ *   unknown           sent, and we never learned what happened. Never expires.
+ *   done              the app said yes
+ *   failed            the app said no, so nothing happened
+ *   released          it never left us, so nothing happened
+ *   already_happened  a person checked the app and said it had
+ *   run_again         a person chose to run it again; `replacedBy` is that action
+ */
+export const actionClaims = pgTable("action_claim", {
+  id: text("id").primaryKey(),
+  projectSlug: text("project_slug").notNull(),
+  customerId: text("customer_id").notNull(),
+  toolName: text("tool_name").notNull(),
+  versionId: text("version_id"),
+  /** The five checks as they passed, so a crashed attempt can still be recorded properly. */
+  checks: jsonb("checks").notNull(),
+  requestId: text("request_id").notNull(),
+  inputsFingerprint: text("inputs_fingerprint").notNull(),
+  inputsFingerprintKeyId: text("inputs_fingerprint_key_id").notNull(),
+  /** Ours, one per action, and the same on every re-send of it. Never the client's own ID. */
+  idempotencyKey: text("idempotency_key").notNull(),
+  status: text("status", {
+    enum: ["in_progress", "unknown", "done", "failed", "released", "already_happened", "run_again"],
+  }).notNull(),
+  /** Goes up on each re-send, so an answer to an older send cannot settle a newer one. */
+  attempt: integer("attempt").notNull().default(1),
+  firstSentAt: timestamp("first_sent_at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  /** After this, "in progress" means whoever was sending it has gone. */
+  deadlineAt: timestamp("deadline_at", { withTimezone: true }).notNull(),
+  settledAt: timestamp("settled_at", { withTimezone: true }),
+  settledBy: text("settled_by", { enum: ["app", "customer"] }),
+  /** The action record that holds the app's encrypted answer. */
+  answerRecordId: text("answer_record_id"),
+  replacedBy: text("replaced_by"),
 });
 
 /**

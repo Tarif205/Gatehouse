@@ -31,7 +31,9 @@ describe("the runtime is service-agnostic", () => {
       const code = readFileSync(file, "utf8")
         .toLowerCase()
         .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/\/\/.*$/gm, "");
+        .replace(/\/\/.*$/gm, "")
+        // SQL's sorting clause, and only that phrase: "order" on its own is still caught.
+        .replace(/\border by\b/g, "");
       // Whole words only, so "recorder" is not an "order" and "supported" is not "support".
       // Splitting on non-letters means create_ticket still yields the token "ticket".
       const tokens = new Set(code.split(/[^a-z]+/));

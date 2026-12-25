@@ -5,156 +5,404 @@
  * really did keep it; the answer was lost on the way back, so the agent app asks again and
  * Alice ends up with two tickets. For "cancel order" the same mistake refunds twice.
  *
- * The blueprint closes it in three layers, and all three are here:
+ * The rule: NEVER repeat an action that may already have happened. To follow it we have to
+ * know that something was sent even if we died before the answer, so every action is CLAIMED
+ * in the database before the app is called, and the claim is settled afterwards:
  *
- *   1  Request ID      - the agent app marks a repeat with the same id, and we return the
- *                        answer we saved the first time.
- *   2  Repeat window   - when it does NOT mark it, an identical call from the same
- *                        customer to the same tool within a short window counts as a
- *                        likely repeat. Only for tools that are not safe to repeat.
- *   3  The app's rules - we pass the request ID on as `Idempotency-Key`, so an app with
- *                        its own duplicate rules can apply them.
+ *   the app answered yes or no  -> done, or failed
+ *   it never left us            -> released
+ *   anything else               -> unknown, which blocks the same action until an answer or
+ *                                  a PERSON settles it. There is no time limit on that.
  *
- * The rule underneath all of it: NEVER blindly repeat an action that may already have
- * happened. When we cannot tell, we say we cannot tell.
+ * Repeats are recognised three ways, because each covers a case the others do not:
+ *
+ *   1  Request ID      - the agent app marks a repeat with the same id.
+ *   2  Repeat window   - it does not, but an identical call follows within a short window.
+ *   3  The app's rules - where the app documents how long it remembers an Idempotency-Key,
+ *                        an unknown action is re-sent with its ORIGINAL key inside that time.
+ *
+ * Every decision for one customer and one tool is made under one database lock, so two
+ * requests can never both conclude that nothing was sent. The unique index on open claims
+ * says the same thing again, in case a later change to this file gets it wrong.
  *
  * Nothing here knows what a ticket is. It compares ids, fingerprints and timestamps.
  */
-import { and, desc, eq, gte, isNotNull } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import type { CheckOutcome } from "@packages/shared";
+import { and, desc, eq, getTableColumns, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
+import type { EarlierChoice } from "./confirmation.js";
 import type { Db } from "./db/client.js";
-import { actionRecords } from "./db/schema.js";
+import { actionClaims, actionRecords } from "./db/schema.js";
+import type { RecordProtection } from "./record-protection.js";
+import { type ActionOutcome, saveActionRecord } from "./recorder.js";
 import type { LiveTool } from "./tool-loader.js";
 
-/** An earlier attempt that decides what happens to this one. */
-export type EarlierAttempt = {
-  id: string;
-  projectSlug: string;
-  customerId: string | null;
-  toolName: string;
-  outcome: string;
-  /** Encrypted. Only record-protection.ts can open it. */
-  result: unknown;
-  resultKeyId: string | null;
-  requestId: string | null;
-  createdAt: Date;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type Scope = { projectSlug: string; customerId: string; toolName: string };
+
+/** Added to the answer limit before a silent claim counts as abandoned. */
+const DEADLINE_MARGIN_MS = 2_000;
+
+const claimColumns = {
+  ...getTableColumns(actionClaims),
+  // The database's clock, so instances with different clocks agree.
+  ageSeconds: sql<number>`extract(epoch from clock_timestamp() - ${actionClaims.firstSentAt})`.mapWith(
+    Number,
+  ),
 };
+export type Claim = typeof actionClaims.$inferSelect & { ageSeconds: number };
+export type SavedAnswer = typeof actionRecords.$inferSelect;
+
+/** What the caller needs in order to send, and to settle afterwards. */
+export type HeldClaim = Scope & { id: string; attempt: number; idempotencyKey: string; requestId: string };
 
 export type RepeatDecision =
-  /** Nothing matching; go ahead and call the app. */
-  | { kind: "proceed" }
-  /** We already have the answer. Return it; do not call the app. */
-  | { kind: "return_saved"; earlier: EarlierAttempt; because: "request_id" | "repeat_window" }
-  /** It was sent once and we never learned the outcome, and the app cannot dedupe. */
-  | { kind: "unresolved"; earlier: EarlierAttempt }
-  /** Sent once, outcome unknown, but the app dedupes on the request ID: safe to re-send. */
-  | { kind: "resend_to_app"; earlier: EarlierAttempt };
+  /** Claimed. Call the app, then settle the claim. */
+  | { kind: "send"; claim: HeldClaim; because: "new" | "resend" | "run_again" }
+  /** It was done. `answer` is missing only if its record has been removed. */
+  | { kind: "already_done"; claimId: string; because: string; answer: SavedAnswer | undefined }
+  /** A person said it had happened, so there is no answer to give back. */
+  | { kind: "already_happened"; claimId: string }
+  | { kind: "in_progress"; claimId: string }
+  /** Nobody knows, and only a person may say what to do. */
+  | { kind: "ask"; earlier: { id: string; firstSentAt: Date; sameInputs: boolean }[] }
+  /** "Run it again" was already used. */
+  | { kind: "decision_used" };
 
-async function findByRequestId(
-  db: Db,
-  a: { projectSlug: string; customerId: string; toolName: string; requestId: string },
-): Promise<EarlierAttempt | undefined> {
-  const rows = await db
-    .select()
-    .from(actionRecords)
-    .where(
-      and(
-        eq(actionRecords.projectSlug, a.projectSlug),
-        eq(actionRecords.customerId, a.customerId),
-        eq(actionRecords.toolName, a.toolName),
-        eq(actionRecords.requestId, a.requestId),
-        eq(actionRecords.appCalled, true),
-      ),
-    )
-    .orderBy(desc(actionRecords.createdAt))
-    .limit(1);
-  return rows[0] as EarlierAttempt | undefined;
-}
+const inScope = (s: Scope) =>
+  and(
+    eq(actionClaims.projectSlug, s.projectSlug),
+    eq(actionClaims.customerId, s.customerId),
+    eq(actionClaims.toolName, s.toolName),
+  );
+const isOpen = inArray(actionClaims.status, ["in_progress", "unknown"]);
 
-async function findInWindow(
-  db: Db,
-  a: {
-    projectSlug: string;
-    customerId: string;
-    toolName: string;
-    fingerprint: string;
-    windowSeconds: number;
-  },
-): Promise<EarlierAttempt | undefined> {
-  const since = new Date(Date.now() - a.windowSeconds * 1000);
-  const rows = await db
-    .select()
-    .from(actionRecords)
-    .where(
-      and(
-        eq(actionRecords.projectSlug, a.projectSlug),
-        eq(actionRecords.customerId, a.customerId),
-        eq(actionRecords.toolName, a.toolName),
-        eq(actionRecords.inputsFingerprint, a.fingerprint),
-        eq(actionRecords.appCalled, true),
-        isNotNull(actionRecords.result),
-        gte(actionRecords.createdAt, since),
-      ),
-    )
-    .orderBy(desc(actionRecords.createdAt))
-    .limit(1);
-  return rows[0] as EarlierAttempt | undefined;
+/** One at a time per customer and tool. Released when the transaction ends. */
+async function lock(tx: Tx, s: Scope) {
+  const name = JSON.stringify(["gatehouse.action", s.projectSlug, s.customerId, s.toolName]);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${name}, 0))`);
 }
 
 /**
- * Decides what to do with this attempt, BEFORE the app is called.
- *
- * Reading tools are left alone: asking twice for your own tickets is not a problem, and
- * silently returning a stale answer would be one.
+ * Decides what to do with this attempt BEFORE the app is called, and claims it if the answer
+ * is to send. Only for tools that are not safe to repeat.
  */
-export async function checkForRepeat(
+export async function beginAction(
   db: Db,
-  a: {
+  a: Scope & {
     record: LiveTool;
-    projectSlug: string;
-    customerId: string;
+    versionId: string | null;
+    checks: CheckOutcome[];
     requestId: string;
     fingerprint: string;
+    fingerprintKeyId: string;
+    answerLimitMs: number;
+    decision?: { claimIds: string[]; choice: EarlierChoice };
+    /** The claim this request has been waiting for, so it gets that one's answer. */
+    waitedFor?: string;
   },
 ): Promise<RepeatDecision> {
-  if (a.record.safeToRepeat) return { kind: "proceed" };
+  const scope: Scope = { projectSlug: a.projectSlug, customerId: a.customerId, toolName: a.toolName };
+  const deadline = sql`clock_timestamp() + ${a.answerLimitMs + DEADLINE_MARGIN_MS} * interval '1 millisecond'`;
 
-  // Layer 1: the agent app marked this as the same request.
-  const sameId = await findByRequestId(db, {
-    projectSlug: a.projectSlug,
-    customerId: a.customerId,
-    toolName: a.record.toolName,
-    requestId: a.requestId,
+  return await db.transaction(async (tx) => {
+    await lock(tx, scope);
+    await markAbandoned(tx, scope);
+
+    const byId = async (id: string): Promise<Claim | undefined> =>
+      (
+        await tx
+          .select(claimColumns)
+          .from(actionClaims)
+          .where(and(inScope(scope), eq(actionClaims.id, id)))
+      )[0];
+
+    /** Where an action ended up, through any "run it again". */
+    const follow = async (from: Claim): Promise<Claim> => {
+      let at = from;
+      while (at.status === "run_again" && at.replacedBy) {
+        const next = await byId(at.replacedBy);
+        if (!next) break;
+        at = next;
+      }
+      return at;
+    };
+
+    const ifItHappened = async (
+      claim: Claim | undefined,
+      because: string,
+    ): Promise<RepeatDecision | undefined> => {
+      if (claim?.status === "already_happened") return { kind: "already_happened", claimId: claim.id };
+      if (claim?.status !== "done") return undefined;
+      const [answer] = claim.answerRecordId
+        ? await tx.select().from(actionRecords).where(eq(actionRecords.id, claim.answerRecordId))
+        : [];
+      return { kind: "already_done", claimId: claim.id, because, answer };
+    };
+
+    const claimNew = async (because: "new" | "run_again"): Promise<RepeatDecision> => {
+      const held = { ...scope, id: randomUUID(), attempt: 1, idempotencyKey: randomUUID() };
+      await tx.insert(actionClaims).values({
+        ...held,
+        versionId: a.versionId,
+        checks: a.checks,
+        requestId: a.requestId,
+        inputsFingerprint: a.fingerprint,
+        inputsFingerprintKeyId: a.fingerprintKeyId,
+        status: "in_progress",
+        deadlineAt: deadline,
+      });
+      return { kind: "send", claim: { ...held, requestId: a.requestId }, because };
+    };
+
+    // Everything open that is, or might be, this same action. A claim made under another
+    // fingerprint key cannot be compared, so it counts: letting it through would make the
+    // block expire on the day the key changes.
+    const blocking: Claim[] = await tx
+      .select(claimColumns)
+      .from(actionClaims)
+      .where(
+        and(
+          inScope(scope),
+          isOpen,
+          or(
+            eq(actionClaims.inputsFingerprint, a.fingerprint),
+            ne(actionClaims.inputsFingerprintKeyId, a.fingerprintKeyId),
+            eq(actionClaims.requestId, a.requestId),
+          ),
+        ),
+      )
+      .orderBy(actionClaims.firstSentAt);
+    const ask = (): RepeatDecision => ({
+      kind: "ask",
+      earlier: blocking.map((c) => ({
+        id: c.id,
+        firstSentAt: c.firstSentAt,
+        sameInputs: c.inputsFingerprint === a.fingerprint,
+      })),
+    });
+    const busy = blocking.find((c) => c.status === "in_progress");
+
+    if (a.decision) {
+      const { claimIds, choice } = a.decision;
+      const chosen = claimIds.length
+        ? await tx
+            .select(claimColumns)
+            .from(actionClaims)
+            .where(and(inScope(scope), inArray(actionClaims.id, claimIds)))
+        : [];
+      // Something settled one of them first: another person, or a late answer. This decision
+      // is spent. It may report how that went, but it can never start anything.
+      const settled = chosen.find((c) => c.status !== "unknown");
+      if (settled || chosen.length === 0) {
+        const end = settled && (await follow(settled));
+        const happened = await ifItHappened(end, "an earlier decision");
+        if (happened) return happened;
+        if (end?.status === "in_progress") return { kind: "in_progress", claimId: end.id };
+        return blocking.length > 0 && !busy ? ask() : { kind: "decision_used" };
+      }
+      if (busy) return { kind: "in_progress", claimId: busy.id };
+      // The person was asked about these claims and no others.
+      if (blocking.some((c) => !claimIds.includes(c.id))) return ask();
+
+      const settle = { status: choice, settledAt: sql`clock_timestamp()`, settledBy: "customer" as const };
+      const mine = and(inScope(scope), inArray(actionClaims.id, claimIds));
+      await tx.update(actionClaims).set(settle).where(mine);
+      if (choice === "already_happened") return { kind: "already_happened", claimId: chosen[0]!.id };
+      const next = await claimNew("run_again");
+      if (next.kind === "send") await tx.update(actionClaims).set({ replacedBy: next.claim.id }).where(mine);
+      return next;
+    }
+
+    if (a.waitedFor) {
+      const ended = await byId(a.waitedFor);
+      const happened = await ifItHappened(ended && (await follow(ended)), "waiting for it");
+      if (happened) return happened;
+    }
+
+    // Layer 1: the agent app marked this as the same request.
+    const [marked] = await tx
+      .select(claimColumns)
+      .from(actionClaims)
+      .where(
+        and(
+          inScope(scope),
+          or(
+            eq(actionClaims.requestId, a.requestId),
+            // An id that was only ever answered on another request's behalf - it waited, or
+            // re-sent, or was told "already done" - still means that same action.
+            inArray(
+              actionClaims.id,
+              tx
+                .select({ id: actionRecords.claimId })
+                .from(actionRecords)
+                .where(
+                  and(
+                    eq(actionRecords.projectSlug, a.projectSlug),
+                    eq(actionRecords.customerId, a.customerId),
+                    eq(actionRecords.toolName, a.toolName),
+                    eq(actionRecords.requestId, a.requestId),
+                    isNotNull(actionRecords.claimId),
+                  ),
+                ) as never,
+            ),
+          ),
+        ),
+      )
+      .orderBy(desc(actionClaims.firstSentAt))
+      .limit(1);
+    const markedDone = await ifItHappened(marked && (await follow(marked)), "request_id");
+    if (markedDone) return markedDone;
+
+    if (busy) return { kind: "in_progress", claimId: busy.id };
+
+    if (blocking.length > 0) {
+      // Layer 3. Only for exactly this action, and only while the app is documented to
+      // remember the key - including when the answer to this re-send would arrive.
+      const only = blocking.length === 1 ? blocking[0] : undefined;
+      const remembers = a.record.appHonoursRequestId ? a.record.idempotencyWindowSeconds : null;
+      if (
+        only &&
+        remembers !== null &&
+        only.inputsFingerprint === a.fingerprint &&
+        only.ageSeconds + a.answerLimitMs / 1000 < remembers
+      ) {
+        const attempt = only.attempt + 1;
+        await tx
+          .update(actionClaims)
+          .set({ status: "in_progress", attempt, deadlineAt: deadline })
+          .where(eq(actionClaims.id, only.id));
+        const { id, idempotencyKey, requestId } = only;
+        return {
+          kind: "send",
+          claim: { ...scope, id, attempt, idempotencyKey, requestId },
+          because: "resend",
+        };
+      }
+      return ask();
+    }
+
+    // Layer 2: nobody marked it, but this looks like the same call a moment ago.
+    if (a.record.repeatWindowSeconds > 0) {
+      const [recent] = await tx
+        .select(claimColumns)
+        .from(actionClaims)
+        .where(
+          and(
+            inScope(scope),
+            eq(actionClaims.inputsFingerprint, a.fingerprint),
+            inArray(actionClaims.status, ["done", "already_happened"]),
+            sql`${actionClaims.settledAt} >= clock_timestamp() - ${a.record.repeatWindowSeconds} * interval '1 second'`,
+          ),
+        )
+        .orderBy(desc(actionClaims.settledAt))
+        .limit(1);
+      const happened = await ifItHappened(recent, "repeat_window");
+      if (happened) return happened;
+    }
+
+    return await claimNew("new");
   });
-  if (sameId) return decideFrom(sameId, a.record, "request_id");
-
-  // Layer 2: it did not, but this looks like the same call a moment ago.
-  const inWindow =
-    a.record.repeatWindowSeconds > 0
-      ? await findInWindow(db, {
-          projectSlug: a.projectSlug,
-          customerId: a.customerId,
-          toolName: a.record.toolName,
-          fingerprint: a.fingerprint,
-          windowSeconds: a.record.repeatWindowSeconds,
-        })
-      : undefined;
-  if (inWindow) return decideFrom(inWindow, a.record, "repeat_window");
-
-  return { kind: "proceed" };
 }
 
-function decideFrom(
-  earlier: EarlierAttempt,
-  record: LiveTool,
-  because: "request_id" | "repeat_window",
-): RepeatDecision {
-  if (earlier.outcome === "outcome_unknown") {
-    // Layer 3 decides this one. Re-sending is only safe where the app dedupes on the id.
-    return record.appHonoursRequestId ? { kind: "resend_to_app", earlier } : { kind: "unresolved", earlier };
+/**
+ * Whoever was sending these has gone: a crash, most likely. It was claimed, so it may have
+ * been sent, so nobody knows. This is also the only place that attempt gets written down.
+ */
+async function markAbandoned(tx: Tx, scope: Scope) {
+  const gone = await tx
+    .update(actionClaims)
+    .set({ status: "unknown" })
+    .where(
+      and(
+        inScope(scope),
+        eq(actionClaims.status, "in_progress"),
+        lt(actionClaims.deadlineAt, sql`clock_timestamp()`),
+      ),
+    )
+    .returning();
+  for (const c of gone) {
+    await saveActionRecord(
+      tx,
+      {
+        ...scope,
+        versionId: c.versionId,
+        checks: c.checks as CheckOutcome[],
+        outcome: "outcome_unknown",
+        detail: "the runtime stopped before it recorded an answer",
+        appCalled: true, // it may not have been, and that is the point
+        requestId: c.requestId,
+        claimId: c.id,
+        inputsFingerprint: c.inputsFingerprint,
+        inputsFingerprintKeyId: c.inputsFingerprintKeyId,
+        safeToRepeat: false,
+      },
+      null,
+    );
   }
-  if (earlier.outcome === "success") return { kind: "return_saved", earlier, because };
-  // A failed attempt is not an action that happened, so it does not block another try.
-  return { kind: "proceed" };
+}
+
+/** What an answer, or the lack of one, says about the ACTION rather than about the call. */
+export function settlementFor(
+  outcome: ActionOutcome | "not_sent",
+  attempt: number,
+): "done" | "failed" | "released" | "unknown" {
+  if (outcome === "success") return "done";
+  // A refused RE-SEND says nothing about the send before it. "Too many requests" does not
+  // mean the ticket was not made the first time.
+  if (attempt > 1) return "unknown";
+  if (outcome === "app_error") return "failed";
+  if (outcome === "not_sent") return "released";
+  return "unknown";
+}
+
+/**
+ * Writes the result down: the claim and the action record together, or neither.
+ *
+ * Returns false when the claim was no longer this attempt's to settle - a person has decided,
+ * or it has been re-sent since. Their decision stands, and the record says what arrived.
+ */
+export async function settleAction(
+  db: Db,
+  claim: HeldClaim,
+  status: ReturnType<typeof settlementFor>,
+  record: Omit<Parameters<typeof saveActionRecord>[1], "id">,
+  protection: RecordProtection,
+): Promise<boolean> {
+  return await db.transaction(async (tx) => {
+    await lock(tx, claim);
+    const id = randomUUID();
+    const settled = await tx
+      .update(actionClaims)
+      .set(
+        status === "unknown"
+          ? { status }
+          : {
+              status,
+              settledAt: sql`clock_timestamp()`,
+              settledBy: "app",
+              answerRecordId: status === "done" ? id : null,
+            },
+      )
+      .where(and(eq(actionClaims.id, claim.id), eq(actionClaims.attempt, claim.attempt), isOpen))
+      .returning({ id: actionClaims.id });
+    const mine = settled.length > 0;
+    await saveActionRecord(
+      tx,
+      mine
+        ? { ...record, id, claimId: claim.id }
+        : {
+            ...record,
+            id,
+            claimId: claim.id,
+            outcome: "outcome_unknown",
+            detail: `arrived too late to count (${record.outcome}: ${record.detail ?? ""}); the action had already been settled or re-sent`,
+            result: null,
+          },
+      protection,
+    );
+    return mine;
+  });
 }
 
 /** What the customer is told when an action may or may not have happened. */
@@ -162,6 +410,7 @@ export function unresolvedMessage(appName: string): string {
   return (
     `That request was sent to ${appName} once and we never learned whether it completed, ` +
     `so it has not been sent again. Nothing further was done. Please check in ${appName} ` +
-    `whether it took effect before trying once more.`
+    `whether it took effect. It stays on hold until an answer arrives, or until you tell us ` +
+    `what you found, through an assistant that can ask you questions.`
   );
 }
