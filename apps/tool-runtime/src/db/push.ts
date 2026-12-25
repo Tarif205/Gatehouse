@@ -187,6 +187,33 @@ ALTER TABLE "capability_record"
   -- Only true when the app documents that a 503 means nothing was processed.
   ADD COLUMN IF NOT EXISTS "unavailable_means_not_processed" boolean NOT NULL DEFAULT false;
 
+-- What each request ID was first used for. When the table is new, IDs already used by a call
+-- that reached the app are carried over, earliest first, so an upgrade does not free them.
+-- Raw inputs from before fingerprints were hashed are not copied; those IDs cannot be compared.
+DO $$ BEGIN
+  IF to_regclass('request_id') IS NULL THEN
+    CREATE TABLE "request_id" (
+      "project_slug" text NOT NULL,
+      "customer_id" text NOT NULL,
+      "request_id" text NOT NULL,
+      "tool_name" text NOT NULL,
+      "inputs_fingerprint" text NOT NULL,
+      "inputs_fingerprint_key_id" text NOT NULL,
+      "first_used_at" timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY ("project_slug","customer_id","request_id")
+    );
+    INSERT INTO "request_id"
+      SELECT DISTINCT ON ("project_slug","customer_id","request_id")
+        "project_slug", "customer_id", "request_id", "tool_name",
+        CASE WHEN "inputs_fingerprint_key_id" IS NULL THEN 'none' ELSE "inputs_fingerprint" END,
+        coalesce("inputs_fingerprint_key_id", 'none'), "created_at"
+      FROM "action_record"
+      WHERE "app_called" AND "request_id" IS NOT NULL AND "customer_id" IS NOT NULL
+        AND "inputs_fingerprint" IS NOT NULL
+      ORDER BY "project_slug", "customer_id", "request_id", "created_at";
+  END IF;
+END $$;
+
 -- Slice 5 (publishing). Additive, same reason as above.
 ALTER TABLE "capability_record"
   -- Whether a developer still has to confirm this tool's access before the version can go

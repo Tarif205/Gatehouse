@@ -116,6 +116,16 @@ it("1. earlier successes, and earlier unknown outcomes, are still never repeated
   expect(JSON.parse(await create("new", "R-new"))).toEqual({ id: 1 });
 });
 
+it("1b. an ID used before the upgrade still means that request, by the customer who used it", async () => {
+  await oldRecord("done", "R-done", "success");
+  await sql.unsafe(`drop table ${SCHEMA}.request_id`);
+  await push(url);
+  await push(url);
+  expect(await create("other", "R-done")).toMatch(/already used for a different request/);
+  expect(JSON.parse(await create("done", "R-done"))).toMatchObject({ result: { was: "done" } });
+  expect(sent).toBe(0);
+});
+
 it("2. a block that was cleared is not brought back by running the upgrade again", async () => {
   await oldRecord("lost", "R-1", "outcome_unknown");
   await oldRecord("lost", "R-2", "outcome_unknown");
@@ -129,7 +139,10 @@ it("3. rows from before fingerprints were hashed block too, and their text is no
   await oldRecord("x", "R-1", "outcome_unknown");
   await sql`update action_record set inputs_fingerprint = '{"title":"ZebraPrivateText"}',
     inputs_fingerprint_key_id = null`;
+  await sql.unsafe(`drop table ${SCHEMA}.request_id`);
   await push(url);
+  expect(JSON.stringify(await sql`select * from request_id`)).not.toContain("Zebra");
+  expect(await create("x", "R-1")).toMatch(/cannot tell whether this is the same/);
   const [claim] = await sql`select row_to_json(c)::text as whole from action_claim c`;
   expect(claim?.whole).not.toContain("Zebra");
   expect(await create("anything", "R-2")).toMatch(/never learned/); // nobody can compare them

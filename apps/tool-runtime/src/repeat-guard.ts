@@ -16,7 +16,8 @@
  *
  * Repeats are recognised three ways, because each covers a case the others do not:
  *
- *   1  Request ID      - the agent app marks a repeat with the same id.
+ *   1  Request ID      - the agent app marks a repeat with the same id. That the id really
+ *                        means the same request is settled before this (request-id.ts).
  *   2  Repeat window   - it does not, but an identical call follows within a short window.
  *   3  The app's rules - where the app documents how long it remembers an Idempotency-Key,
  *                        an unknown action is re-sent with its ORIGINAL key inside that time.
@@ -168,7 +169,6 @@ export async function beginAction(
           or(
             eq(actionClaims.inputsFingerprint, a.fingerprint),
             ne(actionClaims.inputsFingerprintKeyId, a.fingerprintKeyId),
-            eq(actionClaims.requestId, a.requestId),
           ),
         ),
       )

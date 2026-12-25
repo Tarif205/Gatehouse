@@ -163,11 +163,19 @@ it("7. another customer's ID has no effect and is never revealed", async () => {
     const his = await create(title, `R${title === FIRST ? "" : "2"}`, bob);
     expect(json(his)).toEqual({ id: received.length, echoed: JSON.stringify({ title }) });
   }
+  // Somebody called "alice" at another app is another person.
+  await rt.sql`insert into request_id (project_slug, customer_id, request_id, tool_name,
+    inputs_fingerprint, inputs_fingerprint_key_id) values ('shop', 'alice', 'X', 'buy', 'f', 'k')`;
+  try {
+    expect(json(await create("elsewhere", "X"))).toMatchObject({ id: received.length });
+  } finally {
+    await rt.sql`delete from request_id where project_slug = 'shop'`;
+  }
   // Nor when the first is unknown, or the inputs differ under the very same ID.
   mode = "hang";
   await create(FIRST, "Q");
   mode = "ok";
-  expect(json(await create("other", "Q", bob))).toMatchObject({ echoed: '{"title":"other"}' });
+  expect(json(await create("third", "Q", bob))).toMatchObject({ echoed: '{"title":"third"}' });
   // And Bob's use did not take the ID from Alice.
   expect(json(await create(FIRST, "R"))).toMatchObject({ alreadyDone: true, result: { id: 1 } });
 });
@@ -181,6 +189,9 @@ it("8. after a fingerprint key change: refused because nobody can tell, never 'a
     expect(r.payload?.result).toMatchObject({ isError: true });
     expect(r.raw).not.toMatch(/already ?done|id\\":1/i);
   }
+  // Another tool is a different request under any key.
+  const list = { app: "helpdesk", pass: alice, tool: "list_my_tickets", args: {}, requestId: "R" };
+  expectRefused(await callTool(rt.fetchHandler, list));
   expect(received).toHaveLength(1);
   expect(json(await create("other", "R-new"))).toMatchObject({ id: 2 });
 });

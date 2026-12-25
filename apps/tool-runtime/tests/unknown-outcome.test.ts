@@ -523,7 +523,9 @@ describe("a decision and a re-send cover only what they were about", () => {
     await leaveUnknown();
     question(await askable()); // a window alone is not a promise
     await rt.sql`update capability_record set app_honours_request_id = true`;
-    question(await askable({ requestId: "U-1", args: { title: "Other text" } }));
+    // One that cannot be compared is not "the same", so it gets a question, not a re-send.
+    await rt.sql`update action_claim set inputs_fingerprint_key_id = 'an-older-key'`;
+    question(await askable({ args: { title: "Other text" } }));
     expect(acted).toBe(1);
   });
 
