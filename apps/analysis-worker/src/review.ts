@@ -49,10 +49,16 @@ export type ReviewArgs = Omit<DraftArgs, "corrections"> & {
   maxAttempts?: number;
   /** Tool names already accepted in this job, so a collision is a fixable problem. */
   taken?: ReadonlySet<string>;
+  /**
+   * Ask once more when the answer does not fit the form at all. For the demo only: free models
+   * sometimes miss it. The acceptance run must not set this, because there an unusable answer is
+   * part of the result.
+   */
+  askAgainIfUnusable?: boolean;
   /** Told what happened on each attempt, so a run can show the loop rather than hide it. */
   onAttempt?: (
     at: number,
-    result: "accepted" | "rejected" | "no-answer",
+    result: "accepted" | "rejected" | "no-answer" | "asked-again",
     problems: Problem[],
     /** The answer itself, so that one the validator threw away can still be judged. */
     answer: DraftOutcome,
@@ -69,9 +75,16 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
    * model is, the other says how good the product is, and averaging them hides both.
    */
   let firstDraft: CandidateDraft | undefined;
+  let askedAgain = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const out = await draftCandidate({ ...args, corrections });
+    let out = await draftCandidate({ ...args, corrections });
+
+    if (args.askAgainIfUnusable && !askedAgain && !out.ok && out.unusableText !== undefined) {
+      askedAgain = true;
+      args.onAttempt?.(attempt, "asked-again", [], out);
+      out = await draftCandidate({ ...args, corrections });
+    }
 
     if (!out.ok) {
       args.onAttempt?.(attempt, "no-answer", [], out);
@@ -97,7 +110,8 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
       };
     }
 
-    if (attempt === 1) firstDraft = out.draft;
+    // An answer to a second asking is not the model's first answer, so then there is none.
+    if (attempt === 1 && !askedAgain) firstDraft = out.draft;
 
     const checked = validateDraft({
       draft: out.draft,

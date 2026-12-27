@@ -126,6 +126,7 @@ not part of `pnpm test`:
 
 ```bash
 pnpm --filter @apps/analysis-worker smoke       # free model: proves a call works, nothing more
+pnpm --filter @apps/analysis-worker demo        # free model (Groq's free plan, or local); not evidence
 pnpm --filter @apps/analysis-worker acceptance  # claude-opus-5-6 only; costs money
 ```
 

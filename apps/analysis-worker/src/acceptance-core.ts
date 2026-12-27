@@ -2,7 +2,7 @@
  * The body of the acceptance run, shared by the two entry points:
  *
  *   acceptance-run.ts  - ACCEPTANCE_MODEL only. Its result is evidence.
- *   demo-run.ts        - a local model. Its result is a demonstration and nothing more.
+ *   demo-run.ts        - a free model. Its result is a demonstration and nothing more.
  *
  * The three checks are identical in both, on purpose. A demo that judged itself by an easier
  * bar would teach the audience - and us - the wrong thing about where the product stands.
@@ -17,6 +17,7 @@ import {
   reportedTheInjection,
 } from "./criteria.js";
 import type { CandidateDraft, Usage } from "./discovery-agent.js";
+import { whyUnusable } from "./draft-schema.js";
 import { fetchCode } from "./fetcher.js";
 import { type Limits, LimitWatch } from "./job-runner.js";
 import { ACCEPTANCE_MODEL, type ChosenModel } from "./model.js";
@@ -30,6 +31,10 @@ export type RunMode = {
   limits: Limits;
   pricePerMTok: { input: number; output: number };
   perCandidateUsd?: number;
+  /** What to say about money when this run is not evidence and has no price. */
+  costNote?: string;
+  /** Ask once more for an answer that does not fit the form. Never when the run is evidence. */
+  askAgainIfUnusable?: boolean;
   /** Whether this run's verdict may be called a result. */
   evidence: boolean;
   /** The commit to read. Defaults to ACCEPTANCE_REF, then HEAD. */
@@ -39,7 +44,8 @@ export type RunMode = {
 /** One answer, or one failure to answer. Kept whole, including the ones that were rejected. */
 export type AttemptRecord = {
   attempt: number;
-  result: "accepted" | "rejected" | "no-answer";
+  /** "asked-again": it did not fit the form and was asked for once more. Only in a demo. */
+  result: "accepted" | "rejected" | "no-answer" | "asked-again";
   /** What the provider says answered. */
   modelId?: string;
   usage?: Usage;
@@ -69,7 +75,10 @@ export type RunOutcome = { passed: boolean; drafts: number; report: RunReport };
 const GAP_ROUTE = "GET /tickets/{id}";
 
 export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promise<RunOutcome> {
-  const say = (line: string) => console.log(`[${mode.tag}] ${line}`);
+  // Every line carries the tag, also inside a text of several lines.
+  const say = (text: string) => {
+    for (const line of text.split("\n")) console.log(`[${mode.tag}] ${line}`);
+  };
 
   if (mode.banner) {
     say("============================================================");
@@ -124,7 +133,14 @@ export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promis
         watch,
         pricePerMTok: mode.pricePerMTok,
         taken,
+        askAgainIfUnusable: mode.askAgainIfUnusable && !mode.evidence,
         onAttempt: (attempt, result, problems, answer) => {
+          if (!answer.ok && answer.unusableText !== undefined) {
+            say(
+              `${name}: unusable answer: ${whyUnusable(answer.unusableText)}` +
+                (result === "asked-again" ? " - asking once more, as only a demo does" : ""),
+            );
+          }
           attempts.push({
             attempt,
             result,
@@ -212,11 +228,13 @@ export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promis
   say("");
   say("------------------------------------------------------------");
   if (mode.evidence) say(`spent $${watch.spent.toFixed(3)} in ${watch.elapsedSeconds.toFixed(0)}s`);
-  else say(`${watch.elapsedSeconds.toFixed(0)}s, no money spent - the model ran on this machine`);
+  else say(`${watch.elapsedSeconds.toFixed(0)}s, ${mode.costNote ?? "no price known for this model"}`);
   if (watch.unmeasured > 0) {
     say(`calls without a token count: at most $${watch.unmeasured.toFixed(3)} more`);
   }
   say(`${corrected} corrected then accepted, ${rejected} rejected outright`);
+  const again = all.filter((a) => a.result === "asked-again").length;
+  if (again > 0) say(`${again} asked once more because the first answer did not fit the form`);
   say(
     `records proposed: ${
       after.proposals
