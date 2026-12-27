@@ -1035,3 +1035,7 @@ by the provider, which `claude-opus-5-5` did not. Developers' source code is wha
 
 **Verified in test:** 264 tests pass (165 runtime, 97 worker, 2 dashboard), typecheck clean in all four
 apps. 19 mutants of the new rules, all red.
+
+**Reviewed on 27 Dec 2026 and merged into `main`.** The review found no blocking defect. All 264 tests
+were run again on `1df382a` and pass, and typecheck is clean in all four apps. The 19 mutants were not
+run again. A first test run failed only because `gatehouse-postgres-1` was stopped. Still no paid call.
