@@ -1407,7 +1407,9 @@ Storage only records the *name* of each secret, so a leak of Storage does not le
 
 - **Old versions are kept, not overwritten,** so the developer can switch back to one.
 - **Every record belongs to one project,** and every read is limited to that project, so one developer's data never mixes with another's.
-- **How long action and request ID records are kept** is an open question for section 11.
+- **(decided by the owner, 27 Dec) How long use records are kept.** The app's saved answer is deleted **24 hours** after it is saved. The action record is deleted **1 year (365 days)** after it is made. A project may choose shorter times for either, never longer. Deleting them never allows an action to happen twice: a repeat is still told "already done", without the answer. *This line used to say it was an open question.*
+- **(decided by the owner, 27 Dec) Request ID format.** Letters (A to Z), digits, dashes and underscores, 64 characters at most. Anything else is refused, and the refused text is not stored, because a request ID is kept readably and must not become a place for personal details.
+- **(decided by the owner, 27 Dec) How long the records that prevent a repeat are kept.** Request ID records and claims (one per action) are deleted **1 year (365 days) after the action is settled**, and **never while its outcome is unknown**. This is the same for every project. They hold the customer's ID, the request ID and a keyed hash of the inputs. After that year, the same request ID counts as a new request.
 - **(new, 19 Dec) Access settings belong to a version,** so publishing a new version copies them forward only for tools whose operation, effect and risk are unchanged; changed and new tools start with no access, and a removed tool's access ends with its version. Each copy is written to the access change records naming the version it came from. See section 8.8.
 - **(proposal, Phase 2 — planned) Connection type on a capability record:** `http` (default, version 1) or `adapter`, naming how the app is reached. A record saved without the field is read as `http`, so every capability record that exists today stays valid. See section 16.4.
 
@@ -1661,7 +1663,8 @@ The architecture is complete enough to build a first version, but its value rest
 ### Open questions
 
 - Which cloud provider, AI model provider and OAuth product to use.
-- How long action records and request ID records are kept. Input for this decision: the saved answer is only needed during the repeat window, so it could be removed much sooner than the rest of the record. (As built, a repeat marked with the same request ID is matched with no time limit, so that would need a limit too.)
+- **Decided 27 Dec** (section 11, "Rules for stored data"): saved answers 24 hours, action records 1 year, both shorter per project; request ID records and claims 1 year after the action is settled, never while its outcome is unknown. The original question: How long action records and request ID records are kept. Input for this decision: the saved answer is only needed during the repeat window, so it could be removed much sooner than the rest of the record. (As built, a repeat marked with the same request ID is matched with no time limit, so that would need a limit too.)
+- **Before production (27 Dec):** key rotation that keeps old keys readable. Planned in `HANDOVER.md` section 21, not built.
 - The exact repeat window and confirmation screens.
 - Roles inside a developer's organization beyond owner and administrator.
 - How customers find an app's MCP link.

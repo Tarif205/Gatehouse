@@ -1,6 +1,6 @@
 # HANDOVER — takeover packet
 
-**Updated: 26 Dec 2026, after the acceptance run was prepared for `claude-opus-5-6` (§19).**
+**Updated: 27 Dec 2026, after retention and the request-ID format were built (§20).**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -238,7 +238,8 @@ Each needs the project owner. None can be decided by an agent.
 | ~~**B1**~~ | **Decided and built, 19 Dec.** Three identity modes, signed token by default, failing closed in production. See section 2. | done |
 | **B2** | Cloud provider and region. Blocks deploying, not building. | before first live verification |
 | **B3** | **WorkOS AuthKit agreed for the pilot, built so it can be replaced.** Still open: the owner is confirming per-connection pricing with WorkOS directly. Each developer's app login is expected to count as one connection, so cost scales with developers, not users. Fallback: self-hosted Keycloak, whose RFC 8707 support is experimental. **Not built.** | before slice 5 |
-| **Retention** | How long action records are kept (blueprint, open questions). Input from the owner, 25 Dec: **the saved answer is only needed during the repeat window**, so it could be removed long before the rest of the row. Note for whoever builds it: the code matches a repeat marked with the same request ID with **no** time limit, so removing answers early also means giving that match a limit, or replying "already done" without the answer. **Not built.** | before real customer data |
+| **Retention** | How long action records are kept (blueprint, open questions). Input from the owner, 25 Dec: **the saved answer is only needed during the repeat window**, so it could be removed long before the rest of the row. Note for whoever builds it: the code matches a repeat marked with the same request ID with **no** time limit, so removing answers early also means giving that match a limit, or replying "already done" without the answer. **Not built.** **Decided and built 27 Dec (§20):** answers 24 hours, action records 1 year, shorter per project; claims and request-ID rows 1 year after the action is settled, never while unknown | before real customer data |
+| **Key rotation** | Agreed 27 Dec as a task before production, not now. Plan in §21. **Not built.** | before production |
 
 **Spec gap found during B3 research (19 Dec), now recorded:** MCP revision 2026-07-28
 **deprecates Dynamic Client Registration** in favour of Client ID Metadata Documents
@@ -945,7 +946,8 @@ table. The primary key (app, customer, ID) decides between two sent at once.
   It covers reading tools too, since "different tool" cannot be known otherwise.
 - Another customer's ID is a different row: no effect, and nothing revealed.
 - An attempt stopped by the five checks, or still waiting for a yes, does not take the ID.
-- IDs the client did not send are not stored. IDs have no expiry, which belongs with **Retention**.
+- IDs the client did not send are not stored. IDs have no expiry, which belongs with **Retention**
+  (*27 Dec, §20: they now go 1 year after the action is settled*).
 - The upgrade carries over every ID already used, once, when the table is created. Used means the
   attempt passed the five checks, sent or not. Claims are read too, for calls that crashed.
 
@@ -1039,3 +1041,83 @@ apps. 19 mutants of the new rules, all red.
 **Reviewed on 27 Dec 2026 and merged into `main`.** The review found no blocking defect. All 264 tests
 were run again on `1df382a` and pass, and typecheck is clean in all four apps. The 19 mutants were not
 run again. A first test run failed only because `gatehouse-postgres-1` was stopped. Still no paid call.
+
+---
+
+## 20. Retention, and a safe format for request IDs — 27 Dec 2026
+
+Branch `feature/retention-and-request-ids`, merged into `main` on 27 Dec. Both decided by the owner on 27 Dec, and recorded in
+blueprint section 11.
+
+**Retention** (`retention.ts`), at startup and every 5 minutes (`RETENTION_CHECK_MS`) in each runtime:
+
+| What | Deleted after | Shorter per project, in `project` |
+|---|---|---|
+| The app's saved answer | 24 hours from when it was saved | `answer_retention_hours`, 1 to 24 |
+| The action record | 365 days from when it was made | `record_retention_days`, 1 to 365 |
+| What prevents a repeat: claims and request-ID rows | 365 days from when the action was settled, **never while its outcome is unknown** | no, the same for all |
+
+The database refuses anything outside those ranges. There is no screen or endpoint to change them:
+today it is a change to the project's row.
+
+- **Deleting a record never allows a second action.** Claims and request-ID rows outlive it. Some IDs are
+  tied to their action only by an action record (one that waited, or was told "already done"), so deleting it
+  would have let that ID act again. The tie now moves to `request_id.claim_id` in the same statement.
+- **A request ID stays while any claim it could mean is left.** Freed sooner, it could be used for a
+  different request and be told the old action's "already done". An ID with no claim, such as one sent to
+  a tool that only reads, goes a year after its first use.
+- **A "run it again" claim stays as long as the one that replaced it,** so an ID from before the decision
+  still leads to the newer action.
+- **After the year, the same request ID is a new request and acts.** That is the decision, not a defect.
+- **A repeat no longer copies the answer** into its own record. Nothing read the copies, and each would
+  have started its own 24 hours.
+- `action_record.result_saved_at` gives the answer its own time, because a late answer is saved into an
+  older record. It stays after deletion, so "deleted" and "the app answered with nothing" differ.
+- Answers from before this, readable ones included, go by their record's time.
+- A project that cannot be cleaned is logged, passed over and tried again.
+
+**Request IDs:** letters A to Z, digits, dashes and underscores, 1 to 64 characters. Anything else is refused before
+the app is called, including an empty ID or one with spaces around it, which used to be ignored or
+trimmed. The refusal is recorded under an ID of ours, and the refused text is stored nowhere. It comes
+after the five checks, so someone without access learns nothing new. Sending no ID is still fine.
+
+**Verified in test:** 311 tests pass (212 runtime, 97 worker, 2 dashboard), 47 of them new; typecheck
+clean in all four apps. 39 mutants, all red. `record-protection.test.ts` test 6 was changed, because it
+expected the copies described above.
+
+**Failures on the way, all in the tests:** one mutant survived until test 19 covered a claim with no action
+record. Test 12 of `retention.test.ts` failed at times because of two races of its own; fixed, then 20 of
+20 under load. `unknown-outcome.test.ts` tests 3 and 10 failed once when the suite was split up to save
+time: test 3 shares port 4103 with `abandoned-check.test.ts`, and test 10 depends on a 150 ms gap, on a
+machine that was overloaded. Both pass otherwise. Mind both when the suite is made faster.
+
+**Limits**
+- Data can outlive its time by up to 5 minutes, or for as long as no runtime is running.
+- Backups are not covered. There are none yet.
+- An action whose outcome nobody ever settles keeps its claim, and so the customer's ID, for ever.
+- A plain word or a phone number still fits the ID format. It guards against accidents only.
+- A client that sends IDs in another format, such as with dots or colons, is now refused every time.
+
+---
+
+## 21. Planned before production: key rotation that keeps old keys readable
+
+Agreed with the owner on 27 Dec 2026. **Not built.** Until it is, do not change either key on a system
+with real customers: after a change of the fingerprint key, an unmarked repeat of a finished action is
+not recognised and acts again.
+
+1. **Load several keys.** One current key for writing, and older ones for reading only, found by the key
+   ID each row already stores. A row naming a key that is not loaded still fails closed, as today.
+2. **Answers** (`SAVED_ANSWER_KEY`): open with the key the row names. Since answers last 24 hours at most,
+   an old key can be removed a day after the change.
+3. **Fingerprints** (`INPUT_FINGERPRINT_KEY`): compare under every loaded key, in the three places that
+   compare them: the repeat window, open claims, and `request_id`. The inputs are not stored, so old rows
+   cannot be hashed again. An old key is therefore needed until no claim or request-ID row names it.
+   That is about a year after the change, or longer while an outcome is unknown, so check before removing.
+4. **Confirmations** waiting for a yes during the change should still be accepted.
+5. **A written procedure:** add the new key, make it current, wait, remove the old one. Every runtime must
+   be able to read the new key before any runtime writes with it.
+
+**Done when** tests show, across a change of each key: a marked and an unmarked repeat do not act twice, a
+saved answer is still given back, an unknown outcome still blocks, a reused ID is still told apart, and
+removing an old key too early refuses rather than acts.

@@ -8,6 +8,10 @@
  *
  * An ID belongs to a customer of an app. The same ID from anybody else is a different row, so
  * it has no effect on them and tells them nothing.
+ *
+ * It is stored readably, so only a plain format is accepted: letters, digits, dashes and
+ * underscores. That keeps out sentences, addresses and the like. A short name would still fit, so it is a guard
+ * against accidents and not a promise that an ID says nothing about anybody.
  */
 import { and, eq } from "drizzle-orm";
 import type { Db } from "./db/client.js";
@@ -24,6 +28,18 @@ export type RequestIdUse = {
 
 /** `cannot_tell`: the inputs were hashed under another key, so nobody can compare them. */
 export type RequestIdCheck = "same_request" | "different_request" | "cannot_tell";
+
+export type RequestIdRefusal = Exclude<RequestIdCheck, "same_request"> | "bad_format";
+
+const ACCEPTED = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Reads what the client sent. Nothing is trimmed or coerced into shape: it fits or it does not. */
+export function readRequestId(value: unknown): { sent?: string; badFormat: boolean } {
+  if (value === undefined) return { badFormat: false };
+  return typeof value === "string" && ACCEPTED.test(value)
+    ? { sent: value, badFormat: false }
+    : { badFormat: true };
+}
 
 /** What this ID already means, without taking it. */
 export async function lookUpRequestId(db: Db, use: RequestIdUse): Promise<RequestIdCheck> {
@@ -49,7 +65,20 @@ export async function takeRequestId(db: Db, use: RequestIdUse): Promise<RequestI
   return await lookUpRequestId(db, use);
 }
 
-export function requestIdRefusal(why: Exclude<RequestIdCheck, "same_request">, appName: string): string {
+/** For the action record. The ID itself is never quoted: a refused one could say anything. */
+export const REQUEST_ID_DETAIL: Record<RequestIdRefusal, string> = {
+  different_request: "that request id was already used for a different request",
+  cannot_tell: "that request id was used under another fingerprint key, so it cannot be compared",
+  bad_format: "the request id was not in the accepted format, so it was not kept",
+};
+
+export function requestIdRefusal(why: RequestIdRefusal, appName: string): string {
+  if (why === "bad_format") {
+    return (
+      "That request ID is not in the accepted format, so nothing was sent. " +
+      "Use only letters (A-Z, a-z), digits, dashes and underscores, 64 characters at most."
+    );
+  }
   return why === "different_request"
     ? "That request ID was already used for a different request, so nothing was sent. " +
         "Send this again with a new request ID."

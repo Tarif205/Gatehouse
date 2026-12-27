@@ -203,7 +203,8 @@ export async function callToolModern(
     /** Answers to a previous round's elicitation, and the state it echoed back. */
     inputResponses?: Record<string, unknown>;
     requestState?: string;
-    requestId?: string;
+    /** Anything, so a test can send what a careless client would. */
+    requestId?: unknown;
   },
 ) {
   const req = new Request(`http://localhost:8420/${opts.app}`, {
@@ -230,7 +231,7 @@ export async function callToolModern(
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
           "io.modelcontextprotocol/clientInfo": { name: "test-client", version: "1.0.0" },
           "io.modelcontextprotocol/clientCapabilities": opts.canElicit ? { elicitation: { create: {} } } : {},
-          ...(opts.requestId ? { "com.gatehouse/request-id": opts.requestId } : {}),
+          ...(opts.requestId !== undefined ? { "com.gatehouse/request-id": opts.requestId } : {}),
         },
       },
     }),
@@ -256,7 +257,7 @@ export async function callTool(
     tool: string;
     args: Record<string, unknown>;
     /** The id an agent app sends to say "this is the same request as before" (F1 layer 1). */
-    requestId?: string;
+    requestId?: unknown;
   },
 ) {
   const req = new Request(`http://localhost:4555/${opts.app}`, {
@@ -273,7 +274,7 @@ export async function callTool(
       params: {
         name: opts.tool,
         arguments: opts.args,
-        ...(opts.requestId ? { _meta: { "com.gatehouse/request-id": opts.requestId } } : {}),
+        ...(opts.requestId !== undefined ? { _meta: { "com.gatehouse/request-id": opts.requestId } } : {}),
       },
     }),
   });

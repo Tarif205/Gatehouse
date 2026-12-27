@@ -9,6 +9,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { CheckOutcome } from "@packages/shared";
+import { sql } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { actionRecords } from "./db/schema.js";
 import type { RecordProtection } from "./record-protection.js";
@@ -65,6 +66,8 @@ export async function saveActionRecord(
     safeToRepeat: r.safeToRepeat ?? true,
     result: sealed,
     resultKeyId: sealed ? (protection?.answerKeyId ?? null) : null,
+    // Its own time, not the record's: a late answer is saved into a record made earlier.
+    resultSavedAt: sealed ? sql`localtimestamp` : null,
   });
 }
 

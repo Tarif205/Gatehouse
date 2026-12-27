@@ -51,7 +51,16 @@ import {
   settlementFor,
   unresolvedMessage,
 } from "./repeat-guard.js";
-import { lookUpRequestId, type RequestIdCheck, requestIdRefusal, takeRequestId } from "./request-id.js";
+import {
+  lookUpRequestId,
+  REQUEST_ID_DETAIL,
+  type RequestIdCheck,
+  type RequestIdRefusal,
+  readRequestId,
+  requestIdRefusal,
+  takeRequestId,
+} from "./request-id.js";
+import { startRetention } from "./retention.js";
 import { checkPass } from "./sign-in-check.js";
 import { isAllowedNow, loadLiveTools, loadLiveVersion, loadProject } from "./tool-loader.js";
 import { getAppKey } from "./vault.js";
@@ -110,15 +119,6 @@ function readResult(r: AppCallResult): { outcome: ActionOutcome; detail: string;
   }
 }
 
-/**
- * The request ID the agent app sent, if it sent one (blueprint 13.1 layer 1).
- * Anything that is not a non-empty string is treated as absent rather than coerced.
- */
-function readRequestId(ctx: ToolCallContext): string | undefined {
-  const value = ctx?.mcpReq?._meta?.[REQUEST_ID_META_KEY];
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-}
-
 export function createRuntime(deps = { db: makeDb().db }) {
   const { db } = deps;
 
@@ -164,8 +164,9 @@ export function createRuntime(deps = { db: makeDb().db }) {
           const args = inputs ?? {};
           // Blueprint 13.1 layer 1: the agent app marks a repeat with the same id. When it
           // sends none we make one, so every action record still carries one - it just
-          // cannot match a repeat the client never marked.
-          const sentRequestId = readRequestId(ctx2);
+          // cannot match a repeat the client never marked. One in the wrong format is refused
+          // below, and the record of that carries ours, because theirs could say anything.
+          const { sent: sentRequestId, badFormat } = readRequestId(ctx2.mcpReq?._meta?.[REQUEST_ID_META_KEY]);
           const requestId = sentRequestId ?? randomUUID();
 
           // Without both keys this attempt could not be recorded safely, and finding that out
@@ -218,10 +219,11 @@ export function createRuntime(deps = { db: makeDb().db }) {
             inputsFingerprint: fingerprint,
             inputsFingerprintKeyId: protection.fingerprintKeyId,
           };
-          const refuseRequestId = async (
-            why: Exclude<RequestIdCheck, "same_request">,
-            checks: CheckOutcome[],
-          ) => {
+          const checkRequestId = async (
+            how: typeof lookUpRequestId,
+          ): Promise<RequestIdCheck | RequestIdRefusal> =>
+            badFormat ? "bad_format" : idUse ? await how(db, idUse) : "same_request";
+          const refuseRequestId = async (why: RequestIdRefusal, checks: CheckOutcome[]) => {
             await saveActionRecord(
               db,
               {
@@ -231,10 +233,7 @@ export function createRuntime(deps = { db: makeDb().db }) {
                 versionId: version?.id ?? null,
                 checks,
                 outcome: "refused",
-                detail:
-                  why === "different_request"
-                    ? "that request id was already used for a different request"
-                    : "that request id was used under another fingerprint key, so it cannot be compared",
+                detail: REQUEST_ID_DETAIL[why],
                 appCalled: false,
                 ...record4,
               },
@@ -282,8 +281,8 @@ export function createRuntime(deps = { db: makeDb().db }) {
           if (!checked.ok) {
             // Allowed, and only waiting for a yes: do not ask a person to confirm something
             // that will be refused whatever they answer.
-            if (idUse && checked.checks.find((c) => !c.passed)?.check === "confirmation") {
-              const id = await lookUpRequestId(db, idUse);
+            if (checked.checks.find((c) => !c.passed)?.check === "confirmation") {
+              const id = await checkRequestId(lookUpRequestId);
               if (id !== "same_request") return await refuseRequestId(id, checked.checks);
             }
             await saveActionRecord(
@@ -344,10 +343,8 @@ export function createRuntime(deps = { db: makeDb().db }) {
           }
 
           // From here on this ID means this request, whatever becomes of it.
-          if (idUse) {
-            const id = await takeRequestId(db, idUse);
-            if (id !== "same_request") return await refuseRequestId(id, checked.checks);
-          }
+          const id = await checkRequestId(takeRequestId);
+          if (id !== "same_request") return await refuseRequestId(id, checked.checks);
 
           // Confirmed. Spend it, so the same yes cannot be used a second time.
           if (record.needsConfirmation && confirmationOutcome?.kind === "confirmed") {
@@ -399,13 +396,7 @@ export function createRuntime(deps = { db: makeDb().db }) {
             outcome: "refused" | "repeat" | "outcome_unknown",
             detail: string,
             claimId: string | null,
-            result?: unknown,
-          ) =>
-            saveActionRecord(
-              db,
-              { ...attempt, outcome, detail, appCalled: false, claimId, result },
-              protection,
-            );
+          ) => saveActionRecord(db, { ...attempt, outcome, detail, appCalled: false, claimId }, protection);
           const appName = project!.name;
 
           // Fetched before anything is claimed: failing to read it must not look like an
@@ -467,15 +458,19 @@ export function createRuntime(deps = { db: makeDb().db }) {
               case "already_done": {
                 // It was done, whether or not its answer can still be opened. An unreadable one
                 // (a rotated key, a changed row) must never turn into acting a second time.
-                const saved = next.answer
-                  ? protection.open(next.answer, next.answer.result, next.answer.resultKeyId)
-                  : ({ ok: false, reason: "its record has been removed" } as const);
+                const { answer } = next;
+                const saved = !answer
+                  ? ({ ok: false, reason: "its record has been removed" } as const)
+                  : answer.result === null && answer.resultSavedAt
+                    ? ({ ok: false, reason: "it was deleted when its time was up" } as const)
+                    : protection.open(answer, answer.result, answer.resultKeyId);
+                // The answer is not copied into this attempt's record: a copy would start its
+                // own 24 hours, and the first record is the only one ever read.
                 await recordUnsent(
                   "repeat",
                   `matched an earlier attempt by ${next.because}` +
                     (saved.ok ? "" : `; its saved answer could not be opened: ${saved.reason}`),
                   next.claimId,
-                  saved.ok ? saved.value : null,
                 );
                 // Say that it is the earlier answer, so neither the customer nor the assistant
                 // reads it as a second action having happened.
@@ -758,6 +753,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { db } = makeDb();
   const { fetchHandler } = createRuntime({ db });
   startAbandonedCheck(db);
+  startRetention(db);
   try {
     await listen(port, fetchHandler);
   } catch (err) {

@@ -240,6 +240,24 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+-- Retention (retention.ts). A project may keep data for less time, never for more.
+ALTER TABLE "project"
+  ADD COLUMN IF NOT EXISTS "answer_retention_hours" integer NOT NULL DEFAULT 24
+    CHECK ("answer_retention_hours" BETWEEN 1 AND 24),
+  ADD COLUMN IF NOT EXISTS "record_retention_days" integer NOT NULL DEFAULT 365
+    CHECK ("record_retention_days" BETWEEN 1 AND 365);
+-- When the answer was saved. Null for answers from before this: their record's time is used.
+ALTER TABLE "action_record" ADD COLUMN IF NOT EXISTS "result_saved_at" timestamp;
+-- Which action an ID was about, kept here once the action record that said so is deleted.
+ALTER TABLE "request_id" ADD COLUMN IF NOT EXISTS "claim_id" text;
+CREATE INDEX IF NOT EXISTS "action_record_answer_age_idx"
+  ON "action_record" ("project_slug", (coalesce("result_saved_at","created_at")))
+  WHERE "result" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "action_record_age_idx" ON "action_record" ("project_slug","created_at");
+CREATE INDEX IF NOT EXISTS "action_claim_settled_idx" ON "action_claim" ("project_slug","settled_at")
+  WHERE "settled_at" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "request_id_age_idx" ON "request_id" ("project_slug","first_used_at");
+
 -- Slice 5 (publishing). Additive, same reason as above.
 ALTER TABLE "capability_record"
   -- Whether a developer still has to confirm this tool's access before the version can go

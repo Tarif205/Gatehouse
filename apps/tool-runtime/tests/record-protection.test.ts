@@ -233,8 +233,14 @@ describe("the saved answer", () => {
       expect(again).toMatchObject({ alreadyDone: true, result: { id: 1, echoed: { title: MARK } } });
     }
     expect(calls).toBe(1);
+    // Only the first record holds it. A copy in each repeat would outlive the original.
+    expect((await rows()).map((r) => r.result !== null)).toEqual([true, false, false]);
+
     // The same answer encrypted three times never looks the same twice.
-    const sealed = (await rows()).map((r) => r.result as SealedAnswer);
+    const loaded = await loadRecordProtection();
+    if (!loaded.ok) throw new Error(loaded.reason);
+    const row = { id: "r", projectSlug: "p", customerId: "c", toolName: "t" };
+    const sealed = [1, 2, 3].map(() => loaded.protection.seal(row, { same: "answer" }));
     expect(new Set(sealed.map((s) => s.iv)).size).toBe(3);
     expect(new Set(sealed.map((s) => s.data)).size).toBe(3);
   });
