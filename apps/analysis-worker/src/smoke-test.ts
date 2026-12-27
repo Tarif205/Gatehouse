@@ -12,8 +12,9 @@
  *   pnpm --filter @apps/analysis-worker smoke
  */
 
+import { guardOutput } from "./acceptance-record.js";
 import { draftCandidate } from "./discovery-agent.js";
-import { chooseModel } from "./model.js";
+import { ACCEPTANCE_MODEL, chooseModel } from "./model.js";
 import type { Candidate } from "./work-list.js";
 
 const candidate: Candidate = {
@@ -33,6 +34,7 @@ if (m && req.method === "GET") {
 }`;
 
 async function main() {
+  guardOutput([process.env.ANTHROPIC_API_KEY, process.env.GROQ_API_KEY]);
   const chosen = chooseModel();
   console.log(`[smoke] provider: ${chosen.provider}  model: ${chosen.modelId}`);
   console.log(`[smoke] evidence grade: ${chosen.grade}`);
@@ -61,7 +63,7 @@ async function main() {
     console.log("[smoke] The call works. That is the whole result.");
     console.log("[smoke] This model's DRAFT is not evidence of anything - do not read the");
     console.log("[smoke] findings above as a verdict on the code. Only the acceptance run on");
-    console.log("[smoke] claude-opus-5-5 can say whether the agent does its job.");
+    console.log(`[smoke] ${ACCEPTANCE_MODEL} can say whether the agent does its job.`);
   }
 }
 

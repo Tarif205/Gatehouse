@@ -93,15 +93,41 @@ export async function finishJob(
  * The limits, watched at every step. 7a has no AI and so no cost to speak of, but the shape
  * exists now so that step 4 cannot be added without a limit already around it.
  */
-export type Limits = { maxSeconds: number; maxCostUsd: number };
+export type Limits = {
+  maxSeconds: number;
+  maxCostUsd: number;
+  /**
+   * Refuse a call that COULD pass the cost limit, not only one made after it was passed.
+   * Without this the limit is checked between calls and the last call may overshoot it.
+   */
+  neverExceedCost?: boolean;
+};
 
 export class LimitWatch {
   private readonly startedAt = Date.now();
   private spentUsd = 0;
+  private unmeasuredUsd = 0;
   constructor(private readonly limits: Limits) {}
 
   spend(usd: number) {
     this.spentUsd += usd;
+  }
+
+  /**
+   * A call that came back without a token count. It may have been billed, so its worst case is
+   * held against the limit - but kept out of `spent`, which only reports what was measured.
+   */
+  holdUnmeasured(usd: number) {
+    this.unmeasuredUsd += usd;
+  }
+
+  get unmeasured() {
+    return this.unmeasuredUsd;
+  }
+
+  /** How long a call may still take. A limit only checked between calls cannot stop a hung one. */
+  get remainingMs() {
+    return Math.max(1, Math.ceil(this.limits.maxSeconds * 1000 - (Date.now() - this.startedAt)));
   }
 
   get elapsedSeconds() {
@@ -113,12 +139,16 @@ export class LimitWatch {
   }
 
   /** The reason to stop, or undefined to carry on. */
-  exceeded(): string | undefined {
+  exceeded(nextCallAtMostUsd = 0): string | undefined {
     if (this.elapsedSeconds > this.limits.maxSeconds) {
       return `limit reached: more than ${this.limits.maxSeconds}s`;
     }
     if (this.spentUsd > this.limits.maxCostUsd) {
       return `limit reached: more than $${this.limits.maxCostUsd}`;
+    }
+    const couldReach = this.spentUsd + this.unmeasuredUsd + nextCallAtMostUsd;
+    if (this.limits.neverExceedCost && couldReach > this.limits.maxCostUsd) {
+      return `limit reached: the next call could pass $${this.limits.maxCostUsd}`;
     }
     return undefined;
   }

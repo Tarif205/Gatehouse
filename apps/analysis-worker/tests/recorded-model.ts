@@ -13,7 +13,7 @@
  * recorded JSON goes through exactly the code a provider's answer would.
  *
  * What these tests therefore CANNOT show: that Claude actually drafts good records. Only the
- * acceptance run on claude-opus-5-5 can show that, and it is deliberately not part of
+ * acceptance run on claude-opus-5-6 can show that, and it is deliberately not part of
  * `pnpm test`.
  */
 

@@ -118,7 +118,7 @@ describe("analysis worker - architecture", () => {
     const model = await readFile(join(SRC, "model.ts"), "utf8");
     // Named in code, not read from the environment: a misconfigured .env must not be able to
     // quietly downgrade the one run that is meant to be evidence.
-    expect(model).toMatch(/ACCEPTANCE_MODEL = "claude-opus-5-5"/);
+    expect(model).toMatch(/ACCEPTANCE_MODEL = "claude-opus-5-6"/);
 
     const acceptance = await readFile(join(SRC, "acceptance-run.ts"), "utf8");
     expect(acceptance).toMatch(/ACCEPTANCE_MODEL/);

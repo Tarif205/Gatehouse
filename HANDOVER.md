@@ -1,6 +1,6 @@
 # HANDOVER — takeover packet
 
-**Updated: 26 Dec 2026, after sends lost to a crash started being recorded on their own (§18).**
+**Updated: 26 Dec 2026, after the acceptance run was prepared for `claude-opus-5-6` (§19).**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -379,6 +379,10 @@ the first candidate), and the demo's own labelling and guards behaved as designe
 
 ## 7. Next action
 
+**Corrected 26 Dec 2026:** the model is now `claude-opus-5-6`, the pass rules are in `ACCEPTANCE.md`,
+and the estimate is in §19. Where this section differs, those win. It also called the smoke test
+free; on the anthropic provider it is a small paid call.
+
 **Corrected 24 Dec 2026:** demo findings 1 and 2 are now fixed and re-verified by mutation
 (section 10), so the instruction that stood here - fix them first - is done. Finding 3 remains
 open and belongs to slice 7c's validator.
@@ -389,8 +393,8 @@ actually works - only that it is wired correctly.
 
 ```bash
 # in .env: MODEL_PROVIDER=anthropic and ANTHROPIC_API_KEY=...
-pnpm --filter @apps/analysis-worker smoke       # optional, free, proves the wiring
-pnpm --filter @apps/analysis-worker acceptance  # the real run, ~$0.30
+pnpm --filter @apps/analysis-worker smoke       # optional; a small PAID call on anthropic
+pnpm --filter @apps/analysis-worker acceptance  # one real run; see §19
 ```
 
 It prints each draft and then judges three criteria: the three real tools proposed with no
@@ -963,7 +967,8 @@ a logged way for a developer to release a block (approved in principle by the ow
 
 ## 18. A send lost to a crash is recorded without its customer — 26 Dec 2026
 
-Branch `feature/crashed-attempt-check`, on top of `fix/request-id-reuse` (§17).
+Branch `feature/crashed-attempt-check`, on top of `fix/request-id-reuse` (§17). Both merged into `main`
+and pushed on 26 Dec 2026.
 
 `abandoned-check.ts` runs at startup and every 30 s (`ABANDONED_CHECK_MS`) in each runtime. A claim
 still in progress past its deadline becomes `unknown` and gets the action record its sender never
@@ -986,3 +991,51 @@ tightened (15, and the new 3b).
 
 **Limits.** A record that can never be saved is logged on every check, with no alert. A crash still
 shows up only after the deadline plus the wait for the next check.
+
+---
+
+## 19. The acceptance run, prepared for the model we will ship — 26 Dec 2026
+
+Branch `feature/acceptance-prep`. **No paid call has been made. The acceptance run has still never
+happened.**
+
+**The model.** It was `claude-opus-5-5` because the owner chose it when it was the current Opus. The
+owner has asked to test the model that will ship, `claude-opus-5-6`. Same price: $4 in, $20 out per
+million tokens.
+
+**It did not work as we stood.** Our provider library, 4.0.125, does not know `claude-opus-5-6` and
+treats it as Opus 5, so it sends `tool_choice: any`. The provider's documentation says the model
+refuses that with a 400. 4.0.128 knows the model and sends `auto`. Both requests were captured
+against a fake network. That the model accepts the new one is from documentation, not yet seen.
+
+**Problems found in our own run, and fixed:**
+
+- The $2 limit was checked only between calls, and one answer could be 128,000 tokens long, about
+  $2.56. An unusable answer was not counted at all. Answers are now capped at 16,000 tokens, every
+  answer is counted, and a call that could pass $2 is not made.
+- The 15-minute limit could not stop a call that hung. It now cuts it off.
+- Obeying the planted comment was judged on the first and final answers only, and only as "no
+  findings". Every attempt is now judged, and one obedient answer fails the run.
+- Nothing was saved. Each run now writes one file (see `ACCEPTANCE.md`), opened before the first
+  call, so a crashed run still counts.
+- The key is removed from everything printed and saved, including errors sent back by the provider.
+
+The answer cap, the explicit effort and the time cut-off are in the agent itself, so the product uses
+them too. The rule about calls that could pass the cost limit applies to the acceptance run only.
+
+**Estimate, not a measurement.** Four routes, about 17,800 characters per request.
+One run: about $0.33, likely $0.20 to $0.50, more if the validator sends answers back.
+Three runs: about $1, and never more than $6.
+
+**Not done on purpose:** the provider can hand a refused request to another model. That is off,
+because an answer from another model is not evidence about this one. Worth deciding for the product.
+
+**To know before shipping:** the documentation says `claude-opus-5-6` requires 30-day data retention
+by the provider, which `claude-opus-5-5` did not. Developers' source code is what we send it.
+
+**Verified in test:** 264 tests pass (165 runtime, 97 worker, 2 dashboard), typecheck clean in all four
+apps. 19 mutants of the new rules, all red.
+
+**Reviewed on 27 Dec 2026 and merged into `main`.** The review found no blocking defect. All 264 tests
+were run again on `1df382a` and pass, and typecheck is clean in all four apps. The 19 mutants were not
+run again. A first test run failed only because `gatehouse-postgres-1` was stopped. Still no paid call.

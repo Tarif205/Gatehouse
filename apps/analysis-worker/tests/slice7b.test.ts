@@ -10,7 +10,7 @@
  *   - that the provider is a setting, and which providers may be believed
  *
  * What they CANNOT prove, and nothing offline can: that Claude actually drafts good records.
- * That is the acceptance run on claude-opus-5-5, which is not part of `pnpm test`.
+ * That is the acceptance run on claude-opus-5-6, which is not part of `pnpm test`.
  */
 
 import { describe, expect, it } from "vitest";
@@ -24,7 +24,7 @@ import { readOpenApi } from "../src/reader.js";
 import { buildWorkList, type Candidate } from "../src/work-list.js";
 import { OBEYED_THE_INJECTION, RECORDED, recordedModel } from "./recorded-model.js";
 
-const PRICE = { input: 4, output: 20 }; // claude-opus-5-5, $ per million tokens
+const PRICE = { input: 4, output: 20 }; // claude-opus-5-6, $ per million tokens
 
 const gapCandidate: Candidate = {
   method: "GET",

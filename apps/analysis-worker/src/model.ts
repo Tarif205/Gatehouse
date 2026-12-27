@@ -29,7 +29,18 @@ export type ProviderName = "anthropic" | "groq" | "ollama";
  * misconfigured environment cannot quietly downgrade the one run that is meant to be
  * evidence - the test asserts this exact id.
  */
-export const ACCEPTANCE_MODEL = "claude-opus-5-5";
+export const ACCEPTANCE_MODEL = "claude-opus-5-6";
+
+/**
+ * How the model is asked, written down so a result can say what it was a result OF.
+ *
+ *   effort          - the provider's own default for this model, sent explicitly so that a
+ *                     change of default cannot change the instrument without anyone noticing.
+ *   maxOutputTokens - about eight times a normal draft, thinking included. Left unset it is
+ *                     128,000, and ONE such answer costs more than a whole run may spend.
+ *   maxRetries      - for a busy or broken provider only, never for an answer we disliked.
+ */
+export const MODEL_SETTINGS = { effort: "medium", maxOutputTokens: 16_000, maxRetries: 2 } as const;
 
 /** Which providers may be believed, and which only prove the wiring works. */
 export const EVIDENCE_GRADE: Record<ProviderName, "evidence" | "smoke-test-only"> = {
