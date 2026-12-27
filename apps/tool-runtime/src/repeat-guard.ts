@@ -33,7 +33,7 @@ import type { CheckOutcome } from "@packages/shared";
 import { and, desc, eq, getTableColumns, gt, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import type { EarlierChoice } from "./confirmation.js";
 import type { Db } from "./db/client.js";
-import { actionClaims, actionRecords } from "./db/schema.js";
+import { actionClaims, actionRecords, requestIds } from "./db/schema.js";
 import type { RecordProtection } from "./record-protection.js";
 import { type ActionOutcome, saveActionRecord } from "./recorder.js";
 import type { LiveTool } from "./tool-loader.js";
@@ -247,6 +247,22 @@ export async function beginAction(
                     eq(actionRecords.toolName, a.toolName),
                     eq(actionRecords.requestId, a.requestId),
                     isNotNull(actionRecords.claimId),
+                  ),
+                ) as never,
+            ),
+            // The same, for an id whose action record has been deleted (retention.ts).
+            inArray(
+              actionClaims.id,
+              tx
+                .select({ id: requestIds.claimId })
+                .from(requestIds)
+                .where(
+                  and(
+                    eq(requestIds.projectSlug, a.projectSlug),
+                    eq(requestIds.customerId, a.customerId),
+                    eq(requestIds.toolName, a.toolName),
+                    eq(requestIds.requestId, a.requestId),
+                    isNotNull(requestIds.claimId),
                   ),
                 ) as never,
             ),

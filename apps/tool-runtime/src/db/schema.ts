@@ -25,6 +25,9 @@ export const projects = pgTable("project", {
   apiBaseUrl: text("api_base_url").notNull(),
   /** The NAME of the vault secret, never the secret itself (blueprint section 11). */
   appKeySecretName: text("app_key_secret_name").notNull(),
+  /** How long data is kept (retention.ts). The database refuses anything above the default. */
+  answerRetentionHours: integer("answer_retention_hours").notNull().default(24),
+  recordRetentionDays: integer("record_retention_days").notNull().default(365),
 });
 
 /** A set of approved records: draft, live or old. Exactly one live per project. */
@@ -148,6 +151,8 @@ export const actionRecords = pgTable("action_record", {
   /** The app's answer, ENCRYPTED. The ID says which key opens it. */
   result: jsonb("result"),
   resultKeyId: text("result_key_id"),
+  /** When the answer was saved. Still set once the answer is deleted, to say there was one. */
+  resultSavedAt: timestamp("result_saved_at"),
   /** Which action this attempt was about (`actionClaims`). */
   claimId: text("claim_id"),
   /** Which send of that action this records. Null when nothing was sent. Unique per action. */
@@ -205,6 +210,8 @@ export const requestIds = pgTable(
     inputsFingerprint: text("inputs_fingerprint").notNull(),
     inputsFingerprintKeyId: text("inputs_fingerprint_key_id").notNull(),
     firstUsedAt: timestamp("first_used_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The action this ID was about. Set when the action record that said so is deleted. */
+    claimId: text("claim_id"),
   },
   (t) => [primaryKey({ columns: [t.projectSlug, t.customerId, t.requestId] })],
 );
