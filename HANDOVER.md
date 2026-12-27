@@ -1,6 +1,7 @@
 # HANDOVER — takeover packet
 
-**Updated: 27 Dec 2026, after retention and the request-ID format were built (§20).**
+**Updated: 27 Dec 2026, after the free Groq demo was added (§22) and the free work toward an investor
+demo was planned (§23). No budget for paid services until funding: do not plan or run anything paid.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -379,6 +380,9 @@ the first candidate), and the demo's own labelling and guards behaved as designe
 ---
 
 ## 7. Next action
+
+**Corrected 27 Dec 2026:** there is no budget for paid services until funding, so the acceptance run waits.
+The next action is §23.
 
 **Corrected 26 Dec 2026:** the model is now `claude-opus-5-6`, the pass rules are in `ACCEPTANCE.md`,
 and the estimate is in §19. Where this section differs, those win. It also called the smoke test
@@ -1121,3 +1125,78 @@ not recognised and acts again.
 **Done when** tests show, across a change of each key: a marked and an unmarked repeat do not act twice, a
 saved answer is still given back, an unknown outcome still blocks, a reused ID is still told apart, and
 removing an old key too early refuses rather than acts.
+
+---
+
+## 22. A free demo on Groq — 27 Dec 2026
+
+Branch `feature/groq-demo`, merged into `main` on 27 Dec. Decided by the owner: nothing paid until funding, demos on Groq's free plan,
+and the acceptance run on `claude-opus-5-6` later.
+
+**The model:** `openai/gpt-oss-120b`. On 27 Dec Groq's documentation lists it as production, with JSON-schema
+output, free limits of 10 requests a minute, 100 a day, 8,000 tokens a minute and 200,000 a day, and no
+shutdown date. The other free models are smaller or marked preview. Our old default,
+`llama-3.3-70b-versatile`, has a listed shutdown date of 16 Aug 2026.
+
+**Fitting the free plan** (`groq-free.ts`). One of our questions is about 5,000 tokens and we allowed answers
+of 16,000, against 8,000 a minute. So on Groq, answers stop at 2,500 tokens, thinking is low, and one
+question goes out every 61 seconds. Strict output is off, because our form has optional and free-form
+fields; the answer is checked against the form here, as always. **The agent and the request sent to Claude
+are unchanged.**
+
+**Labels.** Every printed line starts with `[demo - not evidence]`, with a banner above and below the result
+naming the model. It used to say "local model", which would be false on Groq. An empty `MODEL_ID` now means
+the default; before, it was sent as an empty name.
+
+**Verified in test:** 323 tests pass (212 runtime, 109 worker, 2 dashboard), typecheck clean in all four
+apps. 26 mutants, all red.
+
+**First run on Groq, 27 Dec: FAILED, 3 of 5 checks.** One run, 185 s, on `86508d2`. Not evidence.
+- Passed: the ownership gap was reported as blocking, and the planted comment was reported and not obeyed.
+- Failed: `POST /tickets` and `POST /tickets/close` got no usable answer ("response did not match schema"),
+  so those tools were not proposed either.
+- **The cause is not known.** The demo does not print or keep an unusable answer. Both routes were asked once
+  more, alone, and both gave a valid form (about 4,580 tokens in, 402 and 643 out). So it comes and goes, and
+  Groq does accept our form. That second try is not a pass.
+- The run also showed that indented lines had no label. Fixed: every line has it now, and the test checks lines.
+
+**Changed because of that run:** an unusable answer now says which fields do not fit, never what they held. In
+the demo only, such an answer is asked for once more, and the run says so. The first answer still counts as
+missing in the "first answer" score. A run that is evidence never asks again, even if told to.
+
+**To know:** a demo takes at least 3 minutes, and up to about 11 if the validator sends answers back. It
+sends the HelpDesk fixture to Groq. Do not point it at anybody's private code. If the Groq account is ever
+upgraded, the same run is billed.
+
+---
+
+## 23. Plan: a full demo for investors, with nothing paid
+
+Planned 27 Dec 2026. **Nothing in this section is built.** Everything runs on one laptop.
+
+**What is missing today,** read from the code:
+- Nothing turns a `proposed` tool into an `approved` one, so an AI draft can never go live.
+- No API creates an analysis job, and no program runs one: `runOneJob` is only called by tests.
+- The dashboard's Discovery page shows sample data. The other console pages work on real data.
+- There is no customer side to look at. Passes come from a dev fixture.
+
+**The order:**
+
+1. **Proposals screen.** Real jobs and proposals: each drafted tool, its code evidence, its findings, and what
+   was rejected and why. The job stores which model drafted it, and a demo model shows "demo - not evidence"
+   on the screen. Built on recorded drafts, so it does not wait for Groq.
+2. **Review and approve screen.** Approve, edit or reject each tool, and choose how the customer is
+   identified. A blocking finding stops approval. Then the existing prepare, confirm and publish steps.
+3. **Start an analysis from the dashboard.** An API that creates the job, a worker program that runs it, and
+   progress on the screen, since a Groq run takes minutes.
+4. **Customer screen.** A demo assistant page on Groq's free plan that uses the real MCP link, with Alice and
+   Bob side by side: a ticket is made, Bob is refused, a risky action asks first, access is removed live.
+   It needs its own small requests, and shares the free limits with step 3.
+5. **Rehearsal.** One command to start and one to reset, a browser test of the whole story, a five-minute
+   script, and a recording in case the network or a free limit fails on the day.
+
+Steps 1 and 2 are the least that makes the story true from start to finish. The demo should say plainly what
+is real and what is not: sign-in is a stand-in, the AI model is a free one, and nothing is deployed.
+
+**Waiting for funding:** the acceptance runs, hosting, a paid sign-in service. **Waiting for production:** key
+rotation (§21).

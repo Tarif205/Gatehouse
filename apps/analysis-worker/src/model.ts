@@ -8,8 +8,8 @@
  *
  * Three providers, selected by MODEL_PROVIDER in .env:
  *   anthropic - the real thing. The acceptance test runs here and nowhere else.
- *   groq      - a free/cheap model. Smoke test only: proves a call goes out and an answer
- *               comes back. Its DRAFTS are not evidence of anything.
+ *   groq      - a free model, for the demo and the smoke test. Its DRAFTS are not evidence
+ *               of anything. What its free plan needs is in groq-free.ts.
  *   ollama    - the same, locally, with no account at all.
  *
  * Automated tests use none of them. They use a recorded model (see tests/recorded-model.ts),
@@ -21,6 +21,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGroq } from "@ai-sdk/groq";
 import type { LanguageModel } from "ai";
 import { createOllama } from "ollama-ai-provider-v2";
+import { GROQ_FREE, paced, withFreeLimits } from "./groq-free.js";
 
 export type ProviderName = "anthropic" | "groq" | "ollama";
 
@@ -59,7 +60,7 @@ export type ChosenModel = {
 
 const DEFAULT_MODEL_IDS: Record<ProviderName, string> = {
   anthropic: ACCEPTANCE_MODEL,
-  groq: "llama-3.3-70b-versatile",
+  groq: GROQ_FREE.modelId,
   // Small enough to sit entirely in 4GB of VRAM, and a coder model, which matters: the
   // task is reading source. Override with MODEL_ID for a bigger machine.
   ollama: "qwen2.5-coder:3b",
@@ -80,9 +81,13 @@ function readProvider(env: NodeJS.ProcessEnv): ProviderName {
  * silently analysed a customer's repository with whatever happened to be configured would
  * produce drafts nobody could account for.
  */
-export function chooseModel(env: NodeJS.ProcessEnv = process.env): ChosenModel {
+export function chooseModel(
+  env: NodeJS.ProcessEnv = process.env,
+  /** Told when a question is held back, so a run can say why nothing seems to happen. */
+  opts: { onWait?: (ms: number) => void } = {},
+): ChosenModel {
   const provider = readProvider(env);
-  const modelId = (env.MODEL_ID ?? DEFAULT_MODEL_IDS[provider]).trim();
+  const modelId = env.MODEL_ID?.trim() || DEFAULT_MODEL_IDS[provider];
   const grade = EVIDENCE_GRADE[provider];
 
   switch (provider) {
@@ -94,7 +99,10 @@ export function chooseModel(env: NodeJS.ProcessEnv = process.env): ChosenModel {
     case "groq": {
       const apiKey = env.GROQ_API_KEY;
       if (!apiKey) throw new Error("GROQ_API_KEY is not set");
-      return { provider, modelId, grade, model: createGroq({ apiKey })(modelId) };
+      // `fetch` is looked up at each call, so a test can replace it.
+      const send = paced((url, init) => fetch(url, init), GROQ_FREE.gapMs, opts.onWait);
+      const model = withFreeLimits(createGroq({ apiKey, fetch: send })(modelId));
+      return { provider, modelId, grade, model };
     }
     case "ollama": {
       // No key: it is a local server. A wrong address should fail loudly at call time.

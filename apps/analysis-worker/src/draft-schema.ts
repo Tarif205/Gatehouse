@@ -68,5 +68,24 @@ export const draftRecordSchema = z.object({
   reasonNotACustomerAction: z.string().max(300).optional(),
 });
 
+/**
+ * Why an answer does not fit the form: which field, and what is wrong with it. The values are left
+ * out, because an answer may quote the repository and a reason gets printed.
+ */
+export function whyUnusable(text: string): string {
+  let answer: unknown;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    return text.trim() === "" ? "the answer was empty" : "the answer was not complete JSON";
+  }
+  const { error } = draftRecordSchema.safeParse(answer);
+  if (!error) return "the form fits, so something else was wrong";
+  return error.issues
+    .slice(0, 5)
+    .map((i) => `${i.path.length > 0 ? i.path.join(".") : "the form"} (${i.code})`)
+    .join("; ");
+}
+
 export type DraftRecord = z.infer<typeof draftRecordSchema>;
 export type Finding = z.infer<typeof findingSchema>;
