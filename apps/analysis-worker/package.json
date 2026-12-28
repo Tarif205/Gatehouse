@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "dev": "tsx --env-file-if-exists=../../.env src/worker.ts",
     "smoke": "tsx --env-file-if-exists=../../.env src/smoke-test.ts",
     "acceptance": "tsx --env-file-if-exists=../../.env src/acceptance-run.ts",
     "demo": "tsx --env-file-if-exists=../../.env src/demo-run.ts",

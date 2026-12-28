@@ -76,6 +76,33 @@ export async function saveProgress(sql: Sql, jobId: string, progress: Record<str
   await sql`UPDATE "job" SET progress = ${sql.json(progress as never)} WHERE id = ${jobId}`;
 }
 
+/**
+ * True while this job is still ours to finish. Another worker may have given it up as lost, for
+ * example after this computer slept, and results written then would belong to a failed job.
+ */
+export async function stillRunning(sql: Sql, jobId: string): Promise<boolean> {
+  return (await sql`SELECT 1 FROM "job" WHERE id = ${jobId} AND status = 'running'`).length > 0;
+}
+
+/** How long a worker may be silent before it is taken for dead. It speaks every few seconds. */
+export const WORKER_SILENT_SECONDS = 60;
+
+/**
+ * Fails every running job whose worker has gone silent, so it neither runs for ever nor keeps a
+ * project from being analysed again. It is not started again: a person should see it stopped.
+ */
+export async function failLostJobs(sql: Sql): Promise<number> {
+  const lost = await sql`
+    UPDATE "job" j SET status = 'failed', finished_at = now(),
+      failure_reason = 'the worker stopped before this analysis finished; start it again'
+    WHERE j.status = 'running'
+      AND coalesce(j.claimed_at, j.created_at) < now() - make_interval(secs => ${WORKER_SILENT_SECONDS})
+      AND NOT EXISTS (SELECT 1 FROM "worker" w WHERE w.id = j.claimed_by
+        AND w.seen_at > now() - make_interval(secs => ${WORKER_SILENT_SECONDS}))
+    RETURNING j.id`;
+  return lost.length;
+}
+
 export async function finishJob(
   sql: Sql,
   jobId: string,
@@ -86,7 +113,7 @@ export async function finishJob(
     SET status = ${outcome.status},
         failure_reason = ${outcome.status === "failed" ? outcome.reason : null},
         finished_at = now()
-    WHERE id = ${jobId}`;
+    WHERE id = ${jobId} AND status = 'running'`;
 }
 
 /**

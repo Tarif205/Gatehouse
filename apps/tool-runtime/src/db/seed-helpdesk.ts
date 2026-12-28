@@ -16,6 +16,10 @@ export const HELPDESK_SEED = {
     name: "HelpDesk",
     /** Read at call time, never at import time - see seed() below. */
     appKeySecretName: "APP_KEY_HELPDESK",
+    /** What an analysis reads: the fixture's own folder, at the commit checked out now. */
+    sourceRef: "HEAD",
+    sourceSubpath: "fixtures/helpdesk",
+    sourcePolicy: "Customers may create tickets and see only their own.",
   },
   version: { id: "ver_helpdesk_1", number: 1, status: "live" as const },
   records: [
@@ -151,6 +155,9 @@ export async function seed(url = process.env.DATABASE_URL) {
     name: s.project.name,
     api_base_url: apiBaseUrl,
     app_key_secret_name: s.project.appKeySecretName,
+    source_ref: s.project.sourceRef,
+    source_subpath: s.project.sourceSubpath,
+    source_policy: s.project.sourcePolicy,
   })}`;
   await sql`INSERT INTO version ${sql({
     id: s.version.id,

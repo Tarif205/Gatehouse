@@ -90,7 +90,7 @@ describe("the saved run", () => {
 it("tells a job that is waiting from one that is finished", () => {
   const waiting = show(analysis({ status: "submitted", proposals: [] }));
   expect(waiting).toContain("Waiting to start");
-  expect(waiting).toContain("Results appear here when it finishes");
+  expect(waiting).toContain("Waiting for the worker to pick it up");
   expect(show(analysis())).not.toContain("Results appear here");
 });
 

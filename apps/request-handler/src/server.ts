@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 import { resolvePort, startListening } from "@packages/shared";
 import { accessChangeRequestSchema, listAccess, listAccessChanges, setAccess } from "./access.js";
 import { listAnalyses } from "./analyses.js";
+import { analysisSetup, startAnalysis, startAnalysisSchema } from "./analysis-jobs.js";
 import { makeSql, type Sql } from "./db.js";
 import {
   confirmTool,
@@ -62,7 +63,7 @@ export function createAccessApi(sql: Sql) {
       if (req.method === "GET" && parts[2] === "analyses" && !parts[3]) {
         const analyses = await listAnalyses(sql, projectSlug);
         if (!analyses) return json(res, 404, { error: "Project not found" });
-        return json(res, 200, { analyses });
+        return json(res, 200, { analyses, ...(await analysisSetup(sql, projectSlug)) });
       }
 
       if (req.method === "GET" && parts[2] === "analyses" && parts[4] === "review") {
@@ -75,6 +76,13 @@ export function createAccessApi(sql: Sql) {
         for await (const chunk of req) raw += chunk;
         return JSON.parse(raw || "{}") as T;
       };
+
+      if (req.method === "POST" && parts[2] === "analyses" && !parts[3]) {
+        const parsed = startAnalysisSchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: "requestedBy, and nothing else, is required" });
+        const result = await startAnalysis(sql, projectSlug, parsed.data.requestedBy);
+        return result.ok ? json(res, 202, result) : json(res, 409, { error: result.reason });
+      }
 
       if (req.method === "POST" && parts[2] === "proposals" && parts[3] && parts[4] === "decision") {
         const parsed = decisionSchema.safeParse(await readBody());
