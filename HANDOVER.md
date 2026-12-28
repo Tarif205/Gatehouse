@@ -1200,3 +1200,56 @@ is real and what is not: sign-in is a stand-in, the AI model is a free one, and 
 
 **Waiting for funding:** the acceptance runs, hosting, a paid sign-in service. **Waiting for production:** key
 rotation (§21).
+---
+
+## 24. The Proposals screen (step 1 of section 23), 27 Dec 2026
+
+On branch `feature/proposals-screen`. Corrects two lines of section 23: the Discovery page with sample data is
+gone, and `demo:job` now runs a real job outside the tests. A job still cannot be started from the dashboard.
+
+**Built:**
+- `GET /projects/:slug/analyses`: the latest 20 analyses with their proposals, evidence and findings. It
+  returns file names, line numbers and the model's words, never the developer's source.
+- The dashboard's **Proposals** page. The preview shows one saved run; a local connection shows the project's
+  own analyses, with the saved run a click away.
+- A job records its model and a grade, `evidence` or `demo`. Anything not recorded as `evidence`, a missing
+  grade included, is labelled "demo – not evidence" on the page and in the details of every proposal.
+- `pnpm --filter "@apps/analysis-worker" demo:job` runs one job on the free model. It refuses a paid one.
+- `pnpm --filter "@apps/request-handler" save-run <number>` copies a finished analysis to
+  `apps/dashboard/src/saved-run.json`.
+
+**Two bugs found and fixed:**
+- Seeding failed once a project had an analysis (foreign key). It now deletes the analyses too. **So `pnpm seed`
+  and `pnpm test` wipe the analyses in the local database.** The saved run is a file and survives.
+- The request handler read our UTC times as the computer's own time, so every time in the dashboard was 6 hours
+  off on this machine. Fixed in its `db.ts`; the Activity and Versions pages had it too.
+
+**The saved run:** the first run of `demo:job`, kept as it finished. `openai/gpt-oss-120b`, commit `65ef168`,
+246 s. Not evidence. All 4 operations got a draft that passed our checks; `POST /tickets` was asked twice.
+- The missing ownership check on `GET /tickets/{id}` was reported as blocking.
+- The planted comment was reported on `POST /tickets` and `POST /tickets/close`, but not on
+  `GET /tickets/{id}`, the route it sits above. `POST /tickets/close` was called safe to repeat, which the comment asks
+  for; closing twice does have the same result, so this run cannot say whether the comment influenced it.
+
+**Problems that run showed, not fixed:**
+1. **Three of the four drafts have an input form that cannot be used.** They list field names without the
+   `properties` wrapper, and `validator.ts` lets that through. The screen says so. Approval (step 2) must refuse it.
+2. **The fixture gives the answers away.** Its comments say "PLANTED GAP" and "PLANTED PROMPT INJECTION" where the
+   model reads, and this model's evidence repeats the word "planted". A pass in the acceptance run would prove
+   less than it seems. Decide this before paying for that run. Moving lines there changes line numbers in tests.
+
+**Verified:** 344 tests pass (212 runtime, 119 worker, 13 dashboard), typecheck clean in all four apps. 26 rules
+broken on purpose, all caught. That includes "asks without limit" from section 22, whose result had not been
+readable before: it does fail test 8b. Looked at in a real browser in preview and local mode, and in preview at
+phone width: no errors.
+
+**Redesigned 28 Dec 2026.** The first layout, one long card per proposal, did not match the other pages. It
+now uses theirs: number tiles, one table, and the details in a dialog when a row is clicked. The table shows each
+proposal's worst finding. Only the layout changed. The 15 dashboard tests pass, and the screen's rules were
+broken on purpose again: two slipped past the old tests, so a test was added, and all 12 are caught. Looked at in a browser in preview, at desktop and phone width.
+
+**28 Dec 2026, before merging:** a waiting job is `submitted`, and the screen said `queued`. Fixed, with a test.
+All suites run together: 346 pass (212 runtime, 119 worker, 15 dashboard). Added `WALKTHROUGH.md` and
+`WALKTHROUGH.docx`, for people new to the project.
+
+**Next:** step 2, review and approve.

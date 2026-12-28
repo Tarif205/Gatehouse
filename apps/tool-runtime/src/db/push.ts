@@ -351,6 +351,13 @@ CREATE TABLE IF NOT EXISTS "finding" (
   "created_at" timestamp NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS "finding_proposal_idx" ON "finding" ("proposal_id");
+-- Which model drafted a job's proposals, and whether its drafts may be believed. Null: not
+-- recorded, which every reader must treat as not evidence.
+ALTER TABLE "job"
+  ADD COLUMN IF NOT EXISTS "model_id" text,
+  ADD COLUMN IF NOT EXISTS "model_grade" text CHECK ("model_grade" IN ('evidence','demo'));
+-- The first answer did not fit the form, and it was asked for once more. Only demos do that.
+ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "asked_again" boolean NOT NULL DEFAULT false;
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

@@ -4,7 +4,16 @@ Run `pnpm dev:dashboard` at the repository root and open http://127.0.0.1:5173.
 The home page has a pausable pixel animation and three simulated requests. Open
 `/overview` for the console. The simulation never contacts the API.
 The default preview uses generated HelpDesk data. Permission edits in preview last until reload.
-Discovery is a sample walkthrough in both modes.
+
+**Proposals** shows what an analysis suggested for each operation: the evidence, the findings and
+the drafts our checks rejected. The preview shows one saved run. A local connection shows the
+project's own analyses, with the saved run a click away. A run on anything but the evidence model
+carries the label "demo – not evidence" on the page and in the details of every proposal.
+
+- `pnpm --filter "@apps/analysis-worker" demo:job` runs one real analysis on the free model in
+  `.env` and writes it to the local database (about 5 minutes on Groq's free plan).
+- `pnpm --filter "@apps/request-handler" save-run <number>` copies a finished analysis to
+  `src/saved-run.json`, which needs no database, network or model to show.
 
 Use **Switch workspace** at the bottom of the sidebar or open `/login` for the
 workspace picker. This screen offers preview and local access without authenticating

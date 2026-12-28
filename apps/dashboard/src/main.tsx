@@ -37,13 +37,14 @@ import Home from "./Home";
 import { Signal, Workspace } from "./Workspace";
 import { preview, load, api, type Call, type Tool, type Grant, type Version } from "./data";
 import { Overview, Calls } from "./Overview";
+import { Proposals } from "./Proposals";
 const pages = {
   overview: ["Overview", LayoutDashboard],
   tools: ["Tools", Boxes],
   access: ["Access control", Users],
   versions: ["Versions", Layers],
   activity: ["Activity", Activity],
-  discovery: ["Discovery", ScanSearch],
+  proposals: ["Proposals", ScanSearch],
   guide: ["Guide", BookOpen],
 } as const;
 type Page = keyof typeof pages;
@@ -244,15 +245,14 @@ function App() {
     const [name, Icon] = pages[k];
     return (
       <React.Fragment key={k}>
-        {(k === "overview" || k === "discovery" || k === "guide") && (
+        {(k === "overview" || k === "proposals" || k === "guide") && (
           <small className="group">
-            {k === "overview" ? "Workspace" : k === "discovery" ? "Analysis" : "Resources"}
+            {k === "overview" ? "Workspace" : k === "proposals" ? "Analysis" : "Resources"}
           </small>
         )}
         <button className={page === k ? "active" : ""} onClick={() => go(k)}>
           <Icon size={18} />
           {name}
-          {k === "discovery" && <small className="tag">Preview</small>}
         </button>
       </React.Fragment>
     );
@@ -495,34 +495,7 @@ function App() {
                   {!data.versions.length && <p>No versions for this project.</p>}
                 </section>
               )}
-              {page === "discovery" && (
-                <section className="card">
-                  <h3>HelpDesk discovery preview</h3>
-                  <p>
-                    This example uses sample evidence. Repository connection and proposal approval are still
-                    in development.
-                  </p>
-                  {demo.tools
-                    .filter((t) => t.version_id === "3")
-                    .map((t) => (
-                      <button key={t.tool_name} className="row" onClick={() => details(t)}>
-                        <code>
-                          {t.api_method} {t.api_path}
-                        </code>
-                        <span>{t.tool_name}</span>
-                        <span className="badge">Draft</span>
-                        <ChevronRight />
-                      </button>
-                    ))}
-                  <div className="warning">
-                    <b>GET /tickets/&#123;id&#125; · Blocking finding</b>
-                    <p>
-                      This route looks up a ticket without checking its owner. A customer could read someone
-                      else’s ticket. Resolve ownership before approval.
-                    </p>
-                  </div>
-                </section>
-              )}
+              {page === "proposals" && <Proposals key={slug} slug={slug} />}
               {page === "guide" && (
                 <section className="card guide">
                   <h3>How Gatehouse works</h3>
@@ -533,7 +506,7 @@ function App() {
                     ],
                     [
                       "Review",
-                      "The model drafts one tool from selected evidence. A developer decides which tools to approve. Proposal validation is still in development.",
+                      "The model drafts one tool from selected evidence. Our checks reject a draft whose evidence does not hold up. A developer decides which tools to approve; approving here is still in development.",
                     ],
                     [
                       "Set access",

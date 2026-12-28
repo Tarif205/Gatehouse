@@ -228,8 +228,8 @@ export default function Home() {
                 </div>
               ))}
             </div>
-            <a className="more" href="/discovery">
-              Inspect the sample proposal ↗
+            <a className="more" href="/proposals">
+              See what a real demo run proposed ↗
             </a>
           </section>
           <section id="checks">

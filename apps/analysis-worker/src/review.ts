@@ -13,6 +13,7 @@
 
 import type { EvidenceFile } from "./analyse.js";
 import { type CandidateDraft, type DraftArgs, type DraftOutcome, draftCandidate } from "./discovery-agent.js";
+import { whyUnusable } from "./draft-schema.js";
 import type { LimitWatch } from "./job-runner.js";
 import { type Problem, problemsForAgent, validateDraft } from "./validator.js";
 import type { Candidate } from "./work-list.js";
@@ -20,7 +21,12 @@ import type { Candidate } from "./work-list.js";
 /** Three attempts: the first answer, and two chances to fix what was named. */
 export const MAX_ATTEMPTS = 3;
 
-export type ReviewedDraft =
+export type ReviewedDraft = Reviewed & {
+  /** An answer did not fit the form and was asked for once more, so that nobody hides it. */
+  askedAgain?: boolean;
+};
+
+type Reviewed =
   | { ok: true; draft: CandidateDraft; attempts: number; firstDraft?: CandidateDraft }
   /** The agent answered, repeatedly, and the answer never satisfied the validator. */
   | {
@@ -66,6 +72,14 @@ export type ReviewArgs = Omit<DraftArgs, "corrections"> & {
 };
 
 export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft> {
+  let askedAgain = false;
+  const reviewed = await attempts(args, () => {
+    askedAgain = true;
+  });
+  return askedAgain ? { ...reviewed, askedAgain } : reviewed;
+}
+
+async function attempts(args: ReviewArgs, onAskAgain: () => void): Promise<Reviewed> {
   const maxAttempts = args.maxAttempts ?? MAX_ATTEMPTS;
   let corrections: string | undefined;
   let last: { draft: CandidateDraft; problems: Problem[] } | undefined;
@@ -82,6 +96,7 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
 
     if (args.askAgainIfUnusable && !askedAgain && !out.ok && out.unusableText !== undefined) {
       askedAgain = true;
+      onAskAgain();
       args.onAttempt?.(attempt, "asked-again", [], out);
       out = await draftCandidate({ ...args, corrections });
     }
@@ -94,7 +109,8 @@ export async function draftAndValidate(args: ReviewArgs): Promise<ReviewedDraft>
         return {
           ok: false,
           rejected: false,
-          reason: out.reason,
+          reason:
+            out.unusableText === undefined ? out.reason : `${out.reason} ${whyUnusable(out.unusableText)}`,
           stoppedByLimit: out.stoppedByLimit,
           firstDraft,
           attempts: attempt,

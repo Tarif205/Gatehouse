@@ -135,7 +135,7 @@ export async function writeProposals(
       await tx`insert into proposal (
         id, job_id, project_slug, api_method, api_path, tool_name, description, effect,
         input_schema, evidence, needs_confirmation, safe_to_repeat, not_a_customer_action,
-        reason_not_a_customer_action, outcome, problems, attempts, detail
+        reason_not_a_customer_action, outcome, problems, attempts, detail, asked_again
       ) values (
         ${id}, ${args.jobId}, ${args.projectSlug}, ${candidate.method}, ${candidate.path},
         ${draft?.toolName ?? null}, ${draft?.description ?? null}, ${draft?.effect ?? null},
@@ -145,7 +145,8 @@ export async function writeProposals(
         ${draft ? String(draft.safeToRepeat) : null},
         ${draft?.notACustomerAction ?? false},
         ${draft?.reasonNotACustomerAction ?? null},
-        ${outcome}, ${tx.json(problems)}, ${reviewed.attempts}, ${detail}
+        ${outcome}, ${tx.json(problems)}, ${reviewed.attempts}, ${detail},
+        ${reviewed.askedAgain ?? false}
       )`;
       result.proposals++;
 

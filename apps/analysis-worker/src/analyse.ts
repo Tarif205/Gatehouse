@@ -12,6 +12,7 @@ import type { LanguageModel } from "ai";
 import type { Sql } from "./db.js";
 import { fetchCode } from "./fetcher.js";
 import { finishJob, type Job, type Limits, LimitWatch, saveProgress } from "./job-runner.js";
+import type { ChosenModel } from "./model.js";
 import { type CandidateOutcome, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
 import { type ScanOutcome, scanText } from "./redact.js";
@@ -146,6 +147,10 @@ export async function runOneJob(
     limits?: Limits;
     /** Supply one to run the discovery pass. Omitted, the job stops at the work list. */
     model?: LanguageModel;
+    /** Which model that is. Left out, the job says nothing, and is shown as not evidence. */
+    drafter?: { modelId: string; grade: ChosenModel["grade"] };
+    /** See ReviewArgs. For demos only. */
+    askAgainIfUnusable?: boolean;
     pricePerMTok?: { input: number; output: number };
   },
 ): Promise<{ ok: true; read: ReadResult; written?: WriteResult } | { ok: false; reason: string }> {
@@ -192,6 +197,12 @@ export async function runOneJob(
     // reviewer that no agent has drafted and no validator has checked.
     if (!opts.model) return { ok: true, read };
 
+    if (opts.drafter) {
+      const grade = opts.drafter.grade === "evidence" ? "evidence" : "demo";
+      await sql`UPDATE "job" SET model_id = ${opts.drafter.modelId}, model_grade = ${grade}
+        WHERE id = ${job.id}`;
+    }
+
     // ---- the discovery pass ----------------------------------------------------------
     const outcomes: CandidateOutcome[] = [];
     /** Names already spoken for, so the next candidate is told rather than colliding. */
@@ -211,6 +222,7 @@ export async function runOneJob(
         watch,
         pricePerMTok: opts.pricePerMTok,
         taken,
+        askAgainIfUnusable: opts.askAgainIfUnusable,
       });
       outcomes.push({ candidate, reviewed });
       if (reviewed.ok && !reviewed.draft.notACustomerAction) taken.add(reviewed.draft.toolName);

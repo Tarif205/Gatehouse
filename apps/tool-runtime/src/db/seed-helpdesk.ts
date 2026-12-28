@@ -142,6 +142,8 @@ export async function seed(url = process.env.DATABASE_URL) {
     WHERE version_id IN (SELECT id FROM version WHERE project_slug = ${s.project.slug})`;
   await sql`DELETE FROM capability_record WHERE project_slug = ${s.project.slug}`;
   await sql`DELETE FROM version WHERE project_slug = ${s.project.slug}`;
+  // Takes its proposals and findings with it. A job left behind would block the next line.
+  await sql`DELETE FROM job WHERE project_slug = ${s.project.slug}`;
   await sql`DELETE FROM project WHERE slug = ${s.project.slug}`;
 
   await sql`INSERT INTO project ${sql({
