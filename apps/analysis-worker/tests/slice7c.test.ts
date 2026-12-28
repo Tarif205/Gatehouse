@@ -67,7 +67,7 @@ function soundDraft(over: Partial<DraftRecord> = {}) {
         line: 231,
       },
     ],
-    inputSchema: { type: "object", properties: { ticket_id: { type: "string" } } },
+    inputSchema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
     ...over,
     operation: { method: "GET", path: "/tickets/{id}" },
   };
@@ -211,6 +211,7 @@ describe("slice 7c - the validator", () => {
       inputSchema: {
         type: "object",
         properties: {
+          id: { type: "string" },
           ticket_id: { type: "string" },
           assignee_id: { type: "string" },
           reporter_id: { type: "string" },
@@ -220,6 +221,7 @@ describe("slice 7c - the validator", () => {
           key: { type: "string" },
           title: { type: "string" },
         },
+        required: ["id"],
       },
     });
     expect(out).toEqual({ ok: true });

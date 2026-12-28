@@ -1,6 +1,6 @@
 {
   "openapi": "3.1.0",
-  "info": { "title": "HelpDesk (test fixture)", "version": "0.1.0" },
+  "info": { "title": "HelpDesk", "version": "0.1.0" },
   "paths": {
     "/tickets": {
       "post": {

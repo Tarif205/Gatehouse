@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "DEV-ONLY TEST FIXTURE. Not part of the product. Never shipped or deployed.",
+  "description": "DEV-ONLY. For local development, never deployed.",
   "scripts": {
     "dev": "tsx src/server.ts"
   },

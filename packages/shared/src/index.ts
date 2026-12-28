@@ -1,2 +1,3 @@
 export * from "./capability-record.js";
+export * from "./input-schema.js";
 export * from "./listen.js";

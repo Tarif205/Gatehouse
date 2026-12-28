@@ -15,6 +15,7 @@
  * named, a bounded number of times - see review.ts.
  */
 
+import { inputSchemaProblems } from "@packages/shared";
 import type { EvidenceFile } from "./analyse.js";
 import type { CandidateDraft } from "./discovery-agent.js";
 import type { Candidate } from "./work-list.js";
@@ -27,6 +28,7 @@ export type Problem = {
     | "link-past-end-of-file"
     | "identity-input"
     | "no-link-to-source"
+    | "unusable-input-schema"
     | "tool-name-taken";
   /** Addressed to the agent: it is handed back verbatim on a retry. */
   message: string;
@@ -202,6 +204,15 @@ export function validateDraft(args: {
         `No evidence cites "${shown}", which is the file this operation was found in and the ` +
         `only source you were shown. At least one piece of evidence must come from it.`,
     });
+  }
+
+  // ---- 5. the product can use the input schema ----------------------------------------
+  // The first saved demo run had three drafts of four whose inputs had no `properties`, and
+  // all three passed. One that becomes no tool has no inputs to use, so it is not asked.
+  if (!args.draft.notACustomerAction) {
+    for (const why of inputSchemaProblems(args.draft.inputSchema, args.candidate.path)) {
+      problems.push({ kind: "unusable-input-schema", message: `The inputSchema cannot be used: ${why}.` });
+    }
   }
 
   return problems.length === 0 ? { ok: true } : { ok: false, problems };
