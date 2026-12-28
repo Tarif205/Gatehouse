@@ -388,6 +388,22 @@ CREATE TABLE IF NOT EXISTS "review_decision" (
   "created_at" timestamp NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS "review_decision_proposal_idx" ON "review_decision" ("proposal_id","created_at");
+
+-- Step 3 of the demo plan: starting an analysis from the website. Which code belongs to a
+-- project is set up here and never sent by the browser, or a request could name any folder
+-- the worker can read. Null: no code is connected, so nothing can be analysed.
+ALTER TABLE "project"
+  ADD COLUMN IF NOT EXISTS "source_ref" text,
+  ADD COLUMN IF NOT EXISTS "source_subpath" text,
+  ADD COLUMN IF NOT EXISTS "source_policy" text;
+-- A worker says here that it is alive. Without it, "waiting" and "nobody is listening" look
+-- the same, and a job whose worker was killed would run for ever.
+CREATE TABLE IF NOT EXISTS "worker" (
+  "id" text PRIMARY KEY,
+  "model_id" text NOT NULL,
+  "model_grade" text NOT NULL,
+  "seen_at" timestamp NOT NULL DEFAULT now()
+);
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

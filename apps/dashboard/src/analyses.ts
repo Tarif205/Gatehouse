@@ -23,7 +23,7 @@ export type Analysis = {
   id: string;
   number: number;
   status: string;
-  progress: { step?: string; done?: number; of?: number } | null;
+  progress: { step?: string; candidate?: string; done?: number; of?: number } | null;
   failureReason: string | null;
   commitSha: string | null;
   sourceSubpath: string | null;
@@ -33,6 +33,11 @@ export type Analysis = {
   createdAt: string;
   finishedAt: string | null;
   proposals: Proposal[];
+};
+/** What an analysis would read, and whether a worker is there to run it (analysis-jobs.ts). */
+export type Setup = {
+  source: { ref: string; subpath: string | null } | null;
+  worker: { modelId: string; modelGrade: string } | null;
 };
 export type SavedRun = { savedAt: string; project: string; analysis: Analysis };
 

@@ -18,12 +18,14 @@ import { push } from "../src/db/push.js";
 import { seed } from "../src/db/seed-helpdesk.js";
 import { callTool, callToolModern, runtime } from "./helpers.js";
 
-type Mode = "ok" | "slow" | "late" | "empty" | "hang" | "drop" | number;
+type Mode = "ok" | "held" | "slow" | "late" | "empty" | "hang" | "drop" | number;
 let mode: Mode = "ok";
 let acted = 0;
 /** The Idempotency-Key of every request the app received. */
 let keys: string[] = [];
 let onActed: (() => void) | undefined;
+/** What a "held" answer waits for. */
+let held: Promise<void> = Promise.resolve();
 let app: Server;
 let rt: ReturnType<typeof runtime>;
 let alice: string;
@@ -96,6 +98,7 @@ beforeAll(async () => {
     if (mode === "empty") return void res.writeHead(204).end();
     if (typeof mode === "number") return void res.writeHead(mode).end("{}");
     if (mode === "slow") await sleep(300);
+    if (mode === "held") await held;
     if (mode === "late") await sleep(TIMEOUT_MS + 700);
     res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ id }));
   });
@@ -124,6 +127,7 @@ beforeEach(async () => {
   acted = 0;
   keys = [];
   delete process.env.IN_PROGRESS_WAIT_MS;
+  process.env.APP_CALL_TIMEOUT_MS = String(TIMEOUT_MS);
   process.env.INPUT_FINGERPRINT_KEY = fingerprintKey;
   onActed = undefined;
   await seed();
@@ -288,10 +292,17 @@ describe("the block", () => {
 
   it("10. a second request waits a limited time, then says so without sending", async () => {
     process.env.IN_PROGRESS_WAIT_MS = "150";
-    mode = "slow"; // 300 ms
+    // The first one cannot finish before the second is answered, however busy this computer is.
+    process.env.APP_CALL_TIMEOUT_MS = "20000";
+    let release = () => {};
+    held = new Promise((done) => {
+      release = done;
+    });
+    mode = "held";
     const first = create("H-1");
     while (acted === 0) await sleep(5);
     const second = await create("H-2");
+    release();
     expect(text(second)).toMatch(/still in progress/);
     expect(second.payload?.result).toMatchObject({ isError: true });
     expect(json(await first)).toEqual({ id: 1 });

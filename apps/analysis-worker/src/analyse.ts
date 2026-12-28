@@ -11,7 +11,7 @@ import { join, relative } from "node:path";
 import type { LanguageModel } from "ai";
 import type { Sql } from "./db.js";
 import { fetchCode } from "./fetcher.js";
-import { finishJob, type Job, type Limits, LimitWatch, saveProgress } from "./job-runner.js";
+import { finishJob, type Job, type Limits, LimitWatch, saveProgress, stillRunning } from "./job-runner.js";
 import type { ChosenModel } from "./model.js";
 import { type CandidateOutcome, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
@@ -235,6 +235,9 @@ export async function runOneJob(
     }
 
     await saveProgress(sql, job.id, { step: "writing proposals", drafted: outcomes.length });
+    if (!(await stillRunning(sql, job.id))) {
+      return { ok: false, reason: "this job was given up as lost, so its results were not written" };
+    }
     const written = await writeProposals(sql, { jobId: job.id, projectSlug: job.projectSlug }, outcomes);
     // Not "done": the proposals exist and a human has not looked at them yet.
     await finishJob(sql, job.id, { status: "ready_for_review" });

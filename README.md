@@ -68,6 +68,7 @@ Two terminals:
 pnpm dev:helpdesk             # the fixture app        -> http://localhost:4001
 pnpm dev:runtime              # the tool runtime       -> http://localhost:8420
 pnpm dev:access               # the request handler    -> http://localhost:8421
+pnpm dev:worker               # runs analyses started from the dashboard (free models only)
 ```
 
 Then mint a pass and point an MCP client at `http://localhost:8420/helpdesk`:

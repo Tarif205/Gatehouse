@@ -1,7 +1,7 @@
 # HANDOVER — takeover packet
 
 **Updated: 28 Dec 2026, after both problems from §24 were fixed and the demo was run again (§25).
-A developer can now approve, edit, reject and publish proposals (§26). No budget for paid services until funding: do not plan or run anything paid.**
+A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27). No budget for paid services until funding: do not plan or run anything paid.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -1327,6 +1327,40 @@ approve, refuse bad inputs, reject, locked approval, prepare, confirm, publish. 
 
 **Good to know:**
 - `review.test.ts` uses the same ports as the other tests that start HelpDesk. Run them one after another, as `pnpm test`
-  does. Run side by side, they disturb each other: that once failed `unknown-outcome.test.ts`.
+  does. *(Corrected 29 Dec 2026: this said that sharing ports had failed `unknown-outcome.test.ts`. It had not; see
+  section 27.)*
 - A new or changed tool goes live with access for nobody. Access is then given on the Access control page.
 - Who approves is a typed name. There is still no developer sign-in.
+
+---
+
+## 27. Starting an analysis from the website, 29 Dec 2026
+
+On branch `feature/analyze-button`. Step 3 of section 23.
+
+**Built:**
+- **An Analyze button** on the Proposals page. It asks for a name, says what will be read and by which model, and
+  shows the job live: submitted, running with a count of operations, then ready for review or failed with the reason.
+  The results appear on the same page. The tab can be closed meanwhile.
+- **`pnpm dev:worker`**, a program that waits for jobs and runs them one at a time. The website only writes the job to
+  the database. The worker refuses a model that costs money, so a click cannot spend any.
+- What is read is a setting of the project (`source_ref`, `source_subpath`, `source_policy`), never part of the request:
+  a browser must not be able to point the worker at another folder. **A project seeded before this has no such setting**,
+  and its button stays off until `pnpm seed` (which also wipes its analyses) or an update of those three columns.
+- One open analysis per project. Two clicks at once make one job.
+- The worker reports every 5 seconds that it is alive. The page says when none is running. A job whose worker has been
+  silent for a minute is failed with a reason by the next worker, and results that arrive after that are not written.
+
+**Verified:** 419 tests pass (235 runtime, 158 worker, 26 dashboard), typecheck clean in all four apps. 25 rules broken
+on purpose. Three slipped past at first and got tests, and all 25 are now caught. In a real browser on a copy of the
+local database: clicked with no worker running, saw the warning, started the worker, and a full run on Groq's free plan
+went from submitted to ready for review in 8 minutes, with no errors.
+
+**That run (analysis 3, not evidence, not saved)** gave the same picture as the saved one: four usable drafts, the
+missing ownership check found, the planted comment not reported.
+
+**A test that depended on luck, fixed:** `unknown-outcome.test.ts` test 10 failed in two full runs. It gave the app 300 ms
+and the second request 150 ms, so on a busy computer the first could finish early, and the message it failed with says
+exactly that. This is the likely cause, not a proven one: load on the processor alone did not reproduce it. The app now
+holds its answer until the second request has been answered, so timing no longer matters. It still fails when the
+limit is removed. No product code changed.

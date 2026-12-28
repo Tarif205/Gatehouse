@@ -10,7 +10,9 @@ import {
   isDemo,
   type Proposal,
   type SavedRun,
+  type Setup,
 } from "./analyses";
+import { Analyze, Progress } from "./Analyze";
 import { Decide } from "./Decide";
 import type { DecisionBody, Review, ReviewedTool } from "./review";
 import savedRun from "./saved-run.json";
@@ -36,13 +38,12 @@ const answer = (value: string | null) =>
 export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?: () => void }) {
   const [number, setNumber] = useState(0),
     [showSaved, setShowSaved] = useState(false);
-  const query = useQuery<{ analyses: Analysis[] }>({
+  const query = useQuery<{ analyses: Analysis[] } & Setup>({
     queryKey: ["analyses", slug],
     queryFn: () => api(slug, "analyses"),
     enabled: !!slug,
     retry: false,
-    refetchInterval: (q) =>
-      q.state.data?.analyses.some((a) => a.status === "running" || a.status === "submitted") ? 5000 : false,
+    refetchInterval: (q) => (q.state.data?.analyses.some(isUnfinished) ? 2000 : false),
   });
   const analyses = query.data?.analyses ?? [];
   const chosen = analyses.find((a) => a.number === number) ?? analyses[0];
@@ -73,6 +74,17 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
   return (
     <>
       <div className="toolbar">
+        {query.data && !showSaved && (
+          <Analyze
+            slug={slug}
+            setup={query.data}
+            busy={analyses.some(isUnfinished)}
+            started={() => {
+              setNumber(0); // the newest one, which is the one just started
+              return query.refetch();
+            }}
+          />
+        )}
         <button className="secondary" aria-pressed={showSaved} onClick={() => setShowSaved(!showSaved)}>
           {showSaved ? "Back to this project" : "Show the saved demo run"}
         </button>
@@ -105,13 +117,18 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
         <p>Loading analyses…</p>
       ) : chosen ? (
         <>
-          <AnalysisView key={chosen.id} analysis={chosen} reviewing={reviewing} />
+          <AnalysisView
+            key={chosen.id}
+            analysis={chosen}
+            reviewing={reviewing}
+            workerMissing={!query.data.worker}
+          />
           {review.isError && <p role="alert">Couldn’t load the decisions: {review.error.message}</p>}
         </>
       ) : (
         <section className="card">
           <h3>No analysis yet</h3>
-          <p>Nothing has read this project’s code yet, so there are no proposals.</p>
+          <p>Nothing has read this project’s code yet, so there are no proposals. Click Analyze to start.</p>
         </section>
       )}
     </>
@@ -126,6 +143,7 @@ export type Reviewing = {
   send: (proposalId: string, body: DecisionBody) => Promise<void>;
 };
 
+const isUnfinished = (a: Analysis) => a.status === "running" || a.status === "submitted";
 const isBlocked = (p: Proposal) => p.outcome === "accepted" && p.findings.some((f) => f.level === "blocking");
 
 /** A sound draft of an unsafe operation is not a pass: a green badge over that would mislead. */
@@ -147,9 +165,12 @@ export function AnalysisView({
   analysis: a,
   savedAt,
   reviewing,
+  workerMissing,
 }: {
   analysis: Analysis;
   savedAt?: string;
+  /** Nobody is there to run it. Only matters while it is unfinished. */
+  workerMissing?: boolean;
   /** Absent for the saved run, which nobody can approve. */
   reviewing?: Reviewing;
 }) {
@@ -161,7 +182,7 @@ export function AnalysisView({
     else dialog.current?.close();
   }, [open]);
   const demo = isDemo(a);
-  const unfinished = a.status === "running" || a.status === "submitted";
+  const unfinished = isUnfinished(a);
   const blocked = a.proposals.filter(isBlocked).length;
   const passed = a.proposals.filter((p) => p.outcome === "accepted").length - blocked;
   const stats = [
@@ -172,7 +193,7 @@ export function AnalysisView({
   ];
   return (
     <>
-      {demo && (
+      {demo && (a.modelId || !unfinished) && (
         <div className="demoStrip" role="note">
           <DemoBadge />
           <small>
@@ -181,17 +202,19 @@ export function AnalysisView({
           </small>
         </div>
       )}
-      <div className="stats">
-        {stats.map(({ title, value, icon: Icon, color }) => (
-          <div className="card stat" key={title}>
-            <label>
-              <Icon size={17} color={color} />
-              {title}
-            </label>
-            <strong>{value}</strong>
-          </div>
-        ))}
-      </div>
+      {a.proposals.length > 0 && (
+        <div className="stats">
+          {stats.map(({ title, value, icon: Icon, color }) => (
+            <div className="card stat" key={title}>
+              <label>
+                <Icon size={17} color={color} />
+                {title}
+              </label>
+              <strong>{value}</strong>
+            </div>
+          ))}
+        </div>
+      )}
       <section className="card">
         <div className="line">
           <h3>Suggested tools</h3>
@@ -202,13 +225,7 @@ export function AnalysisView({
           {a.sourceSubpath || "the whole repository"}
           {a.commitSha && ` at commit ${a.commitSha.slice(0, 7)}`}.
         </small>
-        {unfinished && (
-          <p>
-            {a.progress?.of
-              ? `${a.progress.done ?? 0} of ${a.progress.of} operations done.`
-              : "Results appear here when it finishes."}
-          </p>
-        )}
+        {(unfinished || a.status === "failed") && <Progress analysis={a} workerMissing={workerMissing} />}
         {a.failureReason && <p className="warning">{a.failureReason}</p>}
         {a.proposals.length > 0 && (
           <div className="scroll">
@@ -248,7 +265,9 @@ export function AnalysisView({
       {reviewing?.review.version ? (
         <DraftVersion reviewing={reviewing} />
       ) : (
-        <small>These are suggestions. Nothing here is published, and no customer can use any of it.</small>
+        a.proposals.length > 0 && (
+          <small>These are suggestions. Nothing here is published, and no customer can use any of it.</small>
+        )
       )}
       <dialog ref={dialog} className="wide" onClose={() => setOpen(undefined)}>
         {open && (
