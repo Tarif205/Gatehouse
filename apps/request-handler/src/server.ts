@@ -22,6 +22,7 @@ import {
   reviewVersion,
   rollback,
 } from "./publishing.js";
+import { decide, decisionSchema, readReview } from "./reviewing.js";
 
 const json = (res: import("node:http").ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { "content-type": "application/json" });
@@ -45,10 +46,14 @@ export function createAccessApi(sql: Sql) {
         const [project] = await sql`select name, slug from project where slug = ${projectSlug}`;
         if (!project) return json(res, 404, { error: "Project not found" });
         const versions = await sql`select id, number, status, published_at, published_by,
-          access_copied_from from version where project_slug = ${projectSlug} order by number desc`;
-        const tools = await sql`select version_id, tool_name, description, effect, api_method,
-          api_path, needs_confirmation, safe_to_repeat, access_review from capability_record
-          where project_slug = ${projectSlug} and status = 'approved' order by tool_name`;
+          access_copied_from, access_prepared from version where project_slug = ${projectSlug} order by number desc`;
+        // Who drafted it stays with the tool after approval: a person decided, but a free model wrote it.
+        const tools = await sql`select r.version_id, r.tool_name, r.description, r.effect, r.api_method,
+          r.api_path, r.needs_confirmation, r.safe_to_repeat, r.access_review,
+          p.id is not null as drafted_by_ai, j.model_grade
+          from capability_record r left join proposal p on p.capability_record_id = r.id
+            left join job j on j.id = p.job_id
+          where r.project_slug = ${projectSlug} and r.status = 'approved' order by r.tool_name`;
         const calls = await sql`select tool_name, customer_id, outcome, created_at, app_called
           from action_record where project_slug = ${projectSlug} order by created_at desc limit 500`;
         return json(res, 200, { project, versions, tools, calls });
@@ -60,11 +65,26 @@ export function createAccessApi(sql: Sql) {
         return json(res, 200, { analyses });
       }
 
+      if (req.method === "GET" && parts[2] === "analyses" && parts[4] === "review") {
+        const review = await readReview(sql, projectSlug, Number(parts[3]) || 0);
+        return review ? json(res, 200, review) : json(res, 404, { error: "no such analysis for this app" });
+      }
+
       const readBody = async <T>(): Promise<T> => {
         let raw = "";
         for await (const chunk of req) raw += chunk;
         return JSON.parse(raw || "{}") as T;
       };
+
+      if (req.method === "POST" && parts[2] === "proposals" && parts[3] && parts[4] === "decision") {
+        const parsed = decisionSchema.safeParse(await readBody());
+        if (!parsed.success) {
+          const why = parsed.error.issues.map((i) => `${i.path.join(".") || "request"}: ${i.message}`);
+          return json(res, 422, { error: why.join("; ") });
+        }
+        const result = await decide(sql, projectSlug, parts[3], parsed.data);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+      }
 
       // --- publishing (slice 5) --------------------------------------------
       // /projects/:slug/versions/:versionId/<action>

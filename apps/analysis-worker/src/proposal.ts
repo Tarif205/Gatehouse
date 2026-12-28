@@ -162,15 +162,17 @@ export async function writeProposals(
       if (versionId && reviewed.ok && !reviewed.draft.notACustomerAction && !collides) {
         written.add(reviewed.draft.toolName);
         const d = reviewed.draft;
+        const recordId = randomUUID();
         await tx`insert into capability_record (
           id, project_slug, version_id, tool_name, description, input_schema, connection_type,
           api_method, api_path, identity_mechanism, effect, needs_confirmation, safe_to_repeat, status
         ) values (
-          ${randomUUID()}, ${args.projectSlug}, ${versionId}, ${d.toolName}, ${d.description},
+          ${recordId}, ${args.projectSlug}, ${versionId}, ${d.toolName}, ${d.description},
           ${tx.json(d.inputSchema as Record<string, never>)}, 'http', ${d.operation.method}, ${d.operation.path},
           ${tx.json({ type: "unset" })}, ${d.effect},
           ${cautious(d.needsConfirmation, true)}, ${cautious(d.safeToRepeat, false)}, 'proposed'
         )`;
+        await tx`update proposal set capability_record_id = ${recordId} where id = ${id}`;
       }
     }
   });

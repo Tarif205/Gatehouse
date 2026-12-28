@@ -358,6 +358,36 @@ ALTER TABLE "job"
   ADD COLUMN IF NOT EXISTS "model_grade" text CHECK ("model_grade" IN ('evidence','demo'));
 -- The first answer did not fit the form, and it was asked for once more. Only demos do that.
 ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "asked_again" boolean NOT NULL DEFAULT false;
+
+-- Step 2 of the demo plan: review. Which record a proposal became, so a decision about one is
+-- a decision about the other even after the developer renames the tool.
+ALTER TABLE "proposal"
+  ADD COLUMN IF NOT EXISTS "capability_record_id" text REFERENCES "capability_record"("id") ON DELETE SET NULL;
+-- Analyses from before the link existed. The worker copied these fields as they were, so an
+-- exact match in the same project is the same draft; one that matches two records is left alone.
+UPDATE "proposal" p SET "capability_record_id" = m."record_id"
+FROM (
+  SELECT p2."id" AS "proposal_id", min(r."id") AS "record_id"
+  FROM "proposal" p2 JOIN "capability_record" r ON r."project_slug" = p2."project_slug"
+    AND r."status" = 'proposed' AND r."tool_name" = p2."tool_name" AND r."api_method" = p2."api_method"
+    AND r."api_path" = p2."api_path" AND r."description" = p2."description" AND r."effect" = p2."effect"
+  WHERE p2."capability_record_id" IS NULL AND p2."outcome" = 'accepted'
+  GROUP BY p2."id" HAVING count(*) = 1
+) m WHERE m."proposal_id" = p."id";
+-- Whether the draft's access was compared with the live version since its last change. Without
+-- it, a tool approved after the comparison would go live without its change being flagged.
+ALTER TABLE "version" ADD COLUMN IF NOT EXISTS "access_prepared" boolean NOT NULL DEFAULT false;
+-- Every decision ever made. The latest one is what holds; the earlier ones are never edited.
+CREATE TABLE IF NOT EXISTS "review_decision" (
+  "id" text PRIMARY KEY,
+  "proposal_id" text NOT NULL REFERENCES "proposal"("id") ON DELETE CASCADE,
+  "decision" text NOT NULL CHECK ("decision" IN ('approve','reject')),
+  "decided_by" text NOT NULL,
+  "reason" text,
+  "approved_tool" jsonb,
+  "created_at" timestamp NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "review_decision_proposal_idx" ON "review_decision" ("proposal_id","created_at");
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

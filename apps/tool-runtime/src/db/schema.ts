@@ -44,6 +44,8 @@ export const versions = pgTable(
     publishedBy: text("published_by"),
     /** The version this version's access was copied forward from (blueprint 8.8). */
     accessCopiedFrom: text("access_copied_from"),
+    /** False after any review decision: the comparison with the live version must be made again. */
+    accessPrepared: boolean("access_prepared").notNull().default(false),
   },
   (t) => [index("version_project_status_idx").on(t.projectSlug, t.status)],
 );

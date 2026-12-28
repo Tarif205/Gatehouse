@@ -23,6 +23,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Sql } from "./db.js";
+import { whyNotServable } from "./reviewing.js";
 
 /** The fields that decide whether the permission question has changed (blueprint 8.8). */
 type ComparedTool = {
@@ -98,6 +99,9 @@ export async function prepareAccess(
   const previous = await liveVersion(sql, projectSlug);
 
   return await sql.begin(async (tx) => {
+    // Locked and read again: a decision about one of its tools must not land in between.
+    const [still] = await tx`select status from version where id = ${draftVersionId} for update`;
+    if (still?.status !== "draft") return { ok: false as const, reason: "that version is not a draft" };
     const draftTools = await tx<ComparedTool[]>`
       select ${tx.unsafe(COMPARED_COLUMNS)} from capability_record
       where version_id = ${draftVersionId} and status = 'approved'`;
@@ -153,7 +157,8 @@ export async function prepareAccess(
     }
 
     await tx`
-      update version set access_copied_from = ${previous?.id ?? null} where id = ${draftVersionId}`;
+      update version set access_copied_from = ${previous?.id ?? null}, access_prepared = true
+      where id = ${draftVersionId}`;
 
     return { ok: true as const, copiedFrom: previous?.id ?? null, tools };
   });
@@ -223,22 +228,39 @@ export async function publish(
   if (!draft) return { ok: false, reason: "no such version for this app" };
   if (draft.status !== "draft") return { ok: false, reason: "that version is not a draft" };
 
-  const pending = await sql<{ tool_name: string }[]>`
-    select tool_name from capability_record
-    where version_id = ${versionId} and access_review = 'pending'`;
-  if (pending.length > 0) {
-    return {
-      ok: false,
-      reason: `these tools changed and their access is not confirmed yet: ${pending
-        .map((t) => t.tool_name)
-        .join(", ")}`,
-    };
-  }
-
   return await sql.begin(async (tx) => {
+    const [still] = await tx<
+      { status: string; access_prepared: boolean; access_copied_from: string | null }[]
+    >`
+      select status, access_prepared, access_copied_from from version where id = ${versionId} for update`;
+    if (still?.status !== "draft") return { ok: false as const, reason: "that version is not a draft" };
+
     const current = await tx<{ id: string }[]>`
       select id from version
       where project_slug = ${projectSlug} and status = 'live' for update`;
+    // The comparison is only worth something if it was made with these tools and with the
+    // version that is live now.
+    if (!still.access_prepared || still.access_copied_from !== (current[0]?.id ?? null)) {
+      return {
+        ok: false as const,
+        reason: "prepare access first: it has not been compared with the live version",
+      };
+    }
+    const pending = await tx<{ tool_name: string }[]>`
+      select tool_name from capability_record
+      where version_id = ${versionId} and access_review = 'pending'`;
+    if (pending.length > 0) {
+      return {
+        ok: false as const,
+        reason: `these tools changed and their access is not confirmed yet: ${pending
+          .map((t) => t.tool_name)
+          .join(", ")}`,
+      };
+    }
+    const problems = await whyNotServable(tx, versionId);
+    if (problems.length > 0) {
+      return { ok: false as const, reason: `cannot publish: ${problems.join("; ")}` };
+    }
     if (current[0]) {
       await tx`update version set status = 'old' where id = ${current[0].id}`;
     }
