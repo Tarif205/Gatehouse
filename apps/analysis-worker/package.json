@@ -8,7 +8,8 @@
     "test": "vitest run",
     "smoke": "tsx --env-file-if-exists=../../.env src/smoke-test.ts",
     "acceptance": "tsx --env-file-if-exists=../../.env src/acceptance-run.ts",
-    "demo": "tsx --env-file-if-exists=../../.env src/demo-run.ts"
+    "demo": "tsx --env-file-if-exists=../../.env src/demo-run.ts",
+    "demo:job": "tsx --env-file-if-exists=../../.env src/demo-job.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.128",

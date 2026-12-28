@@ -12,6 +12,7 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { resolvePort, startListening } from "@packages/shared";
 import { accessChangeRequestSchema, listAccess, listAccessChanges, setAccess } from "./access.js";
+import { listAnalyses } from "./analyses.js";
 import { makeSql, type Sql } from "./db.js";
 import {
   confirmTool,
@@ -51,6 +52,12 @@ export function createAccessApi(sql: Sql) {
         const calls = await sql`select tool_name, customer_id, outcome, created_at, app_called
           from action_record where project_slug = ${projectSlug} order by created_at desc limit 500`;
         return json(res, 200, { project, versions, tools, calls });
+      }
+
+      if (req.method === "GET" && parts[2] === "analyses" && !parts[3]) {
+        const analyses = await listAnalyses(sql, projectSlug);
+        if (!analyses) return json(res, 404, { error: "Project not found" });
+        return json(res, 200, { analyses });
       }
 
       const readBody = async <T>(): Promise<T> => {

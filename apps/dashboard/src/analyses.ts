@@ -1,0 +1,69 @@
+/** The shape GET /projects/:slug/analyses returns. The request handler owns it (analyses.ts). */
+export type Finding = { level: string; message: string; file: string; line: number };
+export type Proposal = {
+  id: string;
+  apiMethod: string;
+  apiPath: string;
+  toolName: string | null;
+  description: string | null;
+  effect: string | null;
+  inputSchema: unknown;
+  evidence: { file: string; line: number; supports: string }[];
+  needsConfirmation: string | null;
+  safeToRepeat: string | null;
+  outcome: string;
+  reasonDismissed: string | null;
+  problems: { kind: string; message: string }[];
+  attempts: number;
+  askedAgain: boolean;
+  detail: string | null;
+  findings: Finding[];
+};
+export type Analysis = {
+  id: string;
+  number: number;
+  status: string;
+  progress: { step?: string; done?: number; of?: number } | null;
+  failureReason: string | null;
+  commitSha: string | null;
+  sourceSubpath: string | null;
+  modelId: string | null;
+  modelGrade: string | null;
+  requestedBy: string;
+  createdAt: string;
+  finishedAt: string | null;
+  proposals: Proposal[];
+};
+export type SavedRun = { savedAt: string; project: string; analysis: Analysis };
+
+export const DEMO_LABEL = "demo – not evidence";
+
+/**
+ * Everything is labelled a demo unless the record says "evidence" outright. A missing or
+ * unfamiliar grade is not proof of anything, so it gets the label too.
+ */
+export const isDemo = (a: Pick<Analysis, "modelGrade">) => a.modelGrade !== "evidence";
+
+/** Blocking first, whatever order they arrived in: those stop a tool from being approved. */
+export const blockingFirst = (findings: Finding[]) =>
+  [...findings].sort((a, b) => Number(b.level === "blocking") - Number(a.level === "blocking"));
+
+export type Input = { name: string; type: string; required: boolean };
+/**
+ * The top-level inputs of a JSON Schema. A model drafted it and our checks do not require the
+ * shape, so names without a usable form are reported as that. Saying "none" would hide them.
+ */
+export function inputs(schema: unknown): { usable: Input[]; unusable: string[] } {
+  const s = schema as { properties?: unknown; required?: unknown } | null;
+  if (!s || typeof s !== "object") return { usable: [], unusable: [] };
+  if (!s.properties || typeof s.properties !== "object") {
+    return { usable: [], unusable: Object.keys(s).filter((k) => k !== "type" && k !== "required") };
+  }
+  const required = Array.isArray(s.required) ? s.required : [];
+  const usable = Object.entries(s.properties).map(([name, p]) => ({
+    name,
+    type: typeof p?.type === "string" ? p.type : "any",
+    required: required.includes(name),
+  }));
+  return { usable, unusable: [] };
+}

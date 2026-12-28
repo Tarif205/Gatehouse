@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx --env-file-if-exists=../../.env src/server.ts",
+    "save-run": "tsx --env-file-if-exists=../../.env src/save-run.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

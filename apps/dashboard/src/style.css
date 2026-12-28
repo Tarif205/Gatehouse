@@ -1004,3 +1004,66 @@ form select {
     padding: 9px 12px;
   }
 }
+.demoLabel {
+  margin: 0;
+  padding: 4px 9px;
+  border-radius: 20px;
+  text-transform: none;
+}
+.demoStrip,
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.app div.stat:hover {
+  background: var(--panel);
+}
+.proposals tbody tr {
+  cursor: pointer;
+}
+.proposals .finding {
+  max-width: 330px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+dialog.wide {
+  width: min(600px, 94vw);
+}
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.details p {
+  margin: 0;
+}
+.details .entry {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  padding: 14px 0 0;
+}
+.blocking {
+  color: #ffbc84;
+}
+.details summary {
+  cursor: pointer;
+}
+.details details p {
+  margin-top: 10px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: minmax(110px, 170px) minmax(0, 1fr);
+  gap: 9px 16px;
+  font-size: 13px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.facts dt {
+  color: var(--muted);
+}

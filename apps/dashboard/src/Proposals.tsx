@@ -1,0 +1,304 @@
+import { useQuery } from "@tanstack/react-query";
+import { ArrowUpRight, CheckCircle2, CircleSlash, ScanSearch, ShieldOff, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api } from "./data";
+import {
+  type Analysis,
+  blockingFirst,
+  DEMO_LABEL,
+  inputs,
+  isDemo,
+  type Proposal,
+  type SavedRun,
+} from "./analyses";
+import savedRun from "./saved-run.json";
+
+const saved = savedRun as SavedRun;
+const when = (iso: string) => new Date(iso).toLocaleString();
+const OUTCOMES: Record<string, string> = {
+  accepted: "Passed",
+  rejected: "Rejected",
+  dismissed: "Not a customer action",
+  undrafted: "No usable answer",
+};
+const STATUSES: Record<string, string> = {
+  submitted: "Waiting to start",
+  running: "Running",
+  ready_for_review: "Ready for review",
+  failed: "Failed",
+};
+const answer = (value: string | null) =>
+  value === "true" ? "Yes" : value === "false" ? "No" : "Not settled by the code";
+
+/** On a local connection: the project's real analyses, with the saved run a click away. */
+export function Proposals({ slug }: { slug: string }) {
+  const [number, setNumber] = useState(0),
+    [showSaved, setShowSaved] = useState(false);
+  const query = useQuery<{ analyses: Analysis[] }>({
+    queryKey: ["analyses", slug],
+    queryFn: () => api(slug, "analyses"),
+    enabled: !!slug,
+    retry: false,
+    refetchInterval: (q) =>
+      q.state.data?.analyses.some((a) => a.status === "running" || a.status === "submitted") ? 5000 : false,
+  });
+  const analyses = query.data?.analyses ?? [];
+  const chosen = analyses.find((a) => a.number === number) ?? analyses[0];
+  if (!slug) return <AnalysisView analysis={saved.analysis} savedAt={saved.savedAt} />;
+  return (
+    <>
+      <div className="toolbar">
+        <button className="secondary" aria-pressed={showSaved} onClick={() => setShowSaved(!showSaved)}>
+          {showSaved ? "Back to this project" : "Show the saved demo run"}
+        </button>
+        {!showSaved && analyses.length > 1 && (
+          <select
+            aria-label="Analysis"
+            value={chosen?.number}
+            onChange={(e) => setNumber(Number(e.target.value))}
+          >
+            {analyses.map((a) => (
+              <option key={a.id} value={a.number}>
+                Analysis {a.number}, {when(a.createdAt)}
+                {isDemo(a) ? ` (${DEMO_LABEL})` : ""}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {showSaved ? (
+        <AnalysisView analysis={saved.analysis} savedAt={saved.savedAt} />
+      ) : query.isError ? (
+        <section className="card">
+          <h3>Couldn’t load the analyses</h3>
+          <p>{query.error.message}</p>
+          <button className="primary" onClick={() => query.refetch()}>
+            Retry
+          </button>
+        </section>
+      ) : query.isPending ? (
+        <p>Loading analyses…</p>
+      ) : chosen ? (
+        <AnalysisView key={chosen.id} analysis={chosen} />
+      ) : (
+        <section className="card">
+          <h3>No analysis yet</h3>
+          <p>Nothing has read this project’s code yet, so there are no proposals.</p>
+        </section>
+      )}
+    </>
+  );
+}
+
+const isBlocked = (p: Proposal) => p.outcome === "accepted" && p.findings.some((f) => f.level === "blocking");
+
+/** A sound draft of an unsafe operation is not a pass: a green badge over that would mislead. */
+function Outcome({ proposal: p }: { proposal: Proposal }) {
+  const blocked = isBlocked(p);
+  const tone = blocked || p.outcome === "rejected" ? "refused" : p.outcome === "accepted" ? "success" : "";
+  return <span className={`badge ${tone}`}>{blocked ? "Blocked" : (OUTCOMES[p.outcome] ?? p.outcome)}</span>;
+}
+const DemoBadge = () => <span className="badge warning demoLabel">{DEMO_LABEL}</span>;
+
+/** The one line that says most about a proposal: its worst finding, or why there is no tool. */
+const summary = (p: Proposal) =>
+  blockingFirst(p.findings)[0]?.message ?? p.problems[0]?.message ?? p.reasonDismissed ?? p.detail ?? "None";
+
+/** One analysis. Shared by the saved run and live ones, so neither can lose its label. */
+export function AnalysisView({ analysis: a, savedAt }: { analysis: Analysis; savedAt?: string }) {
+  const [open, setOpen] = useState<Proposal>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (open) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [open]);
+  const demo = isDemo(a);
+  const unfinished = a.status === "running" || a.status === "submitted";
+  const blocked = a.proposals.filter(isBlocked).length;
+  const passed = a.proposals.filter((p) => p.outcome === "accepted").length - blocked;
+  const stats = [
+    { title: "Operations read", value: a.proposals.length, icon: ScanSearch, color: "#39e1c8" },
+    { title: "Passed our checks", value: passed, icon: CheckCircle2, color: "#43d9aa" },
+    { title: "Blocked", value: blocked, icon: ShieldOff, color: "#ffab69" },
+    { title: "No tool", value: a.proposals.length - passed - blocked, icon: CircleSlash, color: "#a89af8" },
+  ];
+  return (
+    <>
+      {demo && (
+        <div className="demoStrip" role="note">
+          <DemoBadge />
+          <small>
+            {a.modelId ? `Drafted by ${a.modelId}, a free model.` : "The model behind this was not recorded."}{" "}
+            It says nothing about how well the finished product drafts tools.
+          </small>
+        </div>
+      )}
+      <div className="stats">
+        {stats.map(({ title, value, icon: Icon, color }) => (
+          <div className="card stat" key={title}>
+            <label>
+              <Icon size={17} color={color} />
+              {title}
+            </label>
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </div>
+      <section className="card">
+        <div className="line">
+          <h3>Suggested tools</h3>
+          <span className="badge">{STATUSES[a.status] ?? a.status}</span>
+        </div>
+        <small>
+          {savedAt ? "Saved copy of run" : "Analysis"} {a.number}, {when(a.createdAt)}. Read{" "}
+          {a.sourceSubpath || "the whole repository"}
+          {a.commitSha && ` at commit ${a.commitSha.slice(0, 7)}`}.
+        </small>
+        {unfinished && (
+          <p>
+            {a.progress?.of
+              ? `${a.progress.done ?? 0} of ${a.progress.of} operations done.`
+              : "Results appear here when it finishes."}
+          </p>
+        )}
+        {a.failureReason && <p className="warning">{a.failureReason}</p>}
+        {a.proposals.length > 0 && (
+          <div className="scroll">
+            <table className="proposals">
+              <thead>
+                <tr>
+                  {["Tool", "Operation", "Result", "Main finding", ""].map((t) => (
+                    <th key={t}>{t}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {a.proposals.map((p) => (
+                  <tr key={p.id} onClick={() => setOpen(p)}>
+                    <td>
+                      <button className="code">{p.toolName ?? "No tool"}</button>
+                    </td>
+                    <td>
+                      {p.apiMethod} {p.apiPath}
+                    </td>
+                    <td>
+                      <Outcome proposal={p} />
+                    </td>
+                    <td className="finding" title={summary(p)}>
+                      {summary(p)}
+                    </td>
+                    <td>
+                      <ArrowUpRight size={15} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      <small>These are suggestions. Nothing here is published, and no customer can use any of it.</small>
+      <dialog ref={dialog} className="wide" onClose={() => setOpen(undefined)}>
+        {open && <Details proposal={open} demo={demo} close={() => setOpen(undefined)} />}
+      </dialog>
+    </>
+  );
+}
+
+export function Details({
+  proposal: p,
+  demo,
+  close,
+}: {
+  proposal: Proposal;
+  demo: boolean;
+  close?: () => void;
+}) {
+  const fields = inputs(p.inputSchema);
+  return (
+    <div className="details">
+      <div className="line">
+        <h2>{p.toolName ?? "No tool suggested"}</h2>
+        <button aria-label="Close" onClick={close}>
+          <X size={20} />
+        </button>
+      </div>
+      <div className="badges">
+        <code>
+          {p.apiMethod} {p.apiPath}
+        </code>
+        <Outcome proposal={p} />
+        {demo && <DemoBadge />}
+      </div>
+      {p.description && <p>{p.description}</p>}
+      {p.reasonDismissed && (
+        <div className="entry">
+          <b>Why it is not a customer action</b>
+          <p>{p.reasonDismissed}</p>
+        </div>
+      )}
+      {p.detail && p.detail !== p.reasonDismissed && (
+        <div className="entry">
+          <b>What went wrong</b>
+          <p>{p.detail}</p>
+        </div>
+      )}
+      {blockingFirst(p.findings).map((f, i) => (
+        <div key={i} className="entry">
+          <b className={f.level === "blocking" ? "blocking" : ""}>
+            {f.level === "blocking" ? "Blocking: fix before approval" : "Worth checking"}
+          </b>
+          <p>{f.message}</p>
+          <code>
+            {f.file}:{f.line}
+          </code>
+        </div>
+      ))}
+      {p.problems.length > 0 && (
+        <div className="entry">
+          <b>Problems our checks found</b>
+          {p.problems.map((x, i) => (
+            <p key={i}>{x.message}</p>
+          ))}
+        </div>
+      )}
+      {p.toolName && (
+        <dl className="facts">
+          <dt>Effect</dt>
+          <dd>{p.effect || "Not stated"}</dd>
+          <dt>Ask the customer first</dt>
+          <dd>{answer(p.needsConfirmation)}</dd>
+          <dt>Safe to repeat</dt>
+          <dd>{answer(p.safeToRepeat)}</dd>
+          <dt>Inputs</dt>
+          <dd>
+            {fields.unusable.length > 0
+              ? `The draft names ${fields.unusable.join(", ")}, but not in a form that can be used. Fix this before approval.`
+              : fields.usable.length === 0
+                ? "None"
+                : fields.usable
+                    .map((f) => `${f.name} (${f.type}${f.required ? ", required" : ""})`)
+                    .join(", ")}
+          </dd>
+        </dl>
+      )}
+      {p.evidence.length > 0 && (
+        <details>
+          <summary>Where the code shows this ({p.evidence.length})</summary>
+          {p.evidence.map((e, i) => (
+            <p key={i}>
+              <code>
+                {e.file}:{e.line}
+              </code>{" "}
+              {e.supports}
+            </p>
+          ))}
+        </details>
+      )}
+      <small>
+        {p.attempts} {p.attempts === 1 ? "attempt" : "attempts"}
+        {p.askedAgain && ". The first answer did not fit the form, so it was asked once more."}
+      </small>
+    </div>
+  );
+}
