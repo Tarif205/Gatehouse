@@ -1159,3 +1159,99 @@ dialog.wide {
 .run progress::-moz-progress-bar {
   background: #45ecd3;
 }
+.customers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  gap: 18px;
+  align-items: start;
+}
+.customer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.customer h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.customer .log {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  height: 430px;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.customer .log p {
+  margin: 0;
+}
+.customer .said {
+  width: fit-content;
+  max-width: 88%;
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: #1b2527;
+  color: inherit;
+}
+.customer .said.mine {
+  justify-self: end;
+  background: #12332d;
+}
+.step {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.step .badge {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 4px 9px;
+  text-transform: none;
+}
+.step .asks {
+  white-space: pre-line;
+}
+.step small svg {
+  display: inline;
+  vertical-align: -1px;
+}
+.step ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.step li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+}
+.step li + li {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.step li i {
+  all: unset;
+  color: var(--muted);
+}
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.customer form {
+  margin: 0;
+}
+.customer form.ask {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
