@@ -8,6 +8,9 @@ export type Tool = {
   safe_to_repeat: boolean;
   version_id: string;
   access_review: string;
+  /** Drafted by a model, and which grade it had. Absent for a tool written by hand. */
+  drafted_by_ai?: boolean;
+  model_grade?: string | null;
 };
 export type Grant = { customer_id: string; tool_name: string; allowed: boolean };
 export type Change = Grant & { changed_by: string; created_at: string; reason: string | null };
@@ -25,6 +28,7 @@ export type Version = {
   published_by: string | null;
   published_at: string | null;
   access_copied_from: string | null;
+  access_prepared: boolean;
 };
 export type Snapshot = {
   project: { name: string; slug: string };
@@ -42,6 +46,7 @@ export function preview(): Snapshot {
     published_by: number === 4 ? null : "Sara",
     published_at: number === 4 ? null : new Date(Date.now() - (4 - number) * 86400000 * 16).toISOString(),
     access_copied_from: null,
+    access_prepared: false,
   }));
   const spec = [
     ["list_my_tickets", "GET", "/tickets", "List tickets belonging to the signed-in customer."],

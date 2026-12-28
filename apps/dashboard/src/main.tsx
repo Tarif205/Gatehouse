@@ -38,6 +38,7 @@ import { Signal, Workspace } from "./Workspace";
 import { preview, load, api, type Call, type Tool, type Grant, type Version } from "./data";
 import { Overview, Calls } from "./Overview";
 import { Proposals } from "./Proposals";
+import { DEMO_LABEL } from "./analyses";
 const pages = {
   overview: ["Overview", LayoutDashboard],
   tools: ["Tools", Boxes],
@@ -138,6 +139,9 @@ function App() {
     retry: false,
   });
   const draftTools = data?.tools.filter((t) => t.version_id === version?.id) || [];
+  const stops = tools
+    .map((t) => t.tool_name)
+    .filter((name) => !draftTools.some((t) => t.tool_name === name));
   const previous = data?.versions.find((v) => v.status === "old" && v.number < (live?.number || 0));
   async function save(form: FormData) {
     const field = (key: string) => String(form.get(key) || "").trim();
@@ -389,6 +393,9 @@ function App() {
                           </div>
                           <h3>{t.tool_name}</h3>
                           <p>{t.description}</p>
+                          {t.drafted_by_ai && t.model_grade !== "evidence" && (
+                            <span className="badge warning demoLabel">{DEMO_LABEL}</span>
+                          )}
                           <code>
                             {t.api_method} {t.api_path}
                           </code>
@@ -495,7 +502,7 @@ function App() {
                   {!data.versions.length && <p>No versions for this project.</p>}
                 </section>
               )}
-              {page === "proposals" && <Proposals key={slug} slug={slug} />}
+              {page === "proposals" && <Proposals key={slug} slug={slug} goToVersions={() => go("versions")} />}
               {page === "guide" && (
                 <section className="card guide">
                   <h3>How Gatehouse works</h3>
@@ -506,7 +513,7 @@ function App() {
                     ],
                     [
                       "Review",
-                      "The model drafts one tool from selected evidence. Our checks reject a draft whose evidence does not hold up. A developer decides which tools to approve; approving here is still in development.",
+                      "The model drafts one tool from selected evidence. Our checks reject a draft whose evidence does not hold up. On a local connection, a developer approves, edits or rejects each tool on the Proposals page. A blocking finding locks approval.",
                     ],
                     [
                       "Set access",
@@ -693,6 +700,11 @@ function App() {
                   )}
                 </div>
               ))}
+              {version.status === "draft" && stops.length > 0 && (
+                <p className="warning">
+                  Live now, but not in this version. Publishing takes them away: {stops.join(", ")}.
+                </p>
+              )}
               {!slug ? (
                 <p>Preview only. Connect locally to publish or roll back.</p>
               ) : !reviewAccess.isSuccess || reviewAccess.isFetching ? (
@@ -711,11 +723,11 @@ function App() {
                         Roll back to v{previous?.number}
                       </button>
                     </>
-                  ) : !version.access_copied_from && live ? (
+                  ) : !version.access_prepared ? (
                     <>
                       <p>
-                        Preparation replaces draft permissions using the live version. Review before
-                        publishing.
+                        Preparation compares this draft with the live version. An unchanged tool keeps its
+                        permissions; a new or changed one starts with none.
                       </p>
                       <input type="hidden" name="action" value="prepare" />
                       <button className="primary" disabled={busy}>

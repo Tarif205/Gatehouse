@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, CheckCircle2, CircleSlash, ScanSearch, ShieldOff, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "./data";
 import {
   type Analysis,
@@ -11,6 +11,8 @@ import {
   type Proposal,
   type SavedRun,
 } from "./analyses";
+import { Decide } from "./Decide";
+import type { DecisionBody, Review, ReviewedTool } from "./review";
 import savedRun from "./saved-run.json";
 
 const saved = savedRun as SavedRun;
@@ -31,7 +33,7 @@ const answer = (value: string | null) =>
   value === "true" ? "Yes" : value === "false" ? "No" : "Not settled by the code";
 
 /** On a local connection: the project's real analyses, with the saved run a click away. */
-export function Proposals({ slug }: { slug: string }) {
+export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?: () => void }) {
   const [number, setNumber] = useState(0),
     [showSaved, setShowSaved] = useState(false);
   const query = useQuery<{ analyses: Analysis[] }>({
@@ -44,6 +46,29 @@ export function Proposals({ slug }: { slug: string }) {
   });
   const analyses = query.data?.analyses ?? [];
   const chosen = analyses.find((a) => a.number === number) ?? analyses[0];
+  const client = useQueryClient();
+  const [actor, setActor] = useState("");
+  const review = useQuery<Review>({
+    queryKey: ["analysis-review", slug, chosen?.number],
+    queryFn: () => api(slug, `analyses/${chosen?.number}/review`),
+    enabled: !!slug && chosen?.status === "ready_for_review",
+    retry: false,
+  });
+  const reviewing: Reviewing | undefined = review.data && {
+    review: review.data,
+    slug,
+    actor,
+    goToVersions,
+    send: async (proposalId, body) => {
+      await api(slug, `proposals/${encodeURIComponent(proposalId)}/decision`, body);
+      setActor(body.decidedBy);
+      await Promise.all([
+        review.refetch(),
+        client.invalidateQueries({ queryKey: ["dashboard", slug] }),
+        client.invalidateQueries({ queryKey: ["review", slug] }),
+      ]);
+    },
+  };
   if (!slug) return <AnalysisView analysis={saved.analysis} savedAt={saved.savedAt} />;
   return (
     <>
@@ -79,7 +104,10 @@ export function Proposals({ slug }: { slug: string }) {
       ) : query.isPending ? (
         <p>Loading analyses…</p>
       ) : chosen ? (
-        <AnalysisView key={chosen.id} analysis={chosen} />
+        <>
+          <AnalysisView key={chosen.id} analysis={chosen} reviewing={reviewing} />
+          {review.isError && <p role="alert">Couldn’t load the decisions: {review.error.message}</p>}
+        </>
       ) : (
         <section className="card">
           <h3>No analysis yet</h3>
@@ -90,10 +118,20 @@ export function Proposals({ slug }: { slug: string }) {
   );
 }
 
+export type Reviewing = {
+  review: Review;
+  slug: string;
+  actor: string;
+  goToVersions?: () => void;
+  send: (proposalId: string, body: DecisionBody) => Promise<void>;
+};
+
 const isBlocked = (p: Proposal) => p.outcome === "accepted" && p.findings.some((f) => f.level === "blocking");
 
 /** A sound draft of an unsafe operation is not a pass: a green badge over that would mislead. */
-function Outcome({ proposal: p }: { proposal: Proposal }) {
+function Outcome({ proposal: p, reviewed }: { proposal: Proposal; reviewed?: ReviewedTool }) {
+  if (reviewed?.status === "approved") return <span className="badge success">Approved</span>;
+  if (reviewed?.status === "rejected") return <span className="badge refused">Rejected by you</span>;
   const blocked = isBlocked(p);
   const tone = blocked || p.outcome === "rejected" ? "refused" : p.outcome === "accepted" ? "success" : "";
   return <span className={`badge ${tone}`}>{blocked ? "Blocked" : (OUTCOMES[p.outcome] ?? p.outcome)}</span>;
@@ -105,7 +143,17 @@ const summary = (p: Proposal) =>
   blockingFirst(p.findings)[0]?.message ?? p.problems[0]?.message ?? p.reasonDismissed ?? p.detail ?? "None";
 
 /** One analysis. Shared by the saved run and live ones, so neither can lose its label. */
-export function AnalysisView({ analysis: a, savedAt }: { analysis: Analysis; savedAt?: string }) {
+export function AnalysisView({
+  analysis: a,
+  savedAt,
+  reviewing,
+}: {
+  analysis: Analysis;
+  savedAt?: string;
+  /** Absent for the saved run, which nobody can approve. */
+  reviewing?: Reviewing;
+}) {
+  const decided = (p: Proposal) => reviewing?.review.tools.find((t) => t.proposalId === p.id);
   const [open, setOpen] = useState<Proposal>();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -182,7 +230,7 @@ export function AnalysisView({ analysis: a, savedAt }: { analysis: Analysis; sav
                       {p.apiMethod} {p.apiPath}
                     </td>
                     <td>
-                      <Outcome proposal={p} />
+                      <Outcome proposal={p} reviewed={decided(p)} />
                     </td>
                     <td className="finding" title={summary(p)}>
                       {summary(p)}
@@ -197,11 +245,60 @@ export function AnalysisView({ analysis: a, savedAt }: { analysis: Analysis; sav
           </div>
         )}
       </section>
-      <small>These are suggestions. Nothing here is published, and no customer can use any of it.</small>
+      {reviewing?.review.version ? (
+        <DraftVersion reviewing={reviewing} />
+      ) : (
+        <small>These are suggestions. Nothing here is published, and no customer can use any of it.</small>
+      )}
       <dialog ref={dialog} className="wide" onClose={() => setOpen(undefined)}>
-        {open && <Details proposal={open} demo={demo} close={() => setOpen(undefined)} />}
+        {open && (
+          <Details proposal={open} demo={demo} close={() => setOpen(undefined)} reviewed={decided(open)}>
+            {reviewing && decided(open) && (
+              <Decide
+                proposal={open}
+                reviewed={decided(open)!}
+                review={reviewing.review}
+                slug={reviewing.slug}
+                actor={reviewing.actor}
+                send={async (body) => {
+                  await reviewing.send(open.id, body);
+                  setOpen(undefined);
+                }}
+              />
+            )}
+          </Details>
+        )}
       </dialog>
     </>
+  );
+}
+
+/** What has been decided so far, and the way to publishing. */
+export function DraftVersion({ reviewing: { review, goToVersions } }: { reviewing: Reviewing }) {
+  const count = (status: string) => review.tools.filter((t) => t.status === status).length;
+  const approved = count("approved");
+  const waiting = count("proposed");
+  if (review.version?.status !== "draft") {
+    return (
+      <small>
+        Version {review.version?.number} from this analysis has been published. To propose changes, analyze
+        again.
+      </small>
+    );
+  }
+  return (
+    <section className="card">
+      <div className="line">
+        <h3>Draft version {review.version.number}</h3>
+        <button className="primary" disabled={approved === 0} onClick={goToVersions}>
+          Review and publish
+        </button>
+      </div>
+      <p>
+        {approved} approved, {count("rejected")} rejected, {waiting} not decided. Only approved tools are
+        published. No customer can use any of this yet.
+      </p>
+    </section>
   );
 }
 
@@ -209,10 +306,14 @@ export function Details({
   proposal: p,
   demo,
   close,
+  reviewed,
+  children,
 }: {
   proposal: Proposal;
   demo: boolean;
   close?: () => void;
+  reviewed?: ReviewedTool;
+  children?: ReactNode;
 }) {
   const fields = inputs(p.inputSchema);
   return (
@@ -227,7 +328,7 @@ export function Details({
         <code>
           {p.apiMethod} {p.apiPath}
         </code>
-        <Outcome proposal={p} />
+        <Outcome proposal={p} reviewed={reviewed} />
         {demo && <DemoBadge />}
       </div>
       {p.description && <p>{p.description}</p>}
@@ -299,6 +400,7 @@ export function Details({
         {p.attempts} {p.attempts === 1 ? "attempt" : "attempts"}
         {p.askedAgain && ". The first answer did not fit the form, so it was asked once more."}
       </small>
+      {children}
     </div>
   );
 }

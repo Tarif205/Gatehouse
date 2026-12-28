@@ -296,6 +296,7 @@ p {
 .secondary,
 .search,
 select,
+textarea,
 input {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -1066,4 +1067,36 @@ dialog.wide {
 }
 .facts dt {
   color: var(--muted);
+}
+.decide {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.decide .pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 15px;
+  align-items: end;
+}
+.decide textarea {
+  width: 100%;
+  resize: vertical;
+}
+.decide .toolbar {
+  margin: 0;
+}
+.decide .entry b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.decide .entry p::first-letter {
+  text-transform: uppercase;
+}
+.toolbar select {
+  max-width: 100%;
+}
+.tool .demoLabel {
+  margin-right: 9px;
 }

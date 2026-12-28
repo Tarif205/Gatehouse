@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { Decide } from "./Decide";
 import { AnalysisView, Details, Proposals } from "./Proposals";
 import { type Analysis, DEMO_LABEL, inputs, isDemo, type Proposal, type SavedRun } from "./analyses";
+import { approval, type Review, type ReviewedTool } from "./review";
 import savedRun from "./saved-run.json";
 
 const saved = savedRun as SavedRun;
@@ -170,5 +172,132 @@ describe("a proposal", () => {
     expect(html).not.toContain("<dt>Inputs</dt><dd>None</dd>");
     const none = show(analysis({ proposals: [proposal({ inputSchema: { type: "object" } })] }));
     expect(none).toContain("<dt>Inputs</dt><dd>None</dd>");
+  });
+});
+
+describe("deciding", () => {
+  const tool = {
+    toolName: "make_thing",
+    description: "Makes one.",
+    effect: "Adds a thing.",
+    inputSchema: { type: "object", properties: {} },
+    needsConfirmation: true,
+    safeToRepeat: false,
+  };
+  const passed = saved.analysis.proposals.find((p) => p.findings.length === 0) as Proposal;
+  const reviewed = (over: Partial<ReviewedTool> = {}): ReviewedTool => ({
+    proposalId: passed.id,
+    status: "proposed",
+    locks: [],
+    tool,
+    identity: null,
+    decidedBy: null,
+    decidedAt: null,
+    reason: null,
+    ...over,
+  });
+  const review = (tools: ReviewedTool[], status = "draft"): Review => ({
+    version: { id: "v", number: 7, status },
+    suggestedIdentity: null,
+    tools,
+  });
+  const form = (r: ReviewedTool, proposal: Proposal = passed, status = "draft") =>
+    renderToStaticMarkup(
+      <Decide
+        proposal={proposal}
+        reviewed={r}
+        review={review([r], status)}
+        slug="shop"
+        actor=""
+        send={async () => {}}
+      />,
+    );
+
+  it("offers approval, starting from the recommended identity", () => {
+    const html = form(reviewed());
+    expect(html).toContain('value="approve"');
+    expect(html).toContain('value="X-Platform-Identity"');
+    expect(html).toContain('value="shop"');
+  });
+
+  it("offers only rejection when approval is locked, and says why", () => {
+    const html = form(reviewed({ locks: ["blocking problem: anyone can read it"] }));
+    expect(html).toContain("anyone can read it");
+    expect(html).not.toContain('value="approve"');
+    expect(html).toContain('value="reject"');
+  });
+
+  it("makes the developer choose what the code did not settle, and shows the answer afterwards", () => {
+    const unsure = { ...passed, needsConfirmation: "unknown" };
+    expect(form(reviewed(), unsure)).toContain("The code did not settle this. Choose.");
+    expect(form(reviewed(), passed)).not.toContain("The code did not settle this");
+    expect(form(reviewed({ status: "approved" }), unsure)).not.toContain("The code did not settle this");
+  });
+
+  it("offers nothing once the version is published", () => {
+    const html = form(reviewed({ status: "approved", decidedBy: "sara" }), passed, "live");
+    expect(html).toContain("has been published");
+    expect(html).not.toContain("<button");
+  });
+
+  it("the table shows the decision, and publishing waits for an approval", () => {
+    const page = (status: string) =>
+      renderToStaticMarkup(
+        <AnalysisView
+          analysis={saved.analysis}
+          reviewing={{
+            review: review([reviewed({ status })]),
+            slug: "shop",
+            actor: "",
+            send: async () => {},
+          }}
+        />,
+      );
+    expect(page("approved")).toContain('class="badge success">Approved');
+    expect(page("rejected")).toContain("Rejected by you");
+    expect(page("approved")).not.toContain('disabled=""');
+    expect(page("proposed")).toContain('disabled=""');
+    expect(page("approved")).toContain(DEMO_LABEL); // a decision does not remove the label
+  });
+
+  it("the form becomes the request, and a missing answer or broken JSON is a sentence", () => {
+    const fields = (over: Record<string, string> = {}) => {
+      const f = new FormData();
+      const all = {
+        name: " make_thing ",
+        description: "d",
+        effect: "e",
+        inputs: '{"type":"object","properties":{}}',
+        confirm: "no",
+        repeat: "yes",
+        identity: "signed_token",
+        header: "X-Id",
+        audience: "shop",
+        actor: "sara",
+        ...over,
+      };
+      for (const [k, v] of Object.entries(all)) f.set(k, v);
+      return f;
+    };
+    expect(approval(fields())).toEqual({
+      decision: "approve",
+      decidedBy: "sara",
+      tool: {
+        toolName: "make_thing",
+        description: "d",
+        effect: "e",
+        inputSchema: { type: "object", properties: {} },
+        needsConfirmation: false,
+        safeToRepeat: true,
+      },
+      identity: { type: "signed_token", header: "X-Id", audience: "shop", ttlSeconds: 60 },
+    });
+    expect(approval(fields({ identity: "forwarded_token" })).identity).toEqual({
+      type: "forwarded_token",
+      header: "X-Id",
+      scheme: "Bearer",
+    });
+    expect(() => approval(fields({ confirm: "" }))).toThrow("Ask the customer first?");
+    expect(() => approval(fields({ inputs: "{" }))).toThrow("not valid JSON");
   });
 });

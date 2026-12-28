@@ -190,6 +190,10 @@ The result of section 3. Tiles show how many operations were read, passed, were 
 lists each suggestion with its main finding. Click a row for the full finding, the inputs and the lines of code
 behind it. In preview, this page shows the saved real run from above, labelled "demo – not evidence".
 
+On a connected project, the same window has **Your decision**. The developer can change the wording and the inputs,
+choose how the app learns who the customer is, and approve or reject. A blocking problem locks approval. Approved
+tools wait in a draft version, which is published on the Versions page.
+
 ### Guide (`/guide`)
 
 A short explanation of the steps, for developers.
@@ -203,15 +207,14 @@ A short explanation of the steps, for developers.
 
 ## 6. What is real and what is not
 
-**Built and tested:** reading code, removing secrets, AI drafts, our checks, the Proposals page, permissions,
-versions, the five checks and the call records. More than 340 automated tests cover this.
+**Built and tested:** reading code, removing secrets, AI drafts, our checks, approving or rejecting them, permissions,
+versions, the five checks and the call records. More than 390 automated tests cover this.
 
 **Not ready yet:**
 
-- **Approving a proposal.** This is the next piece of work.
 - **Starting an analysis from the website.** It is started with a command today.
 - **Real sign-in,** for developers and for customers. It must exist before any real data goes online.
 - **The quality test** with the planned AI model. It costs money and waits for funding.
 
-**Next, in order:** approve screen, starting an analysis from the website, a customer page with Alice and Bob, then
+**Next, in order:** starting an analysis from the website, a customer page with Alice and Bob, then
 a rehearsal of the full demo.

@@ -1,6 +1,7 @@
 # HANDOVER — takeover packet
 
-**Updated: 28 Dec 2026, after both problems from §24 were fixed and the demo was run again (§25). No budget for paid services until funding: do not plan or run anything paid.**
+**Updated: 28 Dec 2026, after both problems from §24 were fixed and the demo was run again (§25).
+A developer can now approve, edit, reject and publish proposals (§26). No budget for paid services until funding: do not plan or run anything paid.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -1295,3 +1296,37 @@ broken on purpose, all caught in the end. Two slipped past at first: one line di
 rule had no test and got one.
 
 **Not updated:** `WALKTHROUGH.docx` was open in Word. It still describes the earlier run; `WALKTHROUGH.md` is current.
+
+---
+
+## 26. Approving a proposal, 28 Dec 2026
+
+On branch `feature/review-approve`. Step 2 of section 23.
+
+**Built:**
+- **Your decision** in each proposal's window: edit the tool, choose how the app learns who the customer is, then
+  approve or reject. Where the code did not settle a question, the developer must choose; nothing is filled in.
+- `apps/request-handler/src/reviewing.ts`, `GET /projects/:slug/analyses/:number/review` and
+  `POST /projects/:slug/proposals/:id/decision`. A proposal is now linked to the record it became.
+- **What cannot be approved, whatever is edited:** a proposal with a blocking finding, or an address with a part to
+  fill in (`/tickets/{id}`), which the runtime cannot do. **What must be corrected first:** unusable inputs, an input
+  that asks who the customer is, no identity setting or a development-only one, and a name already taken.
+- **Publishing looks again.** `publish` repeats those checks on every approved record, and refuses a version with
+  nothing approved. It also refuses when access was not compared since the last decision, or was compared with a
+  version that is no longer live. Before this, a changed tool approved after the comparison was not flagged.
+- Every decision is kept in `review_decision` with a name and what was approved. The agent's own answer in
+  `proposal` is never changed. Decisions can be changed until the version is published.
+- A tool drafted by a free model still says "demo – not evidence" on the Tools page after it is approved.
+- The Versions window lists the live tools a new version would take away, because a version replaces the whole set.
+
+**Verified:** 401 tests pass (235 runtime, 145 worker, 21 dashboard), typecheck clean in all four apps. The 23 new
+runtime tests go the whole way: recorded AI answers, real decisions, a real publish, real calls to HelpDesk. An approved
+tool works; a blocked, rejected or undecided one never reaches the app, even with access given. 32 rules broken on
+purpose, all caught. Walked through in a real browser on a copy of the local database with the saved demo analysis:
+approve, refuse bad inputs, reject, locked approval, prepare, confirm, publish. Desktop and phone, no errors.
+
+**Good to know:**
+- `review.test.ts` uses the same ports as the other tests that start HelpDesk. Run them one after another, as `pnpm test`
+  does. Run side by side, they disturb each other: that once failed `unknown-outcome.test.ts`.
+- A new or changed tool goes live with access for nobody. Access is then given on the Access control page.
+- Who approves is a typed name. There is still no developer sign-in.
