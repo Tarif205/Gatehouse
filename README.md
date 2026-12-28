@@ -62,7 +62,13 @@ pnpm db:push                  # create slice 1's tables
 pnpm seed                     # one project, one live version, one tool, access rows
 ```
 
-Two terminals:
+To see the whole demo with one command, then open `http://127.0.0.1:5173/customers`:
+
+```bash
+pnpm start:demo               # tables, all programs below, the demo assistants and the dashboard
+```
+
+Or start the programs yourself, each in its own terminal:
 
 ```bash
 pnpm dev:helpdesk             # the fixture app        -> http://localhost:4001
@@ -84,6 +90,8 @@ pnpm --filter @fixtures/dev-pass mint alice helpdesk
 | **8420** | Tool runtime (MCP endpoint) | `PORT`, or `TOOL_RUNTIME_PORT` |
 | **8421** | Request handler (access + publishing) | `PORT`, or `REQUEST_HANDLER_PORT` |
 | 4001 | HelpDesk fixture | `HELPDESK_PORT` |
+| 4003 | Demo assistants (dev only) | `DEMO_ASSISTANT_PORT` |
+| 5173 | Dashboard | |
 | 4101 | HelpDesk fixture, under test | kept apart from 4001 so a dev server and a test run cannot collide |
 | 4102 | Access write path, under test | as above |
 | 5433 | PostgreSQL | `docker-compose.yml` |

@@ -1,7 +1,8 @@
 # HANDOVER — takeover packet
 
-**Updated: 28 Dec 2026, after both problems from §24 were fixed and the demo was run again (§25).
-A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27). No budget for paid services until funding: do not plan or run anything paid.**
+**Updated: 29 Dec 2026, after both problems from §24 were fixed and the demo was run again (§25).
+A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27).
+Alice and Bob use the published tools on a demo page (§28). No budget for paid services until funding: do not plan or run anything paid.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -1364,3 +1365,46 @@ and the second request 150 ms, so on a busy computer the first could finish earl
 exactly that. This is the likely cause, not a proven one: load on the processor alone did not reproduce it. The app now
 holds its answer until the second request has been answered, so timing no longer matters. It still fails when the
 limit is removed. No product code changed.
+
+---
+
+## 28. The customer screen, 29 Dec 2026
+
+On branch `feature/customer-demo`. Step 4 of section 23.
+
+**Built:**
+- **Customer demo page** (`/customers`): Alice and Bob side by side. Each can pick a tool by hand, or write a message and
+  let a free Groq model pick the tool. Each result shows what the product recorded, including whether the app was contacted.
+- `fixtures/assistant`, dev-only, port 4003. It stands in for both customers' assistants and calls the real tool runtime
+  over MCP with a dev pass. It can act only as Alice or Bob. The model is offered only the tools its customer may use, is
+  not told who the customer is, may make three calls per message, and never answers a confirmation: only the person can.
+- **`pnpm start:demo`** starts everything and deletes nothing. It leaves programs that already run alone. It also sets
+  the HelpDesk project's address back to `localhost:4001`, because tests leave their own behind.
+
+**Simulated, and the page says so:** the assistants, the two customers and their sign-in. **Real:** the runtime, the five
+checks, the confirmation, the records and HelpDesk's own check.
+
+**Verified:** 444 tests pass (250 runtime, 158 worker, 36 dashboard), typecheck clean in the four apps and the new
+fixture. 29 rules broken on purpose. Two slipped past at first (showing another customer's record, or an old one, as
+this call's result), got a test, and all 29 are now caught. In a real browser on a copy of the local database, with Groq:
+- By hand: Alice made a ticket, Bob was refused without the app being contacted, Bob's list was empty, and Alice's
+  close happened only after "Yes, do it".
+- In words: Alice's message made a ticket, "Close my laptop ticket" found the right one and then waited for a yes. Bob's
+  assistant, which is not offered the tool, said it could not open a ticket. One run, not evidence.
+
+- The whole way in one run, by a script over HTTP on that copy (no AI at that moment): of the four drafts in the saved
+  demo analysis, three were approved and `get_ticket_by_id` was refused. After publishing, nobody had access. With
+  access given, Alice created a ticket and closed it after a yes, Bob was refused, and `get_ticket_by_id` did not exist.
+
+**A failure that is not explained:** `unknown-outcome.test.ts` test 3 timed out once in a full run, while the C: drive had
+almost no space left. It then passed alone three times, and two more full runs were green. A slow start of its separate process is
+possible but was not shown. The test now fails with a message when that process never starts, instead of hanging.
+
+**Good to know:**
+- The live HelpDesk tools are the three from `pnpm seed`, written by hand, not by the AI, until a reviewed version is
+  published. That version replaces all three, and nobody has access to its tools until it is given.
+- The page and an analysis share Groq's free limits. When they are reached the page says so, and picking by hand still works.
+- `WALKTHROUGH.docx` was not updated in sections 25 to 28.
+
+**Next, in order:** the rehearsal (step 5: a reset command, a script, a recording); letting the runtime fill in
+`/tickets/{id}`; real sign-in. The acceptance runs wait for funding.

@@ -64,7 +64,13 @@ describe("dev-only fixtures never become product", () => {
   });
 
   it("each fixture refuses to run in production", () => {
-    for (const f of ["fixtures/helpdesk/src/server.ts", "fixtures/dev-pass/src/mint.ts"]) {
+    for (const f of [
+      "fixtures/helpdesk/src/server.ts",
+      "fixtures/dev-pass/src/mint.ts",
+      "fixtures/assistant/src/server.ts",
+      "fixtures/assistant/src/start.ts",
+      "fixtures/assistant/src/runtime-client.ts",
+    ]) {
       const text = readFileSync(join(REPO, f), "utf8");
       expect(text, `${f} has no production guard`).toContain('NODE_ENV === "production"');
     }
@@ -78,7 +84,11 @@ describe("dev-only fixtures never become product", () => {
   });
 
   it("each fixture package is private and marked dev-only", () => {
-    for (const f of ["fixtures/helpdesk/package.json", "fixtures/dev-pass/package.json"]) {
+    for (const f of [
+      "fixtures/helpdesk/package.json",
+      "fixtures/dev-pass/package.json",
+      "fixtures/assistant/package.json",
+    ]) {
       const pkg = JSON.parse(readFileSync(join(REPO, f), "utf8")) as Record<string, unknown>;
       expect(pkg.private).toBe(true);
       expect(String(pkg.description)).toMatch(/DEV-ONLY/i);

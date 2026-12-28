@@ -30,6 +30,7 @@ import {
   Plug,
   History,
   BookOpen,
+  MessagesSquare,
 } from "lucide-react";
 import "@fontsource-variable/inter";
 import "./style.css";
@@ -37,6 +38,7 @@ import Home from "./Home";
 import { Signal, Workspace } from "./Workspace";
 import { preview, load, api, type Call, type Tool, type Grant, type Version } from "./data";
 import { Overview, Calls } from "./Overview";
+import { Customers } from "./Customers";
 import { Proposals } from "./Proposals";
 import { DEMO_LABEL } from "./analyses";
 const pages = {
@@ -46,6 +48,7 @@ const pages = {
   versions: ["Versions", Layers],
   activity: ["Activity", Activity],
   proposals: ["Proposals", ScanSearch],
+  customers: ["Customer demo", MessagesSquare],
   guide: ["Guide", BookOpen],
 } as const;
 type Page = keyof typeof pages;
@@ -139,9 +142,7 @@ function App() {
     retry: false,
   });
   const draftTools = data?.tools.filter((t) => t.version_id === version?.id) || [];
-  const stops = tools
-    .map((t) => t.tool_name)
-    .filter((name) => !draftTools.some((t) => t.tool_name === name));
+  const stops = tools.map((t) => t.tool_name).filter((name) => !draftTools.some((t) => t.tool_name === name));
   const previous = data?.versions.find((v) => v.status === "old" && v.number < (live?.number || 0));
   async function save(form: FormData) {
     const field = (key: string) => String(form.get(key) || "").trim();
@@ -249,9 +250,15 @@ function App() {
     const [name, Icon] = pages[k];
     return (
       <React.Fragment key={k}>
-        {(k === "overview" || k === "proposals" || k === "guide") && (
+        {(k === "overview" || k === "proposals" || k === "customers" || k === "guide") && (
           <small className="group">
-            {k === "overview" ? "Workspace" : k === "proposals" ? "Analysis" : "Resources"}
+            {k === "overview"
+              ? "Workspace"
+              : k === "proposals"
+                ? "Analysis"
+                : k === "customers"
+                  ? "Try it"
+                  : "Resources"}
           </small>
         )}
         <button className={page === k ? "active" : ""} onClick={() => go(k)}>
@@ -502,7 +509,10 @@ function App() {
                   {!data.versions.length && <p>No versions for this project.</p>}
                 </section>
               )}
-              {page === "proposals" && <Proposals key={slug} slug={slug} goToVersions={() => go("versions")} />}
+              {page === "proposals" && (
+                <Proposals key={slug} slug={slug} goToVersions={() => go("versions")} />
+              )}
+              {page === "customers" && <Customers key={slug} slug={slug} />}
               {page === "guide" && (
                 <section className="card guide">
                   <h3>How Gatehouse works</h3>

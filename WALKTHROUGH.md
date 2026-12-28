@@ -197,6 +197,15 @@ tools wait in a draft version, which is published on the Versions page.
 **Analyze** starts a new analysis on a connected project and shows how far it has got. It needs the worker program to be
 running (`pnpm dev:worker`). On the free AI model it takes 5 to 10 minutes.
 
+### Customer demo (`/customers`)
+
+Alice and Bob side by side, each with their own assistant. Pick a tool, or write a message and let a free AI model pick
+one. Alice can create a ticket. Bob is refused, and the page shows that the app was not contacted. Closing a ticket asks
+for a yes first, and only the person can give it.
+
+The assistants are simulated, and nobody signed in: Alice and Bob are made up. The tools, the permission checks, the
+confirmation and the records are the real ones. This page needs the local programs: `pnpm start:demo`.
+
 ### Guide (`/guide`)
 
 A short explanation of the steps, for developers.
@@ -211,12 +220,11 @@ A short explanation of the steps, for developers.
 ## 6. What is real and what is not
 
 **Built and tested:** starting an analysis from the website, reading code, removing secrets, AI drafts, our checks, approving or rejecting them, permissions,
-versions, the five checks and the call records. More than 410 automated tests cover this.
+versions, the five checks and the call records. More than 440 automated tests cover this.
 
 **Not ready yet:**
 
 - **Real sign-in,** for developers and for customers. It must exist before any real data goes online.
 - **The quality test** with the planned AI model. It costs money and waits for funding.
 
-**Next, in order:** a customer page with Alice and Bob, then
-a rehearsal of the full demo.
+**Next:** a rehearsal of the full demo.

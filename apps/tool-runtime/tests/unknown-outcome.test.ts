@@ -165,16 +165,15 @@ describe("an action that may have happened is not done again", () => {
         headers: r.headers,
         body: await r.text(),
       });
-    for (let i = 0; i < 60; i++) {
-      if (
-        await fetch(`http://localhost:${port}/health`).then(
-          (r) => r.ok,
-          () => false,
-        )
-      )
-        break;
-      await sleep(200);
+    let up = false;
+    for (let i = 0; i < 60 && !up; i++) {
+      up = await fetch(`http://localhost:${port}/health`).then(
+        (r) => r.ok,
+        () => false,
+      );
+      if (!up) await sleep(200);
     }
+    expect(up, "the separate runtime process never started").toBe(true);
     const { pid } = child;
     mode = "hang";
     const died = once(child, "exit");
@@ -183,8 +182,8 @@ describe("an action that may have happened is not done again", () => {
       else child?.kill("SIGKILL");
     };
     await create("C-1", overHttp).catch(() => undefined);
-    await died;
     expect(acted).toBe(1);
+    await died;
     expect(
       await fetch(`http://localhost:${port}/health`).then(
         () => "up",
