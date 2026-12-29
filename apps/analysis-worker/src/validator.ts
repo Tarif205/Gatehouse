@@ -15,9 +15,10 @@
  * named, a bounded number of times - see review.ts.
  */
 
-import { identityInputs, inputSchemaProblems } from "@packages/shared";
+import { identityInputs, inputSchemaProblems, missingInputs, type NeededInput } from "@packages/shared";
 import type { EvidenceFile } from "./analyse.js";
 import type { CandidateDraft } from "./discovery-agent.js";
+import { inputsRead } from "./inputs-read.js";
 import { routeCode } from "./route-code.js";
 import type { Candidate } from "./work-list.js";
 
@@ -31,6 +32,7 @@ export type Problem = {
     | "identity-input"
     | "no-link-to-source"
     | "unusable-input-schema"
+    | "missing-input"
     | "tool-name-taken";
   /** Addressed to the agent: it is handed back verbatim on a retry. */
   message: string;
@@ -41,6 +43,13 @@ export type Validation = { ok: true } | { ok: false; problems: Problem[] };
 /** Lines in the stripped text. The stripper preserves line count, so these still line up. */
 function lineCount(text: string): number {
   return text.split("\n").length;
+}
+
+/** What a tool for this operation cannot leave out. Kept with the proposal, for the look at approval. */
+export function neededInputs(candidate: Candidate, files: EvidenceFile[]): NeededInput[] {
+  return inputsRead(candidate, files)
+    .inputs.filter((i) => i.need !== "optional")
+    .map(({ name, need, file, line }) => ({ name, required: need === "needed", file, line }));
 }
 
 export function validateDraft(args: {
@@ -143,6 +152,12 @@ export function validateDraft(args: {
   if (!args.draft.notACustomerAction) {
     for (const why of inputSchemaProblems(args.draft.inputSchema, args.candidate.path)) {
       problems.push({ kind: "unusable-input-schema", message: `The inputSchema cannot be used: ${why}.` });
+    }
+    // ---- 6. nothing the code reads is forgotten ----------------------------------------
+    // A tool that closes a ticket passed all of the above without a ticket number: the code
+    // reads it from the body, which only the code shows.
+    for (const why of missingInputs(args.draft.inputSchema, neededInputs(args.candidate, args.files))) {
+      problems.push({ kind: "missing-input", message: `The inputSchema misses an input: ${why}.` });
     }
   }
 

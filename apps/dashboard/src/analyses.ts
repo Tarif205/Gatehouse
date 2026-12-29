@@ -17,6 +17,8 @@ export type Proposal = {
   attempts: number;
   askedAgain: boolean;
   detail: string | null;
+  /** No answer yet, and it may be asked for again. Missing from a saved run. */
+  canRetry?: boolean;
   findings: Finding[];
 };
 export type Analysis = {

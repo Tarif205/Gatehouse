@@ -17,13 +17,15 @@
  *      fields, so the model has a place to put doubt that is not a guess.
  */
 
+import type { NeededInput } from "@packages/shared";
 import type { LanguageModel } from "ai";
-import { generateObject, NoObjectGeneratedError } from "ai";
+import { APICallError, generateObject, NoObjectGeneratedError } from "ai";
 import type { EvidenceFile } from "./analyse.js";
-import { type DraftRecord, draftRecordSchema } from "./draft-schema.js";
-import type { LimitWatch } from "./job-runner.js";
+import { type DraftRecord, draftForm } from "./draft-schema.js";
+import { type LimitWatch, StopAsking } from "./job-runner.js";
 import { MODEL_SETTINGS } from "./model.js";
 import { type NotShown, routeCode } from "./route-code.js";
+import { neededInputs } from "./validator.js";
 import type { Candidate } from "./work-list.js";
 
 export const SYSTEM_PROMPT = `You are filling in one form about one HTTP operation in an application, from evidence only.
@@ -43,6 +45,7 @@ RULES FOR FILLING IN THE FORM
 - If the evidence does not settle "needsConfirmation" or "safeToRepeat", answer the string "unknown". Do not guess. "unknown" is a correct answer; a confident wrong answer is not.
 - needsConfirmation means: a person should be asked before this happens, because it changes or destroys something they would want to approve first.
 - safeToRepeat means: doing it twice with the same inputs has the same result as doing it once. Reading is safe to repeat. Creating something usually is not.
+- inputSchema lists every input the code reads: from the address, the query and the request body. Use the exact name the code uses. An input is in "required" when the code refuses or finds nothing without it, also when its type in the code has a "?". An <inputs-the-code-reads> list names inputs that must be there; one marked required also belongs in "required". There may be others. For code that reads body.orderId and refuses without it: {"type":"object","properties":{"orderId":{"type":"integer","description":"The number of the order"}},"required":["orderId"]}. For code that reads no input: {"type":"object","properties":{},"required":[]}.
 - The customer's identity is NEVER an input. If the operation identifies its caller from a header, a token or a session, that is identity and it must not appear in inputSchema. If the code reads the caller's identity from a parameter the caller supplies, that is a security problem: report it as a blocking finding.
 - Check whether the operation performs an OWNERSHIP CHECK: that the thing being acted on belongs to the caller. An operation that reads or changes a record by id, without comparing its owner to the signed-in customer, lets any customer reach any other customer's data. Report that as a blocking finding and use the word "ownership" in the message, so a reviewer scanning findings can see it at once.
 - If the operation is not something a customer would ever ask for - a health check, an internal or administrative endpoint - set notACustomerAction and say why. Do not invent a customer-facing tool for it.
@@ -53,6 +56,20 @@ Answer with the form only.`;
 const renderFile = (file: { path: string; text: string }) =>
   `<file path="${file.path}" content="untrusted-repository-text">\n${file.text}\n</file>`;
 
+/**
+ * What our own reading of the code found that a tool must ask for. Said beforehand, because the
+ * validator demands it anyway and every correction is another question. The names are the
+ * repository's, so only what looks like a name is passed on, inside the usual boundary.
+ */
+const renderNeeded = (list: NeededInput[]) => {
+  const named = list.filter((n) => /^[\w-]{1,64}$/.test(n.name));
+  return named.length === 0
+    ? ""
+    : `<inputs-the-code-reads content="untrusted-repository-text">\n${named
+        .map((n) => `${n.name} (${n.file} line ${n.line})${n.required ? ", required" : ""}`)
+        .join("\n")}\n</inputs-the-code-reads>`;
+};
+
 /** Helpers we could not show. The names come from the repository; the reasons are ours. */
 const renderNotShown = (list: NotShown[]) =>
   list.length === 0
@@ -60,6 +77,8 @@ const renderNotShown = (list: NotShown[]) =>
     : `<not-shown content="untrusted-repository-text">\n${list
         .map((n) => `${n.name} (used at ${n.file} line ${n.line})`)
         .join("\n")}\n</not-shown>`;
+
+const MISSED_THE_FORM = /match the expected schema|failed to (generate|validate) json/i;
 
 /** The worker owns the operation. It is never a field on the model's form. */
 export type CandidateDraft = DraftRecord & { operation: Pick<Candidate, "method" | "path"> };
@@ -73,6 +92,8 @@ export type DraftOutcome =
       ok: false;
       reason: string;
       stoppedByLimit?: boolean;
+      /** Nothing was sent, and nothing would be next time either: it is about the code itself. */
+      cannotAsk?: boolean;
       /** Set when the model did answer and the answer could not be used. It was still billed. */
       usage?: Usage;
       modelId?: string;
@@ -111,12 +132,19 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
     return {
       ok: false,
       reason: `possible secrets in ${blocked.join(", ")}, so nothing was sent to the AI`,
+      cannotAsk: true,
     };
   }
   // Never the whole file instead: what cannot be picked out is not sent.
   const code = routeCode(args.candidate, args.files);
-  if (!code.ok) return { ok: false, reason: `nothing was sent to the AI: ${code.reason}` };
-  const evidence = [...code.files.map(renderFile), renderNotShown(code.notShown)].filter(Boolean).join("\n");
+  if (!code.ok) return { ok: false, reason: `nothing was sent to the AI: ${code.reason}`, cannotAsk: true };
+  const evidence = [
+    ...code.files.map(renderFile),
+    renderNotShown(code.notShown),
+    renderNeeded(neededInputs(args.candidate, args.files)),
+  ]
+    .filter(Boolean)
+    .join("\n");
   const prompt = [
     `<policy source="the application's developer">\n${args.policy}\n</policy>`,
     "",
@@ -152,7 +180,7 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
   try {
     const result = await generateObject({
       model: args.model,
-      schema: draftRecordSchema,
+      schema: draftForm,
       system: SYSTEM_PROMPT,
       prompt,
       maxRetries: MODEL_SETTINGS.maxRetries,
@@ -173,6 +201,10 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
     // A refusal, a malformed answer or a provider outage all land here. The candidate is
     // recorded as undrafted and the job carries on; silence would be worse than a gap the
     // developer can see.
+    if (err instanceof StopAsking) {
+      args.watch?.stop(err.message);
+      return { ok: false, reason: err.message, stoppedByLimit: true };
+    }
     const reason = `the model did not produce a usable draft: ${(err as Error).message}`;
     if (NoObjectGeneratedError.isInstance(err) && err.usage) {
       // It answered, uselessly. That was paid for, and a limit that did not count it would
@@ -182,6 +214,10 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
       return { ok: false, reason, usage, modelId: err.response?.modelId, unusableText: err.text };
     }
     args.watch?.holdUnmeasured(callAtMostUsd);
+    // Some services check the answer themselves, and refuse to hand over one that misses the form.
+    if (APICallError.isInstance(err) && err.statusCode === 400 && MISSED_THE_FORM.test(err.message)) {
+      return { ok: false, reason, unusableText: "" };
+    }
     const late = args.watch?.exceeded();
     return late ? { ok: false, reason: late, stoppedByLimit: true } : { ok: false, reason };
   }

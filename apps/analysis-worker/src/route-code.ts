@@ -34,10 +34,12 @@ export type RouteCode =
       /** Which lines those are. The AI may cite no other. */
       shown: ReadonlyMap<string, ReadonlySet<number>>;
       notShown: NotShown[];
+      /** The same code as syntax trees, for our own checks. Never sent. */
+      picked: { sf: ts.SourceFile; ranges: readonly Range[] }[];
     }
   | { ok: false; reason: string };
 
-type Range = [from: number, to: number];
+export type Range = [from: number, to: number];
 type Parsed = {
   path: string;
   sf: ts.SourceFile;
@@ -88,7 +90,7 @@ function startOf(sf: ts.SourceFile, n: ts.Node): number {
   return start;
 }
 
-function unwrap(n: ts.Expression): ts.Expression {
+export function unwrap(n: ts.Expression): ts.Expression {
   return ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n)
     ? unwrap(n.expression)
     : n;
@@ -420,7 +422,7 @@ function statementAt(sf: ts.SourceFile, line: number): ts.Statement | undefined 
   return found;
 }
 
-const stops = (n: ts.Statement): boolean =>
+export const stops = (n: ts.Statement): boolean =>
   ts.isReturnStatement(n) ||
   ts.isThrowStatement(n) ||
   (ts.isBlock(n) && n.statements.length > 0 && stops(n.statements.at(-1) as ts.Statement));
@@ -619,5 +621,6 @@ export function routeCode(candidate: Candidate, files: EvidenceFile[]): RouteCod
     shown.set(p.path, r.lines);
     return { path: p.path, text: r.text };
   });
-  return { ok: true, files: out, shown, notShown: picker.notShown };
+  const picked = [...picker.ranges].map(([p, ranges]) => ({ sf: p.sf, ranges }));
+  return { ok: true, files: out, shown, notShown: picker.notShown, picked };
 }

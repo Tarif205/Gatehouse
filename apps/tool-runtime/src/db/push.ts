@@ -434,6 +434,13 @@ CREATE TABLE IF NOT EXISTS "ai_consent" (
 CREATE INDEX IF NOT EXISTS "ai_consent_newest_idx" ON "ai_consent" ("project_slug","id");
 -- Which service a worker sends code to. Null for a worker from before this, which cannot be agreed to.
 ALTER TABLE "worker" ADD COLUMN IF NOT EXISTS "provider" text;
+
+-- Incomplete analyses. Which operations got no answer and may be asked about again, and who asked.
+-- False for older rows: nobody recorded why those had no answer.
+ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "can_retry" boolean NOT NULL DEFAULT false;
+ALTER TABLE "job" ADD COLUMN IF NOT EXISTS "retried_by" text;
+-- The inputs the app's code reads, which no tool for the operation may leave out.
+ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "needed_inputs" jsonb NOT NULL DEFAULT '[]'::jsonb;
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

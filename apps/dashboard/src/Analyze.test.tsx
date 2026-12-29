@@ -65,6 +65,44 @@ it("the dialog says what is read and by which model, or that no worker is there"
   expect(button({ worker: { modelId: "m", modelGrade: "evidence" } })).not.toContain(DEMO_LABEL);
 });
 
+it("a retry says what it asks about and what stays, and asks for the same agreement", () => {
+  const retry = (over: Partial<Setup> = {}, busy = false) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <Analyze
+          slug="shop"
+          setup={{ ...setup, ...over }}
+          busy={busy}
+          started={async () => {}}
+          retry={{ number: 3, missing: 2 }}
+        />
+      </QueryClientProvider>,
+    );
+  expect(retry()).toContain("Retry missing tools");
+  expect(retry()).toContain("the 2 operations without an");
+  expect(retry()).toContain("stay as they are");
+  expect(retry()).not.toContain("Start analysis");
+  expect(retry({ agreed: null })).toContain('name="agree"');
+  expect(retry({}, true)).toContain('disabled=""');
+});
+
+it("an incomplete analysis says how far it got, marks what is missing and offers the retry", () => {
+  const reason = "1 of 2 tools done. The rest can continue tomorrow.";
+  const [first, second] = savedRun.analysis.proposals as Analysis["proposals"];
+  const missing = { ...second!, outcome: "undrafted", toolName: null, findings: [], canRetry: true };
+  const html = renderToStaticMarkup(
+    <AnalysisView
+      analysis={run({ status: "incomplete", failureReason: reason, proposals: [first!, missing] })}
+      retry={<button>again</button>}
+    />,
+  );
+  expect(html).toContain('<span class="badge">Incomplete</span>');
+  expect(html).toContain(reason);
+  expect(html).toContain("<button>again</button>");
+  expect(html.match(/>Not done yet</g)).toHaveLength(1);
+  expect(html).toContain("Not done yet or no tool");
+});
+
 it("cannot be clicked while one is running, or without code to read", () => {
   expect(button()).not.toContain('disabled=""');
   expect(button({}, true)).toContain('disabled=""');

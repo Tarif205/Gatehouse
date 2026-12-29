@@ -35,6 +35,8 @@
  */
 
 import { randomUUID } from "node:crypto";
+import type { TransactionSql } from "postgres";
+import type { NeededInput } from "@packages/shared";
 import type { Sql } from "./db.js";
 import type { CandidateDraft } from "./discovery-agent.js";
 import { UNKNOWN } from "./draft-schema.js";
@@ -47,7 +49,11 @@ export type CandidateOutcome = {
   reviewed: ReviewedDraft;
   /** Helpers the route uses that the AI was not shown. The developer is told, whatever the AI said. */
   notShown?: NotShown[];
+  /** What our own reading of the code says about the inputs. */
+  needed?: NeededInput[];
+  inputNotes?: InputNote[];
 };
+export type InputNote = { message: string; file: string; line: number };
 
 export type WriteResult = {
   versionId?: string;
@@ -58,6 +64,9 @@ export type WriteResult = {
   dismissed: number;
   undrafted: number;
   findings: number;
+  /** Operations of the whole analysis that still have no answer and may be asked about again. */
+  left: number;
+  total: number;
 };
 
 /** Unknown means nobody decided, so the record gets the answer that asks a human. */
@@ -65,10 +74,31 @@ function cautious(value: boolean | typeof UNKNOWN, whenUnknown: boolean): boolea
   return value === UNKNOWN ? whenUnknown : value;
 }
 
+const PUBLISHED_MEANWHILE =
+  "the version these tools belong to has been published, so nothing can be added to it; analyze again";
+
+/** The version an earlier part of this analysis made, locked, with the names its tools have now. */
+export async function earlierDraft(sql: Sql | TransactionSql, jobId: string) {
+  const [v] = await sql`
+    select v.id, v.number, v.status from version v where v.id in (
+      select r.version_id from proposal p join capability_record r on r.id = p.capability_record_id
+      where p.job_id = ${jobId}) for update`;
+  if (!v) return undefined;
+  const names = await sql`select tool_name from capability_record where version_id = ${v.id}`;
+  return {
+    id: v.id as string,
+    number: Number(v.number),
+    status: v.status as string,
+    names: names.map((n) => n.tool_name as string),
+  };
+}
+
 export async function writeProposals(
   sql: Sql,
   args: { jobId: string; projectSlug: string },
   outcomes: CandidateOutcome[],
+  /** Adds the missing tools to an analysis that has some already. Those are left as they are. */
+  opts: { retry?: boolean } = {},
 ): Promise<WriteResult> {
   const accepted = outcomes.filter(
     (o): o is CandidateOutcome & { reviewed: Extract<ReviewedDraft, { ok: true }> } => o.reviewed.ok,
@@ -82,12 +112,33 @@ export async function writeProposals(
     dismissed: accepted.length - toolWorthy.length,
     undrafted: 0,
     findings: 0,
+    left: 0,
+    total: 0,
   };
 
   await sql.begin(async (tx) => {
     // ---- a draft version, only if there is something to put in it ---------------------
     let versionId: string | undefined;
-    if (toolWorthy.length > 0) {
+    /** Names already written as a record. The database forbids a second; so do we, safely. */
+    const written = new Set<string>();
+    if (opts.retry) {
+      const earlier = await earlierDraft(tx, args.jobId);
+      if (earlier && earlier.status !== "draft") throw new Error(PUBLISHED_MEANWHILE);
+      if (earlier) {
+        versionId = earlier.id;
+        result.versionId = earlier.id;
+        result.versionNumber = earlier.number;
+        for (const name of earlier.names) written.add(name);
+        // The comparison with the live version was made without the tools that come now.
+        if (toolWorthy.length > 0)
+          await tx`update version set access_prepared = false where id = ${earlier.id}`;
+      }
+      for (const { candidate: c } of outcomes) {
+        await tx`delete from proposal where job_id = ${args.jobId} and api_method = ${c.method}
+          and api_path = ${c.path} and can_retry`;
+      }
+    }
+    if (!versionId && toolWorthy.length > 0) {
       const [highest] = await tx`
         select coalesce(max(number), 0) as number from version where project_slug = ${args.projectSlug}`;
       const number = Number(highest?.number ?? 0) + 1;
@@ -99,10 +150,7 @@ export async function writeProposals(
     }
 
     // ---- one proposal per candidate, whatever happened --------------------------------
-    /** Names already written as a record. The database forbids a second; so do we, safely. */
-    const written = new Set<string>();
-
-    for (const { candidate, reviewed, notShown = [] } of outcomes) {
+    for (const { candidate, reviewed, notShown = [], needed = [], inputNotes = [] } of outcomes) {
       const id = randomUUID();
       const draft = reviewed.ok || reviewed.rejected ? reviewed.draft : undefined;
 
@@ -136,12 +184,15 @@ export async function writeProposals(
         : !reviewed.ok && reviewed.rejected
           ? reviewed.problems
           : [];
-      const detail = !reviewed.ok && !reviewed.rejected ? reviewed.reason : null;
+      const noAnswer = !reviewed.ok && !reviewed.rejected ? reviewed : undefined;
+      const detail = noAnswer?.reason ?? null;
+      const canRetry = noAnswer !== undefined && !noAnswer.cannotAsk;
 
       await tx`insert into proposal (
         id, job_id, project_slug, api_method, api_path, tool_name, description, effect,
         input_schema, evidence, needs_confirmation, safe_to_repeat, not_a_customer_action,
-        reason_not_a_customer_action, outcome, problems, attempts, detail, asked_again
+        reason_not_a_customer_action, outcome, problems, attempts, detail, asked_again,
+        can_retry, needed_inputs
       ) values (
         ${id}, ${args.jobId}, ${args.projectSlug}, ${candidate.method}, ${candidate.path},
         ${draft?.toolName ?? null}, ${draft?.description ?? null}, ${draft?.effect ?? null},
@@ -152,7 +203,7 @@ export async function writeProposals(
         ${draft?.notACustomerAction ?? false},
         ${draft?.reasonNotACustomerAction ?? null},
         ${outcome}, ${tx.json(problems)}, ${reviewed.attempts}, ${detail},
-        ${reviewed.askedAgain ?? false}
+        ${reviewed.askedAgain ?? false}, ${canRetry}, ${tx.json(needed)}
       )`;
       result.proposals++;
 
@@ -164,7 +215,10 @@ export async function writeProposals(
         file: n.file,
         line: n.line,
       }));
-      for (const finding of [...(draft?.findings ?? []), ...(draft ? unseen : [])]) {
+      const aboutInputs = draft?.notACustomerAction
+        ? []
+        : inputNotes.map((n) => ({ level: "warning", ...n }));
+      for (const finding of draft ? [...draft.findings, ...unseen, ...aboutInputs] : []) {
         await tx`insert into finding (id, proposal_id, level, message, file, line)
           values (${randomUUID()}, ${id}, ${finding.level}, ${finding.message}, ${finding.file}, ${finding.line})`;
         result.findings++;
@@ -187,6 +241,11 @@ export async function writeProposals(
         await tx`update proposal set capability_record_id = ${recordId} where id = ${id}`;
       }
     }
+    const [count] = await tx`
+      select count(*) filter (where can_retry)::int as left, count(*)::int as total
+      from proposal where job_id = ${args.jobId}`;
+    result.left = count?.left ?? 0;
+    result.total = count?.total ?? 0;
   });
 
   return result;

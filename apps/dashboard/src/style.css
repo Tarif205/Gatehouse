@@ -1005,7 +1005,8 @@ form select {
     padding: 9px 12px;
   }
 }
-.demoLabel {
+.demoLabel,
+.notDone {
   margin: 0;
   padding: 4px 9px;
   border-radius: 20px;
@@ -1293,6 +1294,10 @@ dialog.wide {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+}
+.consent strong {
+  font-size: inherit;
+  letter-spacing: normal;
 }
 .consent a {
   text-decoration: underline;

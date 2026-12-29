@@ -16,6 +16,8 @@ import {
   identityInputs,
   identityMechanismSchema,
   inputSchemaProblems,
+  missingInputs,
+  type NeededInput,
   pathParameters,
   resolveIdentityMechanism,
 } from "@packages/shared";
@@ -75,10 +77,17 @@ function locks(p: { apiPath: string; blocking: string[] }): string[] {
 }
 
 /** What is wrong with the tool itself. Asked at approval and again when the version goes live. */
-export function toolProblems(tool: { apiPath: string; inputSchema: unknown; identity: unknown }): string[] {
-  const problems = inputSchemaProblems(tool.inputSchema, tool.apiPath).map(
-    (why) => `the inputs cannot be used: ${why}`,
-  );
+export function toolProblems(tool: {
+  apiPath: string;
+  inputSchema: unknown;
+  identity: unknown;
+  /** What the app's code reads, as the worker found it. An edit may not take one of those away. */
+  needed?: NeededInput[] | null;
+}): string[] {
+  const problems = [
+    ...inputSchemaProblems(tool.inputSchema, tool.apiPath),
+    ...missingInputs(tool.inputSchema, tool.needed ?? []),
+  ].map((why) => `the inputs cannot be used: ${why}`);
   for (const name of identityInputs(tool.inputSchema)) {
     problems.push(`the input "${name}" asks the caller who they are; that comes from the customer's pass`);
   }
@@ -95,13 +104,13 @@ export async function whyNotServable(
   versionId: string,
 ): Promise<string[]> {
   const tools = await sql`
-    select r.tool_name, r.api_path, r.input_schema, r.identity_mechanism,
+    select r.tool_name, r.api_path, r.input_schema, r.identity_mechanism, p.needed_inputs,
       coalesce(array_agg(f.message) filter (where f.level = 'blocking'), '{}') as blocking
     from capability_record r
       left join proposal p on p.capability_record_id = r.id
       left join finding f on f.proposal_id = p.id
     where r.version_id = ${versionId} and r.status = 'approved'
-    group by r.id order by r.tool_name`;
+    group by r.id, p.id order by r.tool_name`;
   if (tools.length === 0) return ["no tool in this version is approved"];
   return tools.flatMap((t) =>
     [
@@ -110,6 +119,7 @@ export async function whyNotServable(
         apiPath: t.api_path,
         inputSchema: stored(t.input_schema),
         identity: stored(t.identity_mechanism),
+        needed: t.needed_inputs,
       }),
     ].map((why) => `${t.tool_name}: ${why}`),
   );
@@ -123,7 +133,7 @@ export async function decide(
 ): Promise<Outcome<{ versionId: string }>> {
   return await sql.begin(async (tx): Promise<Outcome<{ versionId: string }>> => {
     const [p] = await tx`
-      select p.api_path, r.id as record_id, r.version_id
+      select p.api_path, p.needed_inputs, r.id as record_id, r.version_id
       from proposal p left join capability_record r on r.id = p.capability_record_id
       where p.id = ${proposalId} and p.project_slug = ${projectSlug}`;
     if (!p) return { ok: false, reason: "no such proposal for this app" };
@@ -141,7 +151,12 @@ export async function decide(
         select message from finding where proposal_id = ${proposalId} and level = 'blocking'`;
       const problems = [
         ...locks({ apiPath: p.api_path, blocking: blocking.map((f) => f.message) }),
-        ...toolProblems({ apiPath: p.api_path, inputSchema: d.tool.inputSchema, identity: d.identity }),
+        ...toolProblems({
+          apiPath: p.api_path,
+          inputSchema: d.tool.inputSchema,
+          identity: d.identity,
+          needed: p.needed_inputs,
+        }),
       ];
       const [taken] = await tx`
         select 1 from capability_record

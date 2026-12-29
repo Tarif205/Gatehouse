@@ -7,6 +7,7 @@
  */
 import type { LanguageModel } from "ai";
 import { wrapLanguageModel } from "ai";
+import { StopAsking } from "./job-runner.js";
 
 export const GROQ_FREE = {
   /** Groq's strongest free production model with structured output, checked 27 Dec 2026. */
@@ -28,8 +29,23 @@ export function paced(send: typeof fetch, gapMs: number, onWait?: (ms: number) =
       onWait?.(wait);
       await pause(wait, init?.signal);
     }
-    return await send(input, init);
+    const res = await send(input, init);
+    if (res.status === 429 && (await isForToday(res.clone()))) {
+      throw new StopAsking("Groq's free limit for today is reached; the rest can continue tomorrow");
+    }
+    return res;
   };
+}
+
+/**
+ * Whether "too many" means the day's limit, or only this minute's, which waiting solves. Groq's
+ * pages do not say how the message tells them apart, so any sign of a day is enough: the words, no
+ * requests left (that header counts per day), or a wait no minute limit would ask for.
+ */
+async function isForToday(res: Response): Promise<boolean> {
+  if (Number(res.headers.get("retry-after") ?? 0) > 120) return true;
+  if (res.headers.get("x-ratelimit-remaining-requests") === "0") return true;
+  return /per day|\b[TR]PD\b/i.test(await res.text());
 }
 
 function pause(ms: number, signal?: AbortSignal | null): Promise<void> {

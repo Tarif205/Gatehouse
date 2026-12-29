@@ -1546,4 +1546,57 @@ Desktop and phone, no errors. The worker there had a made-up Groq key, so no rea
 - Slice 9: "Blocked" means two things on the Proposals page, an analysis stopped by a secret and a tool that failed our
   checks. Each gets its own clear words.
 
-**Next:** slice 4, when the owner says so.
+**Next:** slice 4, when the owner says so. **Built 29 Dec 2026: section 32.**
+
+---
+
+## 32. Slice 4: incomplete analyses, and no forgotten inputs, 29 Dec 2026
+
+Slice 3 is merged (pull request 3). The owner checked it, and slice 2, in the browser. Slice 4 is on `feature/complete-analysis`.
+
+**The bug that was found, fixed:** analysis 4 (on the slice 2 and 3 code) again let through a tool for `POST /tickets/close`
+with no inputs at all.
+- `inputs-read.ts` reads, by parsing and without AI, which inputs an operation's code takes from the body and the query,
+  also in helpers. An input the code refuses without, or finds a record by, must be there and be required. One it uses
+  as it comes must be there. One it manages without is a warning for the developer. An operation that is only in the
+  API description is held against that description.
+- Asked three times: when the AI answers (it is sent back with the reason), at approval, and at publishing. So an edit
+  cannot take such an input away. The list is kept in `proposal.needed_inputs`. Older proposals have none.
+
+**The answer form:** the AI is now shown how inputs are written (`draftForm` in `draft-schema.ts`), and the rules say which
+inputs to list. The answer is still held against `draftRecordSchema`, so one with only its inputs wrong is corrected, not lost.
+The owner decided this change. The acceptance run has never happened, so no result was measured with the old form.
+
+**Groq requests for one HelpDesk analysis (4 operations), counted in real runs on a copy of the database:**
+
+| | Requests |
+|---|---|
+| Before: analyses 4 and 5 of the owner | 8 and 9 |
+| After, first version | 5 (`ticketId` was there but not required; the new check sent it back) |
+| After, with that rule said more clearly | 6 (`ticketId` not required again; and a good answer refused for writing `null` in an empty field) |
+| After, with that `null` accepted | 4 |
+| Final: the AI is also told beforehand which inputs our own reading found | 4 |
+
+These are single runs of a free model: not evidence about the product, and the number will vary.
+
+**Incomplete:** an analysis with operations that got no answer is `incomplete`, says "X of Y tools done" and why.
+- Groq's limit for the day stops the asking at once (`StopAsking`). Its pages do not say how the message tells a day from
+  a minute, so three signs count: the words, no requests left today, or a wait of more than two minutes. It was never
+  seen for real: tests and the browser check used made-up replies.
+- **Retry missing tools** puts the same analysis back in the queue. It reads the same commit, asks only about what is
+  missing, and adds to the same draft version. Tools and decisions stay. It needs the same agreement. It is refused when
+  that version has been published, because a second version with only the new tools would drop the others.
+- A retry that fails goes back to incomplete with the reason. An operation whose code cannot be sent is not "missing",
+  because asking again would not help.
+
+**Verified:** 615 tests pass (252 runtime, 319 worker, 44 dashboard), typecheck clean. 45 rules broken on purpose. One was missed at first (a retry that made a second draft
+version), a test was added, and all are caught now. In a real browser on a copy of the local database, with a stand-in
+for Groq: 2 of 4 done, the reason, the retry, 4 of 4 in the same draft. Desktop and phone, no errors.
+
+**Known limits:**
+- Results are saved at the end of a run. A worker stopped in the middle loses what that run had, as before.
+- A tool that failed our checks three times is "Rejected", not missing, and is not retried.
+- Inputs in a body that is handed on whole cannot be named. The developer gets a warning.
+- If our reading of the code is wrong, a tool must carry an input it does not need. There is no button to overrule it.
+
+**Next:** slice 5, creating a project on the website, when the owner says so.

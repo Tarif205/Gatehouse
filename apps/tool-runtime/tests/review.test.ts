@@ -255,6 +255,12 @@ describe("what cannot be approved", () => {
     expect(out).toMatchObject({ status: 409, body: { error: expect.stringContaining('"properties"') } });
   });
 
+  it("5b. an edit cannot take away an input the app's code needs", async () => {
+    const out = await approve("close_my_ticket", { inputSchema: { type: "object", properties: {} } });
+    expect(out).toMatchObject({ status: 409, body: { error: expect.stringContaining('reads "ticketId"') } });
+    expect((await approve("close_my_ticket")).status).toBe(200);
+  });
+
   it("6. an edit cannot add an input that asks who the customer is", async () => {
     const inputSchema = { type: "object", properties: { customer_id: { type: "string" } } };
     const out = await approve("create_ticket", { inputSchema });
@@ -313,6 +319,7 @@ describe("publishing looks again", () => {
   it.each([
     ["identity_mechanism", rtJson({ type: "unset" }), "no usable identity setting"],
     ["input_schema", rtJson({ title: { type: "string" } }), "inputs cannot be used"],
+    ["input_schema", rtJson({ type: "object", properties: {} }), 'reads "title"'],
     ["api_path", "/tickets/{id}", "cannot do yet"],
   ])("12. an approved record with a bad %s does not go live", async (column, value, why) => {
     expect(await approvedAnd(column, value)).toMatchObject({

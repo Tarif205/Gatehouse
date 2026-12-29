@@ -12,13 +12,15 @@ import { AI_SERVICES, covers } from "@packages/shared";
 import type { LanguageModel } from "ai";
 import type { Sql } from "./db.js";
 import { fetchCode } from "./fetcher.js";
+import { inputNotes, inputsRead } from "./inputs-read.js";
 import { finishJob, type Job, type Limits, LimitWatch, saveProgress, stillRunning } from "./job-runner.js";
 import type { ChosenModel, ProviderName } from "./model.js";
-import { type CandidateOutcome, type WriteResult, writeProposals } from "./proposal.js";
+import { type CandidateOutcome, earlierDraft, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
 import { type ScanOutcome, type Secret, scanText } from "./redact.js";
 import { routeCode } from "./route-code.js";
 import { draftAndValidate } from "./review.js";
+import { neededInputs } from "./validator.js";
 import { buildWorkList } from "./work-list.js";
 
 /** Files worth reading at all. Everything else is listed but not opened. */
@@ -184,7 +186,8 @@ export async function runOneJob(
     code = await fetchCode({
       kind: "local-git",
       repoPath: opts.repoPath,
-      ref: job.sourceRef,
+      // The missing tools come from the same version of the code as the ones that are there.
+      ref: (job.retriedBy && job.commitSha) || job.sourceRef,
       subpath: job.sourceSubpath ?? undefined,
     });
     await sql`UPDATE "job" SET commit_sha = ${code.commitSha} WHERE id = ${job.id}`;
@@ -255,7 +258,13 @@ export async function runOneJob(
 
     if (opts.drafter) {
       const grade = opts.drafter.grade === "evidence" ? "evidence" : "demo";
-      await sql`UPDATE "job" SET model_id = ${opts.drafter.modelId}, model_grade = ${grade}
+      // With two models in one analysis both are named, and one demo makes the whole of it a demo.
+      await sql`
+        UPDATE "job" SET
+          model_id = CASE WHEN retried_by IS NULL OR model_id IS NULL OR model_id = ${opts.drafter.modelId}
+            THEN ${opts.drafter.modelId} ELSE model_id || ' and ' || ${opts.drafter.modelId} END,
+          model_grade = CASE WHEN retried_by IS NOT NULL AND model_grade IS DISTINCT FROM 'evidence'
+            THEN 'demo' ELSE ${grade} END
         WHERE id = ${job.id}`;
     }
 
@@ -263,12 +272,21 @@ export async function runOneJob(
     const outcomes: CandidateOutcome[] = [];
     /** Names already spoken for, so the next candidate is told rather than colliding. */
     const taken = new Set<string>();
-    for (const candidate of read.workList.candidates) {
+    let candidates = read.workList.candidates;
+    let doneBefore = 0;
+    if (job.retriedBy) {
+      const rows = await sql`SELECT api_method, api_path, can_retry FROM "proposal" WHERE job_id = ${job.id}`;
+      const missing = new Set(rows.filter((r) => r.can_retry).map((r) => `${r.api_method} ${r.api_path}`));
+      candidates = candidates.filter((c) => missing.has(`${c.method} ${c.path}`));
+      doneBefore = rows.length - missing.size;
+      for (const name of (await earlierDraft(sql, job.id))?.names ?? []) taken.add(name);
+    }
+    for (const candidate of candidates) {
       await saveProgress(sql, job.id, {
         step: "drafting",
         candidate: `${candidate.method} ${candidate.path}`,
-        done: outcomes.length,
-        of: read.workList.candidates.length,
+        done: doneBefore + outcomes.length,
+        of: doneBefore + candidates.length,
       });
       const reviewed = await draftAndValidate({
         model: opts.model,
@@ -281,7 +299,14 @@ export async function runOneJob(
         askAgainIfUnusable: opts.askAgainIfUnusable,
       });
       const code = routeCode(candidate, read.files);
-      outcomes.push({ candidate, reviewed, notShown: code.ok ? code.notShown : [] });
+      const draft = reviewed.ok || reviewed.rejected ? reviewed.draft : undefined;
+      outcomes.push({
+        candidate,
+        reviewed,
+        notShown: code.ok ? code.notShown : [],
+        needed: neededInputs(candidate, read.files),
+        inputNotes: draft ? inputNotes(inputsRead(candidate, read.files), draft.inputSchema) : [],
+      });
       if (reviewed.ok && !reviewed.draft.notACustomerAction) taken.add(reviewed.draft.toolName);
       // No break on a spent budget, deliberately. draftAndValidate returns before calling the
       // model once a limit is reached, so carrying on costs nothing - and every remaining
@@ -295,9 +320,22 @@ export async function runOneJob(
     if (!(await stillRunning(sql, job.id))) {
       return { ok: false, reason: "this job was given up as lost, so its results were not written" };
     }
-    const written = await writeProposals(sql, { jobId: job.id, projectSlug: job.projectSlug }, outcomes);
-    // Not "done": the proposals exist and a human has not looked at them yet.
-    await finishJob(sql, job.id, { status: "ready_for_review" });
+    const written = await writeProposals(sql, { jobId: job.id, projectSlug: job.projectSlug }, outcomes, {
+      retry: !!job.retriedBy,
+    });
+    if (written.left > 0) {
+      // The last one's reason: a limit that was reached is still there at the end.
+      const last = outcomes.findLast((o) => !o.reviewed.ok && !o.reviewed.rejected)?.reviewed;
+      const why =
+        last && "reason" in last && last.stoppedByLimit
+          ? last.reason
+          : "the AI gave no usable answer for the rest";
+      const reason = `${written.total - written.left} of ${written.total} tools done. ${why[0]?.toUpperCase()}${why.slice(1)}.`;
+      await finishJob(sql, job.id, { status: "incomplete", reason });
+    } else {
+      // Not "done": the proposals exist and a human has not looked at them yet.
+      await finishJob(sql, job.id, { status: "ready_for_review" });
+    }
     return { ok: true, read, written };
   } catch (err) {
     const reason = (err as Error).message;

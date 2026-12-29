@@ -10,6 +10,7 @@
  * belong to the developer and the request handler. A draft is a proposal.
  */
 
+import { jsonSchema, zodSchema } from "ai";
 import { z } from "zod";
 
 /** Anything the evidence does not settle. Spelled out so the model has somewhere to put it. */
@@ -65,8 +66,47 @@ export const draftRecordSchema = z.object({
    * so the developer can see what was considered and dismissed.
    */
   notACustomerAction: z.boolean().default(false),
-  reasonNotACustomerAction: z.string().max(300).optional(),
+  /** Null means the same as left out. A sound answer was once thrown away for writing it. */
+  reasonNotACustomerAction: z.string().max(300).nullish(),
 });
+
+const inputsShown = z
+  .object({
+    type: z.literal("object"),
+    properties: z
+      .record(
+        z.string(),
+        z.looseObject({
+          type: z.enum(["string", "number", "integer", "boolean", "array", "object"]),
+          description: z.string().describe("What the customer has to give, in a few plain words."),
+        }),
+      )
+      .describe("One entry for each input, under the exact name the code reads. {} when there are none."),
+    required: z
+      .array(z.string())
+      .describe("The inputs the code cannot work without. [] when there are none."),
+  })
+  .describe(
+    "Every input the code reads from the address, the query and the request body, except who the customer is.",
+  );
+
+/**
+ * The form as the model is shown it. The inputs are spelled out here, because "an object" was all it
+ * used to say, and nearly every first answer had to be sent back for that.
+ *
+ * What comes back is still held against `draftRecordSchema`. An answer that gets only the inputs
+ * wrong is then a draft with a named problem, which the validator can send back with the reason,
+ * and not an answer that is thrown away whole.
+ */
+export const draftForm = jsonSchema<z.infer<typeof draftRecordSchema>>(
+  async () => await zodSchema(draftRecordSchema.extend({ inputSchema: inputsShown })).jsonSchema,
+  {
+    validate: (value) => {
+      const out = draftRecordSchema.safeParse(value);
+      return out.success ? { success: true, value: out.data } : { success: false, error: out.error };
+    },
+  },
+);
 
 /**
  * Why an answer does not fit the form: which field, and what is wrong with it. The values are left

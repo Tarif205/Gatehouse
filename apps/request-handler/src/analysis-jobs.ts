@@ -47,6 +47,77 @@ async function agreement(
   return { provider: row.provider, by: row.agreed_by, at: row.agreed_at.toISOString() };
 }
 
+/** Records an agreement given just now, if one is needed. The reason to refuse, or undefined. */
+async function whyNotAgreed(
+  tx: TransactionSql,
+  projectSlug: string,
+  by: string,
+  agreedNotice?: string,
+): Promise<string | undefined> {
+  const provider = await currentProvider(tx);
+  if (await agreement(tx, projectSlug, provider)) return undefined;
+  if (!provider) {
+    return "no analysis worker is running, so it is not known which AI service would read the code";
+  }
+  const { name } = AI_SERVICES[provider];
+  if (agreedNotice === undefined) return `somebody has to agree first that code may be sent to ${name}`;
+  // The service or its notice changed while the page was open. That is not what they agreed to.
+  if (agreedNotice !== noticeText(provider)) {
+    return `what you agreed to has changed; read the notice about ${name} again`;
+  }
+  await tx`
+    insert into ai_consent (project_slug, provider, notice, agreed_by)
+    values (${projectSlug}, ${provider}, ${agreedNotice}, ${by})`;
+  return undefined;
+}
+
+/**
+ * Asks again for the tools an incomplete analysis is missing. The same analysis goes back to the
+ * worker, which reads the same version of the code and leaves alone what is there already.
+ */
+export async function retryAnalysis(
+  sql: Sql,
+  projectSlug: string,
+  number: number,
+  requestedBy: string,
+  agreedNotice?: string,
+): Promise<{ ok: true; number: number } | { ok: false; reason: string }> {
+  return await sql.begin(async (tx) => {
+    const [project] = await tx`select 1 from project where slug = ${projectSlug} for update`;
+    if (!project) return { ok: false as const, reason: "no such app" };
+    const [job] = await tx`
+      select id, status from job where project_slug = ${projectSlug} and number = ${number}`;
+    if (!job) return { ok: false as const, reason: "no such analysis for this app" };
+    if (job.status !== "incomplete") {
+      return {
+        ok: false as const,
+        reason: `analysis ${number} is not missing any tools that can be retried`,
+      };
+    }
+    const [open] = await tx`
+      select number from job where project_slug = ${projectSlug} and status in ('submitted', 'running') limit 1`;
+    if (open) return { ok: false as const, reason: `analysis ${open.number} has not finished yet` };
+    // Nothing may be added to a version customers can use, or used to.
+    const [published] = await tx`
+      select v.number from proposal p join capability_record r on r.id = p.capability_record_id
+        join version v on v.id = r.version_id
+      where p.job_id = ${job.id} and v.status <> 'draft' limit 1`;
+    if (published) {
+      return {
+        ok: false as const,
+        reason: `version ${published.number} from this analysis has been published, so nothing can be added to it; analyze again`,
+      };
+    }
+    const refused = await whyNotAgreed(tx, projectSlug, requestedBy, agreedNotice);
+    if (refused) return { ok: false as const, reason: refused };
+    await tx`
+      update job set status = 'submitted', retried_by = ${requestedBy}, failure_reason = null, progress = null,
+        finished_at = null, claimed_by = null, claimed_at = null
+      where id = ${job.id}`;
+    return { ok: true as const, number };
+  });
+}
+
 export async function startAnalysis(
   sql: Sql,
   projectSlug: string,
@@ -65,29 +136,8 @@ export async function startAnalysis(
       select number from job where project_slug = ${projectSlug} and status in ('submitted', 'running') limit 1`;
     if (open) return { ok: false as const, reason: `analysis ${open.number} has not finished yet` };
 
-    const provider = await currentProvider(tx);
-    if (!(await agreement(tx, projectSlug, provider))) {
-      if (!provider) {
-        return {
-          ok: false as const,
-          reason: "no analysis worker is running, so it is not known which AI service would read the code",
-        };
-      }
-      const { name } = AI_SERVICES[provider];
-      if (agreedNotice === undefined) {
-        return { ok: false as const, reason: `somebody has to agree first that code may be sent to ${name}` };
-      }
-      // The service or its notice changed while the page was open. That is not what they agreed to.
-      if (agreedNotice !== noticeText(provider)) {
-        return {
-          ok: false as const,
-          reason: `what you agreed to has changed; read the notice about ${name} again`,
-        };
-      }
-      await tx`
-        insert into ai_consent (project_slug, provider, notice, agreed_by)
-        values (${projectSlug}, ${provider}, ${agreedNotice}, ${requestedBy})`;
-    }
+    const refused = await whyNotAgreed(tx, projectSlug, requestedBy, agreedNotice);
+    if (refused) return { ok: false as const, reason: refused };
 
     const [row] = await tx`
       insert into job (id, number, project_slug, source_kind, source_ref, source_subpath, policies, status,

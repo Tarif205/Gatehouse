@@ -30,6 +30,7 @@ const STATUSES: Record<string, string> = {
   submitted: "Waiting to start",
   running: "Running",
   ready_for_review: "Ready for review",
+  incomplete: "Incomplete",
   failed: "Failed",
   blocked: "Blocked",
 };
@@ -52,9 +53,9 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
   const client = useQueryClient();
   const [actor, setActor] = useState("");
   const review = useQuery<Review>({
-    queryKey: ["analysis-review", slug, chosen?.number],
+    queryKey: ["analysis-review", slug, chosen?.number, chosen?.status], // a retry adds tools
     queryFn: () => api(slug, `analyses/${chosen?.number}/review`),
-    enabled: !!slug && chosen?.status === "ready_for_review",
+    enabled: !!slug && (chosen?.status === "ready_for_review" || chosen?.status === "incomplete"),
     retry: false,
   });
   const reviewing: Reviewing | undefined = review.data && {
@@ -124,6 +125,17 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
             analysis={chosen}
             reviewing={reviewing}
             workerMissing={!query.data.worker}
+            retry={
+              chosen.status === "incomplete" && (
+                <Analyze
+                  slug={slug}
+                  setup={query.data}
+                  busy={analyses.some(isUnfinished)}
+                  started={() => query.refetch()}
+                  retry={{ number: chosen.number, missing: chosen.proposals.filter((p) => p.canRetry).length }}
+                />
+              )
+            }
             notSecrets={async (body) => {
               await api(slug, `analyses/${chosen.number}/not-secrets`, body);
               await query.refetch();
@@ -158,6 +170,7 @@ function Outcome({ proposal: p, reviewed }: { proposal: Proposal; reviewed?: Rev
   if (reviewed?.status === "rejected") return <span className="badge refused">Rejected by you</span>;
   const blocked = isBlocked(p);
   const tone = blocked || p.outcome === "rejected" ? "refused" : p.outcome === "accepted" ? "success" : "";
+  if (p.canRetry) return <span className="badge warning notDone">Not done yet</span>;
   return <span className={`badge ${tone}`}>{blocked ? "Blocked" : (OUTCOMES[p.outcome] ?? p.outcome)}</span>;
 }
 const DemoBadge = () => <span className="badge warning demoLabel">{DEMO_LABEL}</span>;
@@ -173,6 +186,7 @@ export function AnalysisView({
   reviewing,
   workerMissing,
   notSecrets,
+  retry,
 }: {
   analysis: Analysis;
   savedAt?: string;
@@ -180,6 +194,8 @@ export function AnalysisView({
   workerMissing?: boolean;
   /** Says that what stopped this analysis is not a secret. Absent for the saved run. */
   notSecrets?: (body: { ids: number[]; decidedBy: string; reason: string }) => Promise<void>;
+  /** The button that asks for what is missing. Only for an incomplete analysis. */
+  retry?: ReactNode;
   /** Absent for the saved run, which nobody can approve. */
   reviewing?: Reviewing;
 }) {
@@ -193,12 +209,18 @@ export function AnalysisView({
   const demo = isDemo(a);
   const unfinished = isUnfinished(a);
   const blocked = a.proposals.filter(isBlocked).length;
+  const waiting = a.proposals.filter((p) => p.canRetry).length;
   const passed = a.proposals.filter((p) => p.outcome === "accepted").length - blocked;
   const stats = [
     { title: "Operations read", value: a.proposals.length, icon: ScanSearch, color: "#39e1c8" },
     { title: "Passed our checks", value: passed, icon: CheckCircle2, color: "#43d9aa" },
     { title: "Blocked", value: blocked, icon: ShieldOff, color: "#ffab69" },
-    { title: "No tool", value: a.proposals.length - passed - blocked, icon: CircleSlash, color: "#a89af8" },
+    {
+      title: waiting > 0 ? "Not done yet or no tool" : "No tool",
+      value: a.proposals.length - passed - blocked,
+      icon: CircleSlash,
+      color: "#a89af8",
+    },
   ];
   return (
     <>
@@ -237,6 +259,7 @@ export function AnalysisView({
         </small>
         {(unfinished || a.status === "failed") && <Progress analysis={a} workerMissing={workerMissing} />}
         {a.failureReason && <p className="warning">{a.failureReason}</p>}
+        {retry}
         {a.proposals.length > 0 && (
           <div className="scroll">
             <table className="proposals">
