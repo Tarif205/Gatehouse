@@ -1479,8 +1479,8 @@ On average 52% less code, and 38% less in all, not counting the answer form, whi
 building said about 70% and 48%. The real figures are lower because comments, types and everything that runs before the
 route are sent too. HelpDesk is one small file; a larger file saves more.
 
-**Verified:** 540 tests pass (250 runtime, 250 worker, 40 dashboard), typecheck clean. 31 rules broken on purpose. One was
-missed at first (sending a route's `else`), a test was added, and all 31 are caught now. Older tests that used placeholder
+**Verified:** 540 tests pass (250 runtime, 250 worker, 40 dashboard), typecheck clean. 29 rules broken on purpose. One was
+missed at first (sending a route's `else`), a test was added, and all 29 are caught now. Older tests that used placeholder
 text as "code" now use a real route. No screen changed, so there was no browser check.
 
 **One real Groq run on HelpDesk (demo, not evidence):** all checks passed. The missing ownership check and the planted
