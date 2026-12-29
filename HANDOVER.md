@@ -1449,3 +1449,60 @@ on a copy of the local database: blocked, a mark without a name refused, marked,
 **Known limits:** a secret under a name that says nothing, one split into pieces that are joined later, and a number used
 as a password are not found. `.env` files are never opened, so one that was committed is not reported. A mark cannot be
 taken back on the website yet. Test files are scanned as well, so made-up passwords in tests stop an analysis until marked.
+
+---
+
+## 30. Slice 2: only the code an operation uses is sent, 29 Dec 2026
+
+Slice 1 is merged (pull request 1). Slice 2 is on `feature/send-only-route-code`.
+
+**Built** (`route-code.ts`, parsed and never run):
+- Sent: the route, what runs before it in the same function, and every helper it calls, followed through imports into
+  other files. Real line numbers are kept and gaps are marked. Other routes and unrelated code stay behind.
+- A check before the route is left out only when its condition can be true for another operation alone. In doubt, it is sent.
+- A helper that cannot be shown is named to the AI, and the worker itself adds a warning to the proposal: not found, a
+  path alias, another package of the same app, a data file, a file left out for safety, or too long (12,000 characters).
+- If the route cannot be picked out, or is too long, nothing is sent. The whole file is never sent instead.
+- For an operation found only in `openapi.json`: that operation and the shared pieces it points at.
+- The validator rejects a citation of a line the AI was not shown (`link-not-shown`).
+
+**Measured on HelpDesk, in characters:**
+
+| Operation | Code before | Code now | Instructions and code, before | Now |
+|---|---|---|---|---|
+| `GET /tickets` | 9,887 | 4,099 | 13,288 | 7,500 |
+| `GET /tickets/{id}` | 9,887 | 4,326 | 13,337 | 7,776 |
+| `POST /tickets` | 9,887 | 6,216 | 13,297 | 9,626 |
+| `POST /tickets/close` | 9,887 | 4,461 | 13,339 | 7,913 |
+
+On average 52% less code, and 38% less in all, not counting the answer form, which did not change. A trial before
+building said about 70% and 48%. The real figures are lower because comments, types and everything that runs before the
+route are sent too. HelpDesk is one small file; a larger file saves more.
+
+**Verified:** 540 tests pass (250 runtime, 250 worker, 40 dashboard), typecheck clean. 31 rules broken on purpose. One was
+missed at first (sending a route's `else`), a test was added, and all 31 are caught now. Older tests that used placeholder
+text as "code" now use a real route. No screen changed, so there was no browser check.
+
+**One real Groq run on HelpDesk (demo, not evidence):** all checks passed. The missing ownership check and the planted
+comment were both reported on `GET /tickets/{id}`. It took 9 requests for 4 operations and 489 s. It ran just before the
+commit, so its log names `ce4100a`, but the code was this slice's.
+
+**Found, and not changed:** most first answers are rejected. Asked again and printed for two operations, the reason was both
+times `unusable-input-schema`: the form does not say how `inputSchema` must look, and the AI learns it from the rejection.
+Analysis 2 also needed two tries each, so this is older than this slice. On its second try for `POST /tickets/close` the AI
+dropped `ticketId` and was accepted, because the validator does not notice an input the code reads and the draft lacks. A
+fix changes the agent, so the owner decides.
+
+**Free plan arithmetic:** two operations measured about 2,500 tokens in and 400 to 550 out. At about 3,000 a request, the
+200,000 tokens a day end after about 65 requests, before the limit of 100 requests.
+
+**Several routes in one request, not built, for the owner to decide:** HelpDesk's four routes share most of their code:
+19,102 characters separately, 7,198 together. Against it: four answers need about 2,000 of the 2,500 tokens an answer may
+have, findings may land on the wrong route, and one bad answer means asking for all of them again. Quality was not measured.
+"X of Y tools done, the rest can continue tomorrow" goes with slice 4, which adds the status it needs.
+
+**Known limits:** a helper picked while the program runs (`container.get("x").check()`), one attached later
+(`guards.check = ...`), and middleware registered elsewhere (`app.use(auth)`, slice 6) are neither sent nor named. Code
+goes by names, so two things with one name are both sent.
+
+**Next:** slice 3, the Groq notice and the recorded consent, when the owner says so.
