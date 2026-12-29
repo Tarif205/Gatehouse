@@ -28,7 +28,7 @@ import { connect } from "../src/db.js";
 import { draftCandidate } from "../src/discovery-agent.js";
 import { type ScanOutcome, scanText } from "../src/redact.js";
 import { workOnce } from "../src/worker.js";
-import { RECORDED, recordedModel } from "./recorded-model.js";
+import { agree, RECORDED, recordedModel } from "./recorded-model.js";
 
 const found = async (text: string, file = "src/a.ts") => {
   const out: ScanOutcome = await scanText(file, text);
@@ -153,7 +153,12 @@ async function analyse() {
   ]);
   const started = await startAnalysis(apiSql, "helpdesk", "sara");
   if (!started.ok) throw new Error(started.reason);
-  await workOnce(sql, "w", { repoPath: repo, model, limits: { maxSeconds: 60, maxCostUsd: 2 } });
+  await workOnce(sql, "w", {
+    repoPath: repo,
+    model,
+    provider: "ollama",
+    limits: { maxSeconds: 60, maxCostUsd: 2 },
+  });
   const { analyses } = (await (await fetch(base())).json()) as { analyses: Analysis[] };
   return { analysis: analyses[0] as Analysis, sent: prompts.map((p) => p.text) };
 }
@@ -173,6 +178,7 @@ beforeEach(async () => {
   process.env.SECRET_SCAN_KEY = KEY;
   await sql`delete from job where status = 'submitted'`;
   await seed();
+  await agree(sql);
   await sql`update project set source_subpath = null where slug = 'helpdesk'`;
   repo = await mkdtemp(join(tmpdir(), "gatehouse-secret-"));
   await run("git", ["-C", repo, "init", "-q"]);

@@ -24,7 +24,7 @@ import { writeProposals } from "../src/proposal.js";
 import { draftAndValidate, MAX_ATTEMPTS } from "../src/review.js";
 import { validateDraft } from "../src/validator.js";
 import type { Candidate } from "../src/work-list.js";
-import { RECORDED, recordedModel } from "./recorded-model.js";
+import { agree, RECORDED, recordedModel } from "./recorded-model.js";
 
 const REPO = process
   .cwd()
@@ -85,9 +85,11 @@ const check = (over: Partial<DraftRecord> = {}) =>
 
 beforeAll(async () => {
   sql = connect();
+  await agree(sql);
 });
 
 afterAll(async () => {
+  await sql`delete from ai_consent where agreed_by = 'test'`;
   if (createdVersions.length > 0) {
     await sql`DELETE FROM capability_record WHERE version_id IN ${sql(createdVersions)}`;
     await sql`DELETE FROM version WHERE id IN ${sql(createdVersions)}`;
@@ -552,7 +554,7 @@ describe("slice 7c - what the job leaves behind", () => {
         progress: null,
         failureReason: null,
       },
-      { repoPath: REPO, model: rec.model, limits: { maxSeconds: 600, maxCostUsd: 2 } },
+      { repoPath: REPO, model: rec.model, provider: "ollama", limits: { maxSeconds: 600, maxCostUsd: 2 } },
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
@@ -600,6 +602,7 @@ describe("slice 7c - what the job leaves behind", () => {
       {
         repoPath: REPO,
         model: rec.model,
+        provider: "ollama",
         limits: { maxSeconds: 600, maxCostUsd: 0.01 },
         pricePerMTok: { input: 4, output: 20 },
       },
@@ -659,7 +662,7 @@ describe("slice 7c - what the job leaves behind", () => {
         progress: null,
         failureReason: null,
       },
-      { repoPath: REPO, model: rec.model, limits: { maxSeconds: 600, maxCostUsd: 5 } },
+      { repoPath: REPO, model: rec.model, provider: "ollama", limits: { maxSeconds: 600, maxCostUsd: 5 } },
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;

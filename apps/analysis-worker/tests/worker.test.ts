@@ -20,19 +20,21 @@ import type { Analysis } from "../../request-handler/src/analyses.js";
 import type { AnalysisSetup } from "../../request-handler/src/analysis-jobs.js";
 import { makeSql } from "../../request-handler/src/db.js";
 import { createAccessApi } from "../../request-handler/src/server.js";
+import { push } from "../../tool-runtime/src/db/push.js";
 import { seed } from "../../tool-runtime/src/db/seed-helpdesk.js";
 import { connect } from "../src/db.js";
 import { claimNextJob, failLostJobs, finishJob, WORKER_SILENT_SECONDS } from "../src/job-runner.js";
 import { announce, workOnce } from "../src/worker.js";
-import { RECORDED, recordedModel } from "./recorded-model.js";
+import { agree, RECORDED, recordedModel } from "./recorded-model.js";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
-const FREE = { modelId: "free-model", grade: "smoke-test-only" } as const;
+const FREE = { provider: "ollama", modelId: "free-model", grade: "smoke-test-only" } as const;
 let sql: ReturnType<typeof connect>;
 let apiSql: ReturnType<typeof makeSql>;
 let api: Server;
 
 beforeAll(async () => {
+  await push();
   sql = connect();
   apiSql = makeSql();
   api = createAccessApi(apiSql).listen(0, "127.0.0.1");
@@ -49,6 +51,7 @@ beforeEach(async () => {
   await sql`delete from worker`;
   await sql`delete from job where status = 'submitted'`; // the queue is shared by all projects
   await seed();
+  await agree(sql);
 });
 
 const url = (slug = "helpdesk") =>
@@ -80,6 +83,7 @@ const model = (before: () => Promise<void> = async () => {}) => {
 const options = (m = model()) => ({
   repoPath: ROOT,
   model: m,
+  provider: "ollama" as const,
   drafter: FREE,
   limits: { maxSeconds: 600, maxCostUsd: 2 },
 });
@@ -234,6 +238,7 @@ it("11. the API says whether a worker is there, and which model it has", async (
   const leave = await announce(sql, "w", FREE);
   expect(await read()).toMatchObject({
     worker: { modelId: "free-model", modelGrade: "demo" },
+    service: { name: "Ollama" },
     source: { ref: "HEAD", subpath: "fixtures/helpdesk" },
   });
   await silent("w");

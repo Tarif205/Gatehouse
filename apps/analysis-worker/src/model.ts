@@ -19,11 +19,12 @@
 
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGroq } from "@ai-sdk/groq";
+import type { AiProvider } from "@packages/shared";
 import type { LanguageModel } from "ai";
 import { createOllama } from "ollama-ai-provider-v2";
 import { GROQ_FREE, paced, withFreeLimits } from "./groq-free.js";
 
-export type ProviderName = "anthropic" | "groq" | "ollama";
+export type ProviderName = AiProvider;
 
 /**
  * The model the acceptance test must run on. Named here rather than in .env so that a

@@ -1279,6 +1279,28 @@ dialog.wide {
 .secrets input[type="checkbox"] {
   width: auto;
 }
+.consent {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.consent h3 {
+  margin: 0;
+}
+.consent label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.consent a {
+  text-decoration: underline;
+}
+.consent input[type="checkbox"] {
+  width: auto;
+  margin-top: 3px;
+}
 .secrets li code {
   overflow-wrap: anywhere;
 }

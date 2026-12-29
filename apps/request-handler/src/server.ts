@@ -80,8 +80,16 @@ export function createAccessApi(sql: Sql) {
 
       if (req.method === "POST" && parts[2] === "analyses" && !parts[3]) {
         const parsed = startAnalysisSchema.safeParse(await readBody());
-        if (!parsed.success) return json(res, 422, { error: "requestedBy, and nothing else, is required" });
-        const result = await startAnalysis(sql, projectSlug, parsed.data.requestedBy);
+        if (!parsed.success)
+          return json(res, 422, {
+            error: "Give your name (requestedBy), and nothing but the notice you agreed to",
+          });
+        const result = await startAnalysis(
+          sql,
+          projectSlug,
+          parsed.data.requestedBy,
+          parsed.data.agreedNotice,
+        );
         return result.ok ? json(res, 202, result) : json(res, 409, { error: result.reason });
       }
 
