@@ -41,6 +41,8 @@ export type Analysis = {
   requestedBy: string;
   createdAt: string;
   finishedAt: string | null;
+  /** What stopped a "blocked" analysis. Where it is and what kind, never the value. */
+  secrets: { id: number; file: string; line: number; type: string; canClear: boolean; cleared: boolean }[];
   proposals: Proposal[];
 };
 
@@ -67,6 +69,14 @@ export async function listAnalyses(
     where p.job_id in ${sql(ids.length > 0 ? ids : [""])}
     order by f.level, f.file, f.line`; // "blocking" sorts before "warning"
 
+  const secrets = await sql`
+    select i.job_id, (s.at - 1)::int as id, s.v->>'file' as file, (s.v->>'line')::int as line,
+      s.v->>'type' as type, s.v->>'fingerprint' is not null as can_clear, n.file is not null as cleared
+    from source_index i cross join lateral jsonb_array_elements(i.secrets) with ordinality as s(v, at)
+      left join not_a_secret n on n.project_slug = ${projectSlug} and n.file = s.v->>'file'
+        and n.fingerprint = s.v->>'fingerprint'
+    where i.job_id in ${sql(ids.length > 0 ? ids : [""])} order by i.job_id, s.at`;
+
   return jobs.map((j) => ({
     id: j.id,
     number: j.number,
@@ -80,6 +90,16 @@ export async function listAnalyses(
     requestedBy: j.requested_by,
     createdAt: j.created_at.toISOString(),
     finishedAt: j.finished_at?.toISOString() ?? null,
+    secrets: secrets
+      .filter((s) => s.job_id === j.id)
+      .map((s) => ({
+        id: s.id,
+        file: s.file,
+        line: s.line,
+        type: s.type,
+        canClear: s.can_clear,
+        cleared: s.cleared,
+      })),
     proposals: proposals
       .filter((p) => p.job_id === j.id)
       .map((p) => ({

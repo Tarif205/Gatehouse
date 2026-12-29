@@ -52,12 +52,14 @@ describe("analysis worker - architecture", () => {
     expect(stripComments(reader)).not.toMatch(/createProgram|transpile|ts\.sys\.|getTypeChecker/);
   });
 
-  it("4. strips secrets with a maintained ruleset, not patterns of our own", async () => {
+  it("4. finds known kinds of secret with a maintained ruleset, not patterns of our own", async () => {
+    // hardcoded-secrets.ts adds what that ruleset cannot see, by the NAME beside a value. It must
+    // stay an addition: the shapes of real providers' keys are the ruleset's work.
     const redact = await readFile(join(SRC, "redact.ts"), "utf8");
     expect(redact).toMatch(/@secretlint\/secretlint-rule-preset-recommend/);
     // A hand-written credential regex creeping in here is exactly what was ruled out: it
     // catches the shapes its author thought of and quietly misses the rest.
-    const code = stripComments(redact);
+    const code = stripComments(redact + (await readFile(join(SRC, "hardcoded-secrets.ts"), "utf8")));
     expect(code).not.toMatch(/AKIA|ghp_|sk-ant|BEGIN [A-Z]* ?PRIVATE KEY/);
   });
 

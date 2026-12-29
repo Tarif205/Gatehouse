@@ -9,8 +9,8 @@ if (process.env.NODE_ENV === "production") {
 }
 
 const PORT = Number(process.env.HELPDESK_PORT ?? 4001);
-/** The key every caller must present. */
-const APP_KEY = process.env.HELPDESK_APP_KEY ?? "helpdesk-test-app-key";
+const APP_KEY = process.env.HELPDESK_APP_KEY ?? process.env.APP_KEY_HELPDESK; // every caller presents it
+if (!APP_KEY) throw new Error("HELPDESK_APP_KEY is not set.");
 
 /**
  * The public key that identity tokens are verified with. Without one, the plain

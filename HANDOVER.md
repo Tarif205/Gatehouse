@@ -2,7 +2,7 @@
 
 **Updated: 29 Dec 2026, after both problems from §24 were fixed and the demo was run again (§25).
 A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27).
-Alice and Bob use the published tools on a demo page (§28). No budget for paid services until funding: do not plan or run anything paid.**
+Alice and Bob use the published tools on a demo page (§28). The work now follows the 17-slice plan in §29. No budget for paid services until funding: do not plan or run anything paid.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -1408,3 +1408,44 @@ possible but was not shown. The test now fails with a message when that process 
 
 **Next, in order:** the rehearsal (step 5: a reset command, a script, a recording); letting the runtime fill in
 `/tickets/{id}`; real sign-in. The acceptance runs wait for funding.
+
+---
+
+## 29. From demo to product: the approved plan, and slice 1, 29 Dec 2026
+
+The owner approved this order. **One slice at a time, each on its own branch with its own pull request. Stop after each
+one. Nothing reaches main without the owner's review.** It replaces the "Next" lines of §28.
+
+1 secret scan that blocks · 2 send only the route's code and the helpers it calls · 3 notice and recorded consent before
+code goes to Groq · 4 "Incomplete" and "Retry missing tools" · 5 create a project on the website · 6 Express routes, and a
+clear message when no route is understood · 7 addresses with a part to fill in (`/tickets/{id}`) · 8 connect GitHub (a
+GitHub App, read-only, one repository) · 9 screens "Found in code", "Proposed", "Live tools", and no link before
+publishing · 10 identity setting that starts empty, and a page on checking the pass · 11 checkboxes, risk level, one
+Publish button · 12 access: nobody yet, named customers, groups / plans / roles, all signed-in · 13 "you have no access
+yet" · 14 changes after a re-analysis · 15 Fastify · 16 NestJS · 17 Next.js.
+
+**Decided by the owner:**
+- A false alarm of the secret scan may be marked, with a name and a reason. The value is still removed.
+- Groups are stored by Gatehouse and read fresh, never taken from the pass.
+- A built-in "Check my access" tool may appear only for a customer who has no tools. It never contacts the app.
+- Slice 2 or 4: look at analyzing several routes in one request, because Groq's free plan allows 100 requests a day.
+  **Explain the trade-off before building it.** At the limit, show "X of Y tools done, the rest can continue tomorrow".
+- Slice 7: the app still checks ownership. A filled-in address is never proof of it.
+
+**Slice 1, built on `feature/secret-scan-blocks`:**
+- Any possible secret in a file that is read stops the analysis with status `blocked`, before anything is sent. The
+  discovery agent refuses too, so the demo and acceptance commands cannot go around it.
+- `hardcoded-secrets.ts` finds plain passwords, home-made API keys, tokens and JWT secrets by the name beside them, in
+  code, comments, JSON, YAML and Markdown. secretlint still finds the known kinds; it missed all three of these.
+- Proposals shows the file, the line and the kind. The value is stored nowhere, only a keyed hash (`SECRET_SCAN_KEY`,
+  new in `.env`). Without that key the scan still blocks, and nothing can be marked.
+- "Not a secret" holds for that value in that file. Another value there is asked about again.
+- HelpDesk had a fallback app key in its code. The scan found it, and it is gone.
+
+**Verified:** 500 tests pass (250 runtime, 210 worker, 40 dashboard), typecheck clean. 25 rules broken on purpose: 23 were
+caught alone. The other two are the same check made in two places, and breaking both at once is caught. In a real browser
+on a copy of the local database: blocked, a mark without a name refused, marked, analyzed again. Desktop and phone.
+
+**Known limits:** a secret under a name that says nothing, one split into pieces that are joined later, and a number used
+as a password are not found. `.env` files are never opened, so one that was committed is not reported. A mark cannot be
+taken back on the website yet. Test files are scanned as well, so made-up passwords in tests stop an analysis until marked.

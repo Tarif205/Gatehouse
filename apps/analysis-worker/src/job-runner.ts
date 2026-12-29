@@ -18,7 +18,7 @@
 
 import type { Sql } from "./db.js";
 
-export type JobStatus = "submitted" | "running" | "ready_for_review" | "failed";
+export type JobStatus = "submitted" | "running" | "ready_for_review" | "failed" | "blocked";
 
 export type Job = {
   id: string;
@@ -106,12 +106,13 @@ export async function failLostJobs(sql: Sql): Promise<number> {
 export async function finishJob(
   sql: Sql,
   jobId: string,
-  outcome: { status: "ready_for_review" } | { status: "failed"; reason: string },
+  /** "blocked": a possible secret was found, so nothing was sent. A developer has to act. */
+  outcome: { status: "ready_for_review" } | { status: "failed" | "blocked"; reason: string },
 ) {
   await sql`
     UPDATE "job"
     SET status = ${outcome.status},
-        failure_reason = ${outcome.status === "failed" ? outcome.reason : null},
+        failure_reason = ${outcome.status === "ready_for_review" ? null : outcome.reason},
         finished_at = now()
     WHERE id = ${jobId} AND status = 'running'`;
 }
