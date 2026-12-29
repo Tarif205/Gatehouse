@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { Analyze, NO_WORKER, Progress } from "./Analyze";
-import { type Analysis, DEMO_LABEL, type Setup } from "./analyses";
+import { Analyze, Progress } from "./Analyze";
+import { type Analysis, DEMO_LABEL, NO_WORKER, type Setup } from "./analyses";
 import { AnalysisView } from "./Proposals";
 import savedRun from "./saved-run.json";
 
@@ -18,6 +18,8 @@ const progress = (over: Partial<Analysis>, workerMissing = false) =>
 const setup: Setup = {
   source: { ref: "HEAD", subpath: "some/folder" },
   worker: { modelId: "free-model", modelGrade: "demo" },
+  service: { name: "FreeAI", notice: ["Code goes to FreeAI.", "It may keep it."], link: "https://example.com" },
+  agreed: { service: "FreeAI", by: "Sara", at: "2026-12-29T10:00:00Z" },
 };
 const button = (over: Partial<Setup> = {}, busy = false) =>
   renderToStaticMarkup(
@@ -67,4 +69,27 @@ it("cannot be clicked while one is running, or without code to read", () => {
   expect(button()).not.toContain('disabled=""');
   expect(button({}, true)).toContain('disabled=""');
   expect(button({ source: null })).toContain('disabled=""');
+});
+
+it("asks once for agreement: the notice and an empty box, then only who agreed and when", () => {
+  const asks = button({ agreed: null });
+  expect(asks).toContain("Before code is sent to FreeAI");
+  expect(asks).toContain("It may keep it.");
+  expect(asks).toMatch(/<input type="checkbox"[^>]*required=""[^>]*name="agree"/); // cannot be skipped
+  expect(asks).not.toContain("checked");
+  expect(asks).not.toContain("disabled");
+
+  const knows = button();
+  expect(knows).toMatch(/Sara<\/strong> agreed on .*2026.* sent to FreeAI/);
+  expect(knows).not.toContain("checkbox");
+  expect(knows).toContain("It may keep it."); // still there to read
+});
+
+it("without a worker nobody knows which AI service it is, so there is nothing to agree to yet", () => {
+  const nobody = button({ worker: null, service: null, agreed: null });
+  expect(nobody).toContain("you have to agree to");
+  expect(nobody).not.toContain("checkbox");
+  expect(nobody).toMatch(/disabled="">\s*Start analysis/);
+  // Agreed earlier: it may be started, and would wait.
+  expect(button({ worker: null, service: null })).not.toContain("disabled");
 });

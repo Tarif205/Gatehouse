@@ -197,6 +197,10 @@ tools wait in a draft version, which is published on the Versions page.
 **Analyze** starts a new analysis on a connected project and shows how far it has got. It needs the worker program to be
 running (`pnpm dev:worker`). On the free AI model it takes 5 to 10 minutes.
 
+The first time, the window says which AI service gets the code (Groq for now), what is sent, what is not, and how long
+the service may keep it. Nothing starts before the developer ticks the box. Who agreed, when, and to what is recorded. If
+the AI service or the notice changes, the box comes back.
+
 If the code may hold a password, a key or another secret, the analysis stops and **nothing is sent to the AI**. The page
 shows which file and line to fix. A harmless value can be marked as "not a secret", with a name and a reason.
 

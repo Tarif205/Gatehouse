@@ -49,9 +49,15 @@ export type PossibleSecret = {
 export type Setup = {
   source: { ref: string; subpath: string | null } | null;
   worker: { modelId: string; modelGrade: string } | null;
+  /** Where the worker sends the code, and what to tell the developer about it. */
+  service: { name: string; notice: readonly string[]; link?: string } | null;
+  /** Who agreed to that. Null when somebody still has to. */
+  agreed: { service: string; by: string; at: string } | null;
 };
 export type SavedRun = { savedAt: string; project: string; analysis: Analysis };
 
+export const NO_WORKER =
+  "No analysis worker is running, so this would only wait. Start one with: pnpm dev:worker";
 export const DEMO_LABEL = "demo – not evidence";
 
 /**

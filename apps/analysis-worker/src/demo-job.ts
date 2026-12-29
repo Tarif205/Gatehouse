@@ -5,6 +5,7 @@
  *   pnpm --filter @apps/analysis-worker demo:job
  *
  * The same steps as the product: read, draft, validate, write proposals. It publishes nothing.
+ * It needs the same agreement as the website: start an analysis there once, and agree, first.
  * The job is marked as a demo, and the dashboard labels everything in it. The dashboard can start
  * one too, when `pnpm dev:worker` is running; this runs a single one and stops.
  */
@@ -69,6 +70,7 @@ async function main() {
         repoPath: join(import.meta.dirname, "..", "..", ".."),
         limits: mode.limits,
         model: chosen.model,
+        provider: chosen.provider,
         drafter: { modelId: chosen.modelId, grade: chosen.grade },
         pricePerMTok: mode.pricePerMTok,
         askAgainIfUnusable: mode.askAgainIfUnusable,

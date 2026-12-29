@@ -29,11 +29,12 @@ const SPEAK_EVERY_MS = 5000;
 export async function announce(
   sql: Sql,
   id: string,
-  model: Pick<ChosenModel, "modelId" | "grade">,
+  model: Pick<ChosenModel, "provider" | "modelId" | "grade">,
 ): Promise<() => Promise<void>> {
   const grade = model.grade === "evidence" ? "evidence" : "demo";
   const speak = () => sql`
-    INSERT INTO "worker" (id, model_id, model_grade) VALUES (${id}, ${model.modelId}, ${grade})
+    INSERT INTO "worker" (id, provider, model_id, model_grade)
+    VALUES (${id}, ${model.provider}, ${model.modelId}, ${grade})
     ON CONFLICT (id) DO UPDATE SET seen_at = now()`;
   await speak();
   const timer = setInterval(() => void speak().catch(() => {}), SPEAK_EVERY_MS);
@@ -100,6 +101,7 @@ async function main() {
           repoPath: join(import.meta.dirname, "..", "..", ".."),
           limits: mode.limits,
           model: chosen.model,
+          provider: chosen.provider,
           drafter: { modelId: chosen.modelId, grade: chosen.grade },
           pricePerMTok: mode.pricePerMTok,
           askAgainIfUnusable: mode.askAgainIfUnusable,

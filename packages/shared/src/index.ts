@@ -1,3 +1,4 @@
+export * from "./ai-notice.js";
 export * from "./capability-record.js";
 export * from "./identity-input.js";
 export * from "./input-schema.js";

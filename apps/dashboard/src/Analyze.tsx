@@ -1,11 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
 import { ScanSearch, X } from "lucide-react";
 import { useRef } from "react";
-import { type Analysis, DEMO_LABEL, type Setup } from "./analyses";
+import { type Analysis, DEMO_LABEL, NO_WORKER, type Setup } from "./analyses";
+import { Consent } from "./Consent";
 import { api } from "./data";
-
-export const NO_WORKER =
-  "No analysis worker is running, so this would only wait. Start one with: pnpm dev:worker";
 
 /** The button and its dialog. The server decides whether an analysis may start. */
 export function Analyze({
@@ -22,11 +20,13 @@ export function Analyze({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const start = useMutation({
-    mutationFn: (requestedBy: string) => api(slug, "analyses", { requestedBy }),
+    mutationFn: (body: { requestedBy: string; agreedNotice?: string }) => api(slug, "analyses", body),
     onSuccess: async () => {
       await started();
       dialog.current?.close();
     },
+    // Refused, perhaps because the AI service changed. Show what is true now.
+    onError: () => started(),
   });
   return (
     <>
@@ -52,7 +52,12 @@ export function Analyze({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            start.mutate(String(new FormData(e.currentTarget).get("actor") ?? "").trim());
+            const form = new FormData(e.currentTarget);
+            start.mutate({
+              requestedBy: String(form.get("actor") ?? "").trim(),
+              // The words on the screen, so the server can tell whether they are still the current ones.
+              agreedNotice: form.has("agree") ? setup.service?.notice.join("\n") : undefined,
+            });
           }}
         >
           <p>
@@ -67,14 +72,15 @@ export function Analyze({
               . You can leave this page meanwhile.
             </p>
           ) : (
-            <p className="warning">{NO_WORKER}</p>
+            setup.agreed && <p className="warning">{NO_WORKER}</p>
           )}
+          <Consent setup={setup} />
           <label>
             Your name
             <input name="actor" required maxLength={100} placeholder="Recorded with the analysis" />
           </label>
           {start.isError && <p role="alert">{start.error.message}</p>}
-          <button className="primary" disabled={start.isPending}>
+          <button className="primary" disabled={start.isPending || !(setup.service || setup.agreed)}>
             Start analysis
           </button>
         </form>

@@ -1506,3 +1506,44 @@ have, findings may land on the wrong route, and one bad answer means asking for 
 goes by names, so two things with one name are both sent.
 
 **Next:** slice 3, the Groq notice and the recorded consent, when the owner says so.
+
+---
+
+## 31. Slice 3: no code is sent before a developer agrees, 29 Dec 2026
+
+Slice 2 is merged (pull request 2). The owner checked it in the browser. Slice 3 is on `feature/analysis-consent`.
+
+**Built:**
+- The Analyze window shows a notice about the AI service the running worker uses, with a box to tick. The notices are in
+  `packages/shared/src/ai-notice.ts`. What Groq's says about keeping data comes from
+  `console.groq.com/docs/your-data`, read on 29 Dec 2026.
+- Table `ai_consent`: project, service, the exact words shown, who, when. The program only adds rows, and the newest counts.
+- Asked once per project. Asked again when the service changes, also when going back to an earlier one, or when a notice changes.
+- Checked twice: the API starts nothing without it, and the worker checks again for the service it really uses, before
+  anything is sent. `demo:job` needs the same agreement.
+- A worker now says which service it uses (`worker.provider`). With no worker, and no earlier agreement, there is nothing
+  to agree to, so nothing can be started.
+
+**Verified:** 551 tests pass (250 runtime, 259 worker, 42 dashboard), typecheck clean. 14 rules broken on purpose. Two were
+missed at first, tests were added, and all 14 are caught now. The first full run failed 22 tests, because two test files
+needed tables that did not exist yet in an empty database; they now make them first. In a real browser on a copy of the
+local database: no worker, the notice, no start without the tick, agreed and recorded, another service asks again.
+Desktop and phone, no errors. The worker there had a made-up Groq key, so no real Groq answer was part of this check.
+
+**Known limits:**
+- The name is typed, not proven: developer sign-in does not exist yet.
+- An agreement cannot be withdrawn on the website.
+- It is for the project, not for a folder or repository. Slice 8 (GitHub) should ask again when another repository is connected.
+- `pnpm demo` and `pnpm acceptance` have no project and do not ask. They send only the HelpDesk fixture, and a person types them.
+- `pnpm seed` and the tests make the HelpDesk project anew, which removes its agreement too.
+
+**Decided by the owner, for later slices:**
+- No combined requests for now.
+- Slice 4: the answer form says how a tool's inputs are written, and a tool that misses an input it needs is rejected. This
+  is a must-fix, with tests for both, and the number of Groq requests for HelpDesk before and after.
+  Careful: the gap that was found (section 30) is an input in the request **body**. `POST /tickets/close` reads `ticketId`
+  there, and its address needs nothing. Inputs in the address were already checked (section 25). Checking the address alone would not fix it.
+- Slice 9: "Blocked" means two things on the Proposals page, an analysis stopped by a secret and a tool that failed our
+  checks. Each gets its own clear words.
+
+**Next:** slice 4, when the owner says so.

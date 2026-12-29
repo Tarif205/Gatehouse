@@ -8,11 +8,12 @@
 
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { AI_SERVICES, covers } from "@packages/shared";
 import type { LanguageModel } from "ai";
 import type { Sql } from "./db.js";
 import { fetchCode } from "./fetcher.js";
 import { finishJob, type Job, type Limits, LimitWatch, saveProgress, stillRunning } from "./job-runner.js";
-import type { ChosenModel } from "./model.js";
+import type { ChosenModel, ProviderName } from "./model.js";
 import { type CandidateOutcome, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
 import { type ScanOutcome, type Secret, scanText } from "./redact.js";
@@ -167,6 +168,8 @@ export async function runOneJob(
     limits?: Limits;
     /** Supply one to run the discovery pass. Omitted, the job stops at the work list. */
     model?: LanguageModel;
+    /** The AI service behind it. Nothing is sent unless the developer agreed to this very one. */
+    provider?: ProviderName;
     /** Which model that is. Left out, the job says nothing, and is shown as not evidence. */
     drafter?: { modelId: string; grade: ChosenModel["grade"] };
     /** See ReviewArgs. For demos only. */
@@ -224,6 +227,19 @@ export async function runOneJob(
     // Without a model, stop here: a work list is not a proposal, and nothing may reach a
     // reviewer that no agent has drafted and no validator has checked.
     if (!opts.model) return { ok: true, read };
+
+    // The website asks too, but only the worker knows where it is really about to send the code.
+    const [agreement] = await sql`
+      SELECT provider, notice FROM "ai_consent" WHERE project_slug = ${job.projectSlug}
+      ORDER BY id DESC LIMIT 1`;
+    if (!opts.provider || !covers(agreement, opts.provider)) {
+      const reason =
+        `nobody has agreed yet that this app's code may be sent to ` +
+        `${opts.provider ? AI_SERVICES[opts.provider].name : "this AI service"}, so nothing was sent; ` +
+        `click Analyze on the website to read what is sent and agree`;
+      await finishJob(sql, job.id, { status: "failed", reason });
+      return { ok: false, reason };
+    }
 
     // Before anything is sent. The agent refuses too (discovery-agent.ts), so that no other way
     // of running it can forget this.

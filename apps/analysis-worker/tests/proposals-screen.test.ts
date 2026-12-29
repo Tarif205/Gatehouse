@@ -25,7 +25,7 @@ import { createAccessApi } from "../../request-handler/src/server.js";
 import { seed } from "../../tool-runtime/src/db/seed-helpdesk.js";
 import { runOneJob } from "../src/analyse.js";
 import { connect } from "../src/db.js";
-import { RECORDED, recordedModel } from "./recorded-model.js";
+import { agree, RECORDED, recordedModel } from "./recorded-model.js";
 
 const APPS = join(import.meta.dirname, "..", "..");
 let sql: ReturnType<typeof connect>;
@@ -39,6 +39,7 @@ let folder: string;
 beforeAll(async () => {
   sql = connect();
   await seed();
+  await agree(sql);
   apiSql = makeSql();
   api = createAccessApi(apiSql).listen(0, "127.0.0.1");
   await new Promise((r) => api.once("listening", r));
@@ -91,6 +92,7 @@ async function run(answers: Parameters<typeof recordedModel>[0], opts: Partial<O
     {
       repoPath: join(APPS, ".."),
       model: recordedModel(answers).model,
+      provider: "ollama",
       limits: { maxSeconds: 600, maxCostUsd: 2 },
       ...opts,
     },

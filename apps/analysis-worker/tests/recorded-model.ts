@@ -17,6 +17,8 @@
  * `pnpm test`.
  */
 
+import { type AiProvider, noticeText } from "@packages/shared";
+import type { Sql } from "../src/db.js";
 import type { LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
 import type { DraftRecord } from "../src/draft-schema.js";
@@ -194,4 +196,10 @@ function textOf(message: Record<string, unknown> | undefined): string {
       .join("");
   }
   return "";
+}
+
+/** What a developer's click on "I agree" leaves behind. Without it the worker sends nothing. */
+export async function agree(sql: Sql, provider: AiProvider = "ollama", project = "helpdesk") {
+  await sql`insert into ai_consent (project_slug, provider, notice, agreed_by)
+    values (${project}, ${provider}, ${noticeText(provider)}, 'test')`;
 }

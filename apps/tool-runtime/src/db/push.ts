@@ -420,6 +420,20 @@ CREATE TABLE IF NOT EXISTS "not_a_secret" (
   "created_at" timestamp NOT NULL DEFAULT now(),
   PRIMARY KEY ("project_slug","file","fingerprint")
 );
+
+-- Who agreed that a project's code may be sent to which AI service, and to what exact words.
+-- Rows are only added. The newest one counts, so another service or another text asks again.
+CREATE TABLE IF NOT EXISTS "ai_consent" (
+  "id" bigserial PRIMARY KEY,
+  "project_slug" text NOT NULL REFERENCES "project"("slug") ON DELETE CASCADE,
+  "provider" text NOT NULL,
+  "notice" text NOT NULL,
+  "agreed_by" text NOT NULL,
+  "agreed_at" timestamp NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "ai_consent_newest_idx" ON "ai_consent" ("project_slug","id");
+-- Which service a worker sends code to. Null for a worker from before this, which cannot be agreed to.
+ALTER TABLE "worker" ADD COLUMN IF NOT EXISTS "provider" text;
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

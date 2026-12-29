@@ -20,7 +20,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mintPass } from "../../../fixtures/dev-pass/src/mint.js";
 import { runOneJob } from "../../analysis-worker/src/analyse.js";
 import { connect } from "../../analysis-worker/src/db.js";
-import { RECORDED, recordedModel } from "../../analysis-worker/tests/recorded-model.js";
+import { agree, RECORDED, recordedModel } from "../../analysis-worker/tests/recorded-model.js";
 import type { Analysis } from "../../request-handler/src/analyses.js";
 import type { Review } from "../../request-handler/src/reviewing.js";
 import { push } from "../src/db/push.js";
@@ -72,6 +72,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await hd.reset();
   await seed();
+  await agree(workerSql);
   await analyse();
 });
 
@@ -108,6 +109,7 @@ async function analyse(change: Partial<Record<string, object>> = {}) {
     {
       repoPath: join(import.meta.dirname, "..", "..", ".."),
       model,
+      provider: "ollama",
       limits: { maxSeconds: 600, maxCostUsd: 2 },
     },
   );
