@@ -197,6 +197,9 @@ tools wait in a draft version, which is published on the Versions page.
 **Analyze** starts a new analysis on a connected project and shows how far it has got. It needs the worker program to be
 running (`pnpm dev:worker`). On the free AI model it takes 5 to 10 minutes.
 
+If the code may hold a password, a key or another secret, the analysis stops and **nothing is sent to the AI**. The page
+shows which file and line to fix. A harmless value can be marked as "not a secret", with a name and a reason.
+
 ### Customer demo (`/customers`)
 
 Alice and Bob side by side, each with their own assistant. Pick a tool, or write a message and let a free AI model pick
@@ -220,7 +223,7 @@ A short explanation of the steps, for developers.
 ## 6. What is real and what is not
 
 **Built and tested:** starting an analysis from the website, reading code, removing secrets, AI drafts, our checks, approving or rejecting them, permissions,
-versions, the five checks and the call records. More than 440 automated tests cover this.
+versions, the five checks and the call records. About 500 automated tests cover this.
 
 **Not ready yet:**
 
