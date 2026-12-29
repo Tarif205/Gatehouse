@@ -14,6 +14,7 @@ import {
 } from "./analyses";
 import { Analyze, Progress } from "./Analyze";
 import { Decide } from "./Decide";
+import { Secrets } from "./Secrets";
 import type { DecisionBody, Review, ReviewedTool } from "./review";
 import savedRun from "./saved-run.json";
 
@@ -30,6 +31,7 @@ const STATUSES: Record<string, string> = {
   running: "Running",
   ready_for_review: "Ready for review",
   failed: "Failed",
+  blocked: "Blocked",
 };
 const answer = (value: string | null) =>
   value === "true" ? "Yes" : value === "false" ? "No" : "Not settled by the code";
@@ -122,6 +124,10 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
             analysis={chosen}
             reviewing={reviewing}
             workerMissing={!query.data.worker}
+            notSecrets={async (body) => {
+              await api(slug, `analyses/${chosen.number}/not-secrets`, body);
+              await query.refetch();
+            }}
           />
           {review.isError && <p role="alert">Couldn’t load the decisions: {review.error.message}</p>}
         </>
@@ -166,11 +172,14 @@ export function AnalysisView({
   savedAt,
   reviewing,
   workerMissing,
+  notSecrets,
 }: {
   analysis: Analysis;
   savedAt?: string;
   /** Nobody is there to run it. Only matters while it is unfinished. */
   workerMissing?: boolean;
+  /** Says that what stopped this analysis is not a secret. Absent for the saved run. */
+  notSecrets?: (body: { ids: number[]; decidedBy: string; reason: string }) => Promise<void>;
   /** Absent for the saved run, which nobody can approve. */
   reviewing?: Reviewing;
 }) {
@@ -193,7 +202,7 @@ export function AnalysisView({
   ];
   return (
     <>
-      {demo && (a.modelId || !unfinished) && (
+      {demo && a.status !== "blocked" && (a.modelId || !unfinished) && (
         <div className="demoStrip" role="note">
           <DemoBadge />
           <small>
@@ -215,6 +224,7 @@ export function AnalysisView({
           ))}
         </div>
       )}
+      {a.status === "blocked" && <Secrets secrets={a.secrets ?? []} send={notSecrets} />}
       <section className="card">
         <div className="line">
           <h3>Suggested tools</h3>

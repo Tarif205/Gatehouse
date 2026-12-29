@@ -1255,3 +1255,36 @@ dialog.wide {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
 }
+.secrets {
+  border-color: #6b4327;
+}
+.secrets h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.secrets ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.secrets li label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.secrets input[type="checkbox"] {
+  width: auto;
+}
+.secrets li code {
+  overflow-wrap: anywhere;
+}
+.secrets .pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 15px;
+  margin: 12px 0;
+}

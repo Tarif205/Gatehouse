@@ -23,6 +23,7 @@ import {
   reviewVersion,
   rollback,
 } from "./publishing.js";
+import { notSecrets, notSecretsSchema } from "./not-secrets.js";
 import { decide, decisionSchema, readReview } from "./reviewing.js";
 
 const json = (res: import("node:http").ServerResponse, status: number, body: unknown) => {
@@ -82,6 +83,15 @@ export function createAccessApi(sql: Sql) {
         if (!parsed.success) return json(res, 422, { error: "requestedBy, and nothing else, is required" });
         const result = await startAnalysis(sql, projectSlug, parsed.data.requestedBy);
         return result.ok ? json(res, 202, result) : json(res, 409, { error: result.reason });
+      }
+
+      if (req.method === "POST" && parts[2] === "analyses" && parts[4] === "not-secrets") {
+        const parsed = notSecretsSchema.safeParse(await readBody());
+        if (!parsed.success) {
+          return json(res, 422, { error: "Choose what is not a secret, and give your name and a reason." });
+        }
+        const result = await notSecrets(sql, projectSlug, Number(parts[3]) || 0, parsed.data);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
       }
 
       if (req.method === "POST" && parts[2] === "proposals" && parts[3] && parts[4] === "decision") {

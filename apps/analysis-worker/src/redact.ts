@@ -6,11 +6,15 @@
  * has to remember to keep. Here it is a gate - a file's text only exists downstream in
  * already-stripped form.
  *
- * The rules are NOT hand-written. Hand-rolled secret patterns are a well-known way to feel
+ * Finding one also STOPS the analysis: nothing is sent until a developer has removed it or said
+ * it is not a secret. Stripping still happens then, so a wrong answer there leaks nothing.
+ *
+ * The rules for known kinds are NOT hand-written. Hand-rolled secret patterns are a well-known way to feel
  * safe while missing the real thing: they catch the shapes their author thought of on the
  * day. We use secretlint's recommended preset (MIT), 28 maintained rule families covering
  * AWS, GCP, Azure, private keys, GitHub, GitLab, Slack, Stripe, npm, Docker, database
- * connection strings, HashiCorp Vault, and the AI providers.
+ * connection strings, HashiCorp Vault, and the AI providers. It says nothing about a plain
+ * password or a home-made key, which have no shape: hardcoded-secrets.ts looks for those by name.
  *
  * The other half of the rule: a file we cannot scan is not sent. Not "sent with a warning",
  * not "partially scanned" - excluded, and the exclusion is recorded so a reviewer can see
@@ -19,17 +23,31 @@
  * that found nothing.
  */
 
+import { createHmac } from "node:crypto";
 import { lintSource } from "@secretlint/core";
 import { creator } from "@secretlint/secretlint-rule-preset-recommend";
+import { type Hit, hardcodedSecrets } from "./hardcoded-secrets.js";
 
 /** Anything bigger is not scanned, and therefore not sent. */
 export const MAX_SCANNABLE_BYTES = 1_000_000;
 
 const config = { rules: [{ id: creator.meta.id, rule: creator }] };
 
+/** Where a secret is and what kind it is. Never what it is: this is stored and shown. */
+export type Secret = {
+  line: number;
+  type: string;
+  /**
+   * A keyed hash of the value and its file, so "this is not a secret" holds for exactly that value
+   * and a new one in its place is asked about again. Null when no key is set, and then nobody can
+   * say it. A plain hash would let whoever holds the table test guesses.
+   */
+  fingerprint: string | null;
+};
+
 export type ScanOutcome =
   | { kind: "clean"; text: string }
-  | { kind: "stripped"; text: string; found: number }
+  | { kind: "stripped"; text: string; found: number; secrets: Secret[] }
   | { kind: "excluded"; reason: string };
 
 /** A NUL byte means binary; no text scanner's answer about it means anything. */
@@ -47,7 +65,37 @@ function looksBinary(text: string): boolean {
 export type Scanner = (
   filePath: string,
   text: string,
-) => Promise<readonly { readonly range: readonly [number, number] }[]>;
+) => Promise<readonly { readonly range: readonly [number, number]; readonly ruleId?: string }[]>;
+
+const KNOWN: Record<string, string> = {
+  privatekey: "private key",
+  "database-connection-string": "database address with a password",
+};
+/** "@secretlint/secretlint-rule-github" as words. Its own message is not used: it quotes the secret. */
+const kindOf = (ruleId = "") => {
+  const rule = ruleId.replace(/^.*secretlint-rule-/, "");
+  return KNOWN[rule] ?? (rule ? `${rule} key or token` : "known key or token");
+};
+
+/** At least 32 characters, or there is no fingerprint and no exception can be made. */
+function fingerprint(path: string, value: string): string | null {
+  const key = process.env.SECRET_SCAN_KEY ?? "";
+  if (key.length < 32) return null;
+  return createHmac("sha256", key)
+    .update(JSON.stringify(["gatehouse.secret-scan.v1", path, value]))
+    .digest("base64url");
+}
+
+/** Overlapping finds as one, or replacing the second would cut into what the first left behind. */
+function merged(hits: Hit[]): Hit[] {
+  const out: { range: [number, number]; type: string }[] = [];
+  for (const h of [...hits].sort((a, b) => a.range[0] - b.range[0] || b.range[1] - a.range[1])) {
+    const last = out.at(-1);
+    if (last && h.range[0] < last.range[1]) last.range[1] = Math.max(last.range[1], h.range[1]);
+    else out.push({ range: [...h.range], type: h.type });
+  }
+  return out;
+}
 
 const secretlintScanner: Scanner = async (filePath, text) => {
   const res = await lintSource({
@@ -75,25 +123,33 @@ export async function scanText(
     return { kind: "excluded", reason: `larger than ${MAX_SCANNABLE_BYTES} bytes, not scanned` };
   }
 
-  let messages: readonly { readonly range: readonly [number, number] }[];
+  let hits: Hit[];
   try {
-    messages = await scanner(filePath, text);
+    const known = await scanner(filePath, text);
+    hits = merged([
+      ...known.map((m) => ({ range: m.range, type: kindOf(m.ruleId) })),
+      ...hardcodedSecrets(filePath, text),
+    ]);
   } catch (err) {
     // A scanner that threw has told us nothing. Treat it as unscannable, never as clean.
     return { kind: "excluded", reason: `could not be scanned: ${(err as Error).message}` };
   }
 
-  if (messages.length === 0) return { kind: "clean", text };
+  if (hits.length === 0) return { kind: "clean", text };
 
   // Replace from the end, so earlier ranges keep their offsets.
-  const ranges = [...messages].sort((a, b) => b.range[0] - a.range[0]);
   let out = text;
-  for (const m of ranges) {
-    const [from, to] = m.range;
+  for (const { range } of [...hits].reverse()) {
+    const [from, to] = range;
     const removed = out.slice(from, to);
     // Same number of newlines, so every later line keeps its number.
     const newlines = (removed.match(/\n/g) ?? []).join("");
     out = `${out.slice(0, from)}[secret removed]${newlines}${out.slice(to)}`;
   }
-  return { kind: "stripped", text: out, found: messages.length };
+  const secrets = hits.map(({ range: [from, to], type }) => ({
+    line: text.slice(0, from).split("\n").length,
+    type,
+    fingerprint: fingerprint(filePath, text.slice(from, to)),
+  }));
+  return { kind: "stripped", text: out, found: hits.length, secrets };
 }

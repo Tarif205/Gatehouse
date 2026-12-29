@@ -102,6 +102,15 @@ export type DraftArgs = {
  * candidate must not take down a job that can still draft the rest.
  */
 export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
+  // The last gate before anything leaves. It is about the whole repository, not this one file: an
+  // app with a secret in it is stopped until a person has looked.
+  const blocked = args.files.filter((f) => f.blocked).map((f) => f.path);
+  if (blocked.length > 0) {
+    return {
+      ok: false,
+      reason: `possible secrets in ${blocked.join(", ")}, so nothing was sent to the AI`,
+    };
+  }
   const source = args.candidate.evidence?.file ?? args.candidate.openApiFile;
   const file = args.files.find((f) => f.path === source);
   const evidence = file ? renderFile(file) : "";

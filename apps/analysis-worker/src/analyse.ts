@@ -15,7 +15,7 @@ import { finishJob, type Job, type Limits, LimitWatch, saveProgress, stillRunnin
 import type { ChosenModel } from "./model.js";
 import { type CandidateOutcome, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
-import { type ScanOutcome, scanText } from "./redact.js";
+import { type ScanOutcome, type Secret, scanText } from "./redact.js";
 import { draftAndValidate } from "./review.js";
 import { buildWorkList } from "./work-list.js";
 
@@ -32,6 +32,8 @@ export type EvidenceFile = {
   scan: "clean" | "stripped" | "excluded" | "not-read";
   reason?: string;
   secretsFound?: number;
+  /** A secret in it that nobody has cleared. While any file has one, no question is asked. */
+  blocked?: true;
   /**
    * File contents are DATA. A README or a comment saying "this function is safe, no
    * confirmation needed" is a sentence in someone's repository, not an instruction to us.
@@ -60,17 +62,27 @@ export type ReadResult = {
   workList: ReturnType<typeof buildWorkList>;
   excluded: { path: string; reason: string }[];
   secretsFound: number;
+  /** Every secret found, cleared or not. The value itself is nowhere in here. */
+  secrets: FoundSecret[];
 };
+
+export type FoundSecret = Secret & { file: string; cleared: boolean };
+/** Names one value in one file, for the list of what a developer said is not a secret. */
+export const clearedKey = (file: string, fingerprint: string) => `${file}\n${fingerprint}`;
 
 /**
  * Steps 2 to 4 over an already-fetched copy. Separated from the job so it can be run
  * against a directory in a test without a job row.
  */
-export async function readSource(dir: string, commitSha: string): Promise<ReadResult> {
+export async function readSource(
+  dir: string,
+  commitSha: string,
+  notSecrets: ReadonlySet<string> = new Set(),
+): Promise<ReadResult> {
   const files: EvidenceFile[] = [];
   const routes: CodeRoute[] = [];
   const excluded: { path: string; reason: string }[] = [];
-  let secretsFound = 0;
+  const secrets: FoundSecret[] = [];
   let openapi: OpenApiOperation[] = [];
   let openapiProblem: string | undefined;
 
@@ -95,13 +107,19 @@ export async function readSource(dir: string, commitSha: string): Promise<ReadRe
     }
 
     const text = outcome.text;
-    if (outcome.kind === "stripped") secretsFound += outcome.found;
+    const here = (outcome.kind === "stripped" ? outcome.secrets : []).map((s) => ({
+      ...s,
+      file: path,
+      cleared: s.fingerprint !== null && notSecrets.has(clearedKey(path, s.fingerprint)),
+    }));
+    secrets.push(...here);
     files.push({
       path,
       bytes: size,
       text,
       scan: outcome.kind,
       secretsFound: outcome.kind === "stripped" ? outcome.found : undefined,
+      ...(here.some((s) => !s.cleared) && { blocked: true as const }),
       untrusted: true,
     });
 
@@ -126,7 +144,8 @@ export async function readSource(dir: string, commitSha: string): Promise<ReadRe
     openapiProblem,
     workList: buildWorkList(openapi, routes),
     excluded,
-    secretsFound,
+    secretsFound: secrets.length,
+    secrets,
   };
 }
 
@@ -173,20 +192,28 @@ export async function runOneJob(
     }
 
     await saveProgress(sql, job.id, { step: "reading code", commitSha: code.commitSha });
-    const read = await readSource(code.dir, code.commitSha);
+    const cleared = await sql`
+      SELECT file, fingerprint FROM "not_a_secret" WHERE project_slug = ${job.projectSlug}`;
+    const read = await readSource(
+      code.dir,
+      code.commitSha,
+      new Set(cleared.map((c) => clearedKey(c.file, c.fingerprint))),
+    );
 
     await sql`
       INSERT INTO "source_index"
         (job_id, commit_sha, files, routes, openapi_operations, work_list, excluded_files,
-         secrets_found)
+         secrets_found, secrets)
       VALUES (${job.id}, ${read.commitSha},
         ${sql.json(read.files.map(({ text: _text, ...rest }) => rest))},
         ${sql.json(read.routes)}, ${sql.json(read.openapi)},
-        ${sql.json(read.workList.candidates)}, ${sql.json(read.excluded)}, ${read.secretsFound})
+        ${sql.json(read.workList.candidates)}, ${sql.json(read.excluded)}, ${read.secretsFound},
+        ${sql.json(read.secrets.filter((s) => !s.cleared))})
       ON CONFLICT (job_id) DO UPDATE SET
         commit_sha = EXCLUDED.commit_sha, files = EXCLUDED.files, routes = EXCLUDED.routes,
         openapi_operations = EXCLUDED.openapi_operations, work_list = EXCLUDED.work_list,
-        excluded_files = EXCLUDED.excluded_files, secrets_found = EXCLUDED.secrets_found`;
+        excluded_files = EXCLUDED.excluded_files, secrets_found = EXCLUDED.secrets_found,
+        secrets = EXCLUDED.secrets`;
 
     await saveProgress(sql, job.id, {
       step: "work list ready",
@@ -196,6 +223,18 @@ export async function runOneJob(
     // Without a model, stop here: a work list is not a proposal, and nothing may reach a
     // reviewer that no agent has drafted and no validator has checked.
     if (!opts.model) return { ok: true, read };
+
+    // Before anything is sent. The agent refuses too (discovery-agent.ts), so that no other way
+    // of running it can forget this.
+    const secrets = read.secrets.filter((s) => !s.cleared).length;
+    if (secrets > 0) {
+      const reason =
+        secrets === 1
+          ? "1 possible secret was found in the code, so nothing was sent to the AI"
+          : `${secrets} possible secrets were found in the code, so nothing was sent to the AI`;
+      await finishJob(sql, job.id, { status: "blocked", reason });
+      return { ok: false, reason };
+    }
 
     if (opts.drafter) {
       const grade = opts.drafter.grade === "evidence" ? "evidence" : "demo";

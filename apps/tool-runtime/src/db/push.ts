@@ -404,6 +404,22 @@ CREATE TABLE IF NOT EXISTS "worker" (
   "model_grade" text NOT NULL,
   "seen_at" timestamp NOT NULL DEFAULT now()
 );
+
+-- Secret scanning that blocks. Where each possible secret is and what kind; never its value.
+ALTER TABLE "source_index" ADD COLUMN IF NOT EXISTS "secrets" jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- What a developer said is not a secret, by a keyed hash of the value in that file. Another
+-- value in the same place is asked about again.
+CREATE TABLE IF NOT EXISTS "not_a_secret" (
+  "project_slug" text NOT NULL REFERENCES "project"("slug") ON DELETE CASCADE,
+  "file" text NOT NULL,
+  "fingerprint" text NOT NULL,
+  "type" text NOT NULL,
+  "line" integer NOT NULL,
+  "decided_by" text NOT NULL,
+  "reason" text NOT NULL,
+  "created_at" timestamp NOT NULL DEFAULT now(),
+  PRIMARY KEY ("project_slug","file","fingerprint")
+);
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

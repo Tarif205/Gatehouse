@@ -32,7 +32,18 @@ export type Analysis = {
   requestedBy: string;
   createdAt: string;
   finishedAt: string | null;
+  /** What stopped a "blocked" analysis. Missing from a saved run, which was never blocked. */
+  secrets?: PossibleSecret[];
   proposals: Proposal[];
+};
+/** Where it is and what kind. The value is never sent here. */
+export type PossibleSecret = {
+  id: number;
+  file: string;
+  line: number;
+  type: string;
+  canClear: boolean;
+  cleared: boolean;
 };
 /** What an analysis would read, and whether a worker is there to run it (analysis-jobs.ts). */
 export type Setup = {
