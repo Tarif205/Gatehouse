@@ -18,6 +18,7 @@
 import { identityInputs, inputSchemaProblems } from "@packages/shared";
 import type { EvidenceFile } from "./analyse.js";
 import type { CandidateDraft } from "./discovery-agent.js";
+import { routeCode } from "./route-code.js";
 import type { Candidate } from "./work-list.js";
 
 export type Problem = {
@@ -26,6 +27,7 @@ export type Problem = {
     | "link-missing-file"
     | "link-unreadable-file"
     | "link-past-end-of-file"
+    | "link-not-shown"
     | "identity-input"
     | "no-link-to-source"
     | "unusable-input-schema"
@@ -58,6 +60,7 @@ export function validateDraft(args: {
     ...args.draft.findings.map((f) => ({ file: f.file, line: f.line, what: "finding" })),
   ];
 
+  const code = routeCode(args.candidate, args.files);
   for (const link of links) {
     const file = byPath.get(link.file);
     if (!file) {
@@ -86,6 +89,14 @@ export function validateDraft(args: {
         message:
           `The ${link.what} cites "${link.file}" line ${link.line}, but that file has ${lines} lines. ` +
           `Use a line number from the numbers printed beside the source you were shown.`,
+      });
+    } else if (code.ok && !code.shown.get(link.file)?.has(link.line)) {
+      // It exists, but the agent never saw it, so whatever it says about that line is made up.
+      problems.push({
+        kind: "link-not-shown",
+        message:
+          `The ${link.what} cites "${link.file}" line ${link.line}, which you were not shown. ` +
+          `Cite only lines whose number is printed beside the code you were shown.`,
       });
     }
   }
@@ -121,8 +132,8 @@ export function validateDraft(args: {
     problems.push({
       kind: "no-link-to-source",
       message:
-        `No evidence cites "${shown}", which is the file this operation was found in and the ` +
-        `only source you were shown. At least one piece of evidence must come from it.`,
+        `No evidence cites "${shown}", which is the file this operation was found in. ` +
+        `At least one piece of evidence must come from it.`,
     });
   }
 

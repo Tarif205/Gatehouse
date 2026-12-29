@@ -200,6 +200,10 @@ running (`pnpm dev:worker`). On the free AI model it takes 5 to 10 minutes.
 If the code may hold a password, a key or another secret, the analysis stops and **nothing is sent to the AI**. The page
 shows which file and line to fix. A harmless value can be marked as "not a secret", with a name and a reason.
 
+For each operation, the AI is sent only the code that operation uses: the route, the checks that run before it, and the
+helpers it calls, also from other files. Everything else stays behind. If a helper could not be read, the AI is told, and
+the proposal shows a warning, "The AI was not shown …", so that a check nobody saw is not taken for granted.
+
 ### Customer demo (`/customers`)
 
 Alice and Bob side by side, each with their own assistant. Pick a tool, or write a message and let a free AI model pick

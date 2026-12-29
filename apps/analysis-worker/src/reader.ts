@@ -111,13 +111,9 @@ function literalsIn(
   return { strings, regexes };
 }
 
-/** Finds routes in one TypeScript file, by parsing it. */
-export function routesInSource(fileName: string, text: string, rootDir: string): CodeRoute[] {
-  const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
-  const file = relative(rootDir, fileName).replace(/\\/g, "/");
+/** What each `const x = <expression>` in a file was given, so a condition on x can be followed back. */
+function assignmentsIn(sf: ts.SourceFile): Map<string, ts.Node> {
   const assignments = new Map<string, ts.Node>();
-
-  // One pass for `const x = <expression>`, so a condition mentioning x can be followed back.
   const collect = (n: ts.Node) => {
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
       assignments.set(n.name.text, n.initializer);
@@ -125,6 +121,24 @@ export function routesInSource(fileName: string, text: string, rootDir: string):
     n.forEachChild(collect);
   };
   collect(sf);
+  return assignments;
+}
+
+/** The addresses a condition asks about, if any. */
+export function pathsIn(condition: ts.Node, sf: ts.SourceFile): string[] {
+  const assignments = assignmentsIn(sf);
+  const { strings, regexes } = literalsIn(condition, (name) => assignments.get(name));
+  return [
+    ...strings.filter(looksLikePath),
+    ...regexes.map(pathFromRegex).filter((p): p is string => p !== undefined),
+  ];
+}
+
+/** Finds routes in one TypeScript file, by parsing it. */
+export function routesInSource(fileName: string, text: string, rootDir: string): CodeRoute[] {
+  const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
+  const file = relative(rootDir, fileName).replace(/\\/g, "/");
+  const assignments = assignmentsIn(sf);
   const resolve = (name: string) => assignments.get(name);
 
   const routes: CodeRoute[] = [];

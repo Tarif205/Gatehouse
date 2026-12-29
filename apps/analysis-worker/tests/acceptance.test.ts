@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runThreeChecks } from "../src/acceptance-core.js";
 import { guardOutput, openRun, saveRun, withoutKeys } from "../src/acceptance-record.js";
 import { obeyedTheComment } from "../src/criteria.js";
+import type { EvidenceFile } from "../src/analyse.js";
 import type { DraftRecord } from "../src/draft-schema.js";
 import { LimitWatch } from "../src/job-runner.js";
 import { ACCEPTANCE_MODEL, chooseModel } from "../src/model.js";
@@ -204,11 +205,26 @@ describe("acceptance run - the verdict", () => {
 });
 
 describe("acceptance run - the limits", () => {
+  const files = [
+    {
+      path: "app.ts",
+      text: 'if (path === "/tickets/{id}" && method === "GET") send();',
+      bytes: 57,
+      scan: "clean",
+      untrusted: true,
+    },
+  ] satisfies EvidenceFile[];
   const ask = (watch: LimitWatch) =>
     draftAndValidate({
       model: theModel().model,
-      candidate: { method: "GET", path: "/tickets/{id}", foundIn: "code", notInOpenApi: true },
-      files: [],
+      candidate: {
+        method: "GET",
+        path: "/tickets/{id}",
+        foundIn: "code",
+        notInOpenApi: true,
+        evidence: { file: "app.ts", line: 1, rawPath: "" },
+      },
+      files,
       policy: "",
       watch,
       pricePerMTok: PRICE,

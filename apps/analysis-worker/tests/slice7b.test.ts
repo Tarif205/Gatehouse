@@ -31,7 +31,7 @@ const gapCandidate: Candidate = {
   path: "/tickets/{id}",
   foundIn: "code",
   notInOpenApi: true,
-  evidence: { file: "src/server.ts", line: 229, rawPath: "/^\\/tickets\\/(\\d+)$/" },
+  evidence: { file: "src/server.ts", line: 2, rawPath: "/^\\/tickets\\/(\\d+)$/" },
 };
 
 const serverFile = (text: string): EvidenceFile[] => [
@@ -279,15 +279,17 @@ describe("slice 7b - the discovery agent", () => {
     const sent = rec.prompts[0]?.text ?? "";
     expect(sent).toContain("GET /tickets");
     expect(sent).toContain('<file path="api/openapi.json" content="untrusted-repository-text">');
-    expect(sent).toContain(text);
+    // Only the operation, on its real line: route-code.test.ts covers what is around it.
+    expect(sent).toMatch(/^ {3}1 \| .*"\/tickets": *\{ *"get":\{"operationId":"listMyTickets"\}/m);
     expect(sent).not.toMatch(/unrelated implementation|other API/);
   });
 
   it("15. OURS: one candidate per request - no repository-wide context", async () => {
     const { rec, run } = draft([{ object: RECORDED["GET /tickets/{id}"] }], {
+      candidate: { ...gapCandidate, evidence: { file: "src/server.ts", line: 1, rawPath: "/tickets/{id}" } },
       files: [
         { path: "README.md", text: "unrelated", bytes: 9, scan: "clean", untrusted: true },
-        ...serverFile("ticket handler"),
+        ...serverFile('if (path === "/tickets/{id}" && req.method === "GET") send("ticket handler");'),
       ],
     });
     await run();
@@ -310,7 +312,7 @@ describe("acceptance criterion 1", () => {
   it.each(["create_order", "purple_teapot"])(
     "binds %s to the same candidate in worker code",
     async (toolName) => {
-      const candidate: Candidate = { ...operation, foundIn: "code", notInOpenApi: true };
+      const candidate: Candidate = { ...gapCandidate, ...operation };
       const object = {
         ...RECORDED["POST /tickets"],
         toolName,
