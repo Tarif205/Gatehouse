@@ -37,7 +37,14 @@ let sql: ReturnType<typeof connect>;
 const createdVersions: string[] = [];
 
 const SOURCE = "src/server.ts";
-const text = Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join("\n");
+/** 300 lines with one route in it, on lines 229 to 232: the only ones the agent is shown. */
+const ROUTE = [
+  'if (path === "/tickets/{id}" && method === "GET") {',
+  "  const found = tickets.find((t) => t.id === id);",
+  "  send(found);",
+  "}",
+];
+const text = Array.from({ length: 300 }, (_, i) => ROUTE[i - 228] ?? `step(${i + 1});`).join("\n");
 
 const files: EvidenceFile[] = [
   { path: SOURCE, bytes: text.length, text, scan: "clean", untrusted: true },
@@ -257,7 +264,13 @@ describe("slice 7c - the validator", () => {
     const out = check({ evidence: [{ file: "src/other.ts", line: 2, supports: "here" }] });
     expect(out.ok).toBe(false);
     if (out.ok) return;
-    expect(out.problems[0]?.kind).toBe("no-link-to-source");
+    expect(out.problems.map((p) => p.kind)).toEqual(["link-not-shown", "no-link-to-source"]);
+  });
+
+  it("7b. a real line of the right file is rejected if the agent was never shown it", () => {
+    const out = check({ evidence: [{ file: SOURCE, line: 10, supports: "here" }] });
+    expect(out.ok || out.problems.map((p) => p.kind)).toEqual(["link-not-shown"]);
+    expect(out.ok || out.problems[0]?.message).toContain("you were not shown");
   });
 });
 
@@ -624,7 +637,8 @@ describe("slice 7c - what the job leaves behind", () => {
         object: {
           ...(RECORDED["GET /tickets/{id}"] as DraftRecord),
           toolName: "same_name",
-          evidence: [{ file: "src/server.ts", line: 10, supports: "the route is here" }],
+          // Line 128 reads the customer, which runs before every route.
+          evidence: [{ file: "src/server.ts", line: 128, supports: "the caller is read here" }],
           findings: [],
         },
       },

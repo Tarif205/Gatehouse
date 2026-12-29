@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { runThreeChecks } from "../src/acceptance-core.js";
 import { demoMode } from "../src/demo-mode.js";
 import { draftCandidate } from "../src/discovery-agent.js";
+import type { EvidenceFile } from "../src/analyse.js";
 import { whyUnusable } from "../src/draft-schema.js";
 import { GROQ_FREE, paced } from "../src/groq-free.js";
 import { ACCEPTANCE_MODEL, chooseModel } from "../src/model.js";
@@ -66,9 +67,24 @@ function fakeGroq(bad: Record<string, string[]> = {}) {
   });
   return sent;
 }
-const candidate = { method: "GET", path: "/tickets/{id}", foundIn: "code", notInOpenApi: true } as const;
+const candidate = {
+  method: "GET",
+  path: "/tickets/{id}",
+  foundIn: "code",
+  notInOpenApi: true,
+  evidence: { file: "app.ts", line: 1, rawPath: "" },
+} as const;
+const files = [
+  {
+    path: "app.ts",
+    text: 'if (path === "/tickets/{id}" && method === "GET") send();',
+    bytes: 57,
+    scan: "clean",
+    untrusted: true,
+  },
+] satisfies EvidenceFile[];
 const ask = (model: ReturnType<typeof chooseModel>) =>
-  draftCandidate({ model: model.model, candidate, files: [], policy: "" });
+  draftCandidate({ model: model.model, candidate, files, policy: "" });
 
 afterEach(() => {
   vi.unstubAllGlobals();

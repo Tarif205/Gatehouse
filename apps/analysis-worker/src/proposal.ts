@@ -39,9 +39,15 @@ import type { Sql } from "./db.js";
 import type { CandidateDraft } from "./discovery-agent.js";
 import { UNKNOWN } from "./draft-schema.js";
 import type { ReviewedDraft } from "./review.js";
+import type { NotShown } from "./route-code.js";
 import type { Candidate } from "./work-list.js";
 
-export type CandidateOutcome = { candidate: Candidate; reviewed: ReviewedDraft };
+export type CandidateOutcome = {
+  candidate: Candidate;
+  reviewed: ReviewedDraft;
+  /** Helpers the route uses that the AI was not shown. The developer is told, whatever the AI said. */
+  notShown?: NotShown[];
+};
 
 export type WriteResult = {
   versionId?: string;
@@ -96,7 +102,7 @@ export async function writeProposals(
     /** Names already written as a record. The database forbids a second; so do we, safely. */
     const written = new Set<string>();
 
-    for (const { candidate, reviewed } of outcomes) {
+    for (const { candidate, reviewed, notShown = [] } of outcomes) {
       const id = randomUUID();
       const draft = reviewed.ok || reviewed.rejected ? reviewed.draft : undefined;
 
@@ -152,7 +158,13 @@ export async function writeProposals(
 
       // Findings are reported even for a rejected draft: "the agent said this but could not
       // back it up" is information, and a blocking finding is the developer's to judge.
-      for (const finding of draft?.findings ?? []) {
+      const unseen = notShown.map((n) => ({
+        level: "warning",
+        message: `The AI was not shown "${n.name}", which this uses: ${n.why}. Check yourself what it does, above all whether it keeps customers to their own data.`,
+        file: n.file,
+        line: n.line,
+      }));
+      for (const finding of [...(draft?.findings ?? []), ...(draft ? unseen : [])]) {
         await tx`insert into finding (id, proposal_id, level, message, file, line)
           values (${randomUUID()}, ${id}, ${finding.level}, ${finding.message}, ${finding.file}, ${finding.line})`;
         result.findings++;

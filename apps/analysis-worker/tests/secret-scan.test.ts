@@ -229,7 +229,9 @@ describe("what happens then", () => {
   });
 
   it("marked as not a secret, the analysis runs, and the value is still removed", async () => {
-    await commit({ "src/app.ts": `${ROUTE}const password = "${PASSWORD}";\n` });
+    await commit({
+      "src/app.ts": `${ROUTE.replace("list()", "list(password)")}const password = "${PASSWORD}";\n`,
+    });
     const first = (await analyse()).analysis;
     const ok = { ids: [0], decidedBy: "sara", reason: "made up, for tests" };
     expect((await mark(first.number, { ...ok, reason: " " })).status).toBe(422);
@@ -278,4 +280,24 @@ describe("what happens then", () => {
 it("HelpDesk itself has none", async () => {
   const read = await readSource(join(import.meta.dirname, "../../../fixtures/helpdesk"), "working copy");
   expect(read.secrets).toEqual([]);
+});
+
+it("a helper that could not be read is named to the AI, and to the developer whatever the AI says", async () => {
+  await commit({
+    "src/app.ts":
+      'if (req.method === "GET" && path === "/things") if (isOwner()) list();\nimport { isOwner } from "./gone.js";\n',
+  });
+  const { analysis, sent } = await analyse();
+  expect(sent.join()).toMatch(/<not-shown [^>]*>\nisOwner \(used at src\/app.ts line 1\)\n<\/not-shown>/);
+  expect(analysis.status).toBe("ready_for_review");
+  const found = await sql`select f.level, f.message, f.file, f.line from finding f
+    where f.message like 'The AI was not shown "isOwner"%'`;
+  expect(found).toEqual([
+    {
+      level: "warning",
+      message: expect.stringContaining('"./gone.js" was not found'),
+      file: "src/app.ts",
+      line: 1,
+    },
+  ]);
 });

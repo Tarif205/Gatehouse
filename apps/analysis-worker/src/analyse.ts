@@ -16,6 +16,7 @@ import type { ChosenModel } from "./model.js";
 import { type CandidateOutcome, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
 import { type ScanOutcome, type Secret, scanText } from "./redact.js";
+import { routeCode } from "./route-code.js";
 import { draftAndValidate } from "./review.js";
 import { buildWorkList } from "./work-list.js";
 
@@ -263,7 +264,8 @@ export async function runOneJob(
         taken,
         askAgainIfUnusable: opts.askAgainIfUnusable,
       });
-      outcomes.push({ candidate, reviewed });
+      const code = routeCode(candidate, read.files);
+      outcomes.push({ candidate, reviewed, notShown: code.ok ? code.notShown : [] });
       if (reviewed.ok && !reviewed.draft.notACustomerAction) taken.add(reviewed.draft.toolName);
       // No break on a spent budget, deliberately. draftAndValidate returns before calling the
       // model once a limit is reached, so carrying on costs nothing - and every remaining

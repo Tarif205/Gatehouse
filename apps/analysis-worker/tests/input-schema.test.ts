@@ -14,7 +14,12 @@ import { validateDraft } from "../src/validator.js";
 import type { Candidate } from "../src/work-list.js";
 import { RECORDED, recordedModel } from "./recorded-model.js";
 
-const text = Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join("\n");
+// One route from line 146 to 220, so that every line the recorded answers cite is one of its own.
+const text = Array.from({ length: 300 }, (_, i) => {
+  if (i + 1 === 146) return 'if (path === "/tickets" && method === "POST") {';
+  if (i + 1 === 220) return "}";
+  return `step(${i + 1});`;
+}).join("\n");
 const files: EvidenceFile[] = [
   { path: "src/server.ts", bytes: text.length, text, scan: "clean", untrusted: true },
 ];
