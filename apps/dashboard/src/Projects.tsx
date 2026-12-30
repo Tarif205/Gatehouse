@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Boxes, Plus } from "lucide-react";
 import { useState } from "react";
 import { api, request } from "./data";
+import { type CodeSource, Repository } from "./Repository";
 
 export type ProjectInList = { slug: string; name: string; live: number | null };
 export type ProjectSettings = {
@@ -11,7 +12,7 @@ export type ProjectSettings = {
   contact: string | null;
   policy: string | null;
   keyName: string;
-  hasCode: boolean;
+  source: CodeSource | null;
   changed: { by: string; at: string } | null;
 };
 
@@ -259,11 +260,10 @@ export function SettingsView({
         </p>
         <p>
           <b>Your code.</b>{" "}
-          {s.hasCode
-            ? "Connected. Click Analyze on the Proposals page to get suggested tools."
-            : "Not connected. Connecting a repository is not built yet, so this project cannot be analyzed for now."}
+          {s.source ? "Connected." : "Not connected yet, so there is nothing to analyze. Connect it below."}
         </p>
       </section>
+      <Repository slug={s.slug} source={s.source} />
       <section className="card">
         <h3>Details</h3>
         <small>

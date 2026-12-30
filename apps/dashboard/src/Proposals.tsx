@@ -133,7 +133,7 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
           <p>
             {query.data.source
               ? "Nothing has read this project’s code yet, so there are no proposals. Click Analyze to start."
-              : "Gatehouse suggests tools by reading your code, and this project has none connected. Connecting a repository is not built yet."}
+              : "Gatehouse suggests tools by reading your code, and this project has none connected. Connect a repository under Project settings."}
           </p>
         </section>
       )}
@@ -298,6 +298,7 @@ export function AnalysisView({
         </div>
         <small>
           {savedAt ? "Saved copy of run" : "Analysis"} {a.number}, {when(a.createdAt)}. Read{" "}
+          {a.sourceRepository && `${a.sourceRepository}, `}
           {a.sourceSubpath || "the whole repository"}
           {a.commitSha && ` at commit ${a.commitSha.slice(0, 7)}`}.
         </small>

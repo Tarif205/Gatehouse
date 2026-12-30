@@ -17,7 +17,7 @@ const settings: ProjectSettings = {
   contact: null,
   policy: "Own orders only.",
   keyName: "APP_KEY_MY_SHOP",
-  hasCode: false,
+  source: null,
   changed: { by: "sara", at: "2026-01-02T03:04:05.000Z" },
 };
 const nothing = async () => {};
@@ -73,9 +73,10 @@ describe("the settings", () => {
   it("name the setting for the key, and say when there is no code", () => {
     const html = show(<SettingsView settings={settings} save={nothing} />);
     expect(html).toContain("APP_KEY_MY_SHOP");
-    expect(html).toContain("Not connected.");
-    expect(show(<SettingsView settings={{ ...settings, hasCode: true }} save={nothing} />)).not.toContain(
-      "Not connected.",
+    expect(html).toContain("Not connected yet");
+    const source = { ref: "main", subpath: null, repository: "sara/shop", repositoryId: "7" };
+    expect(show(<SettingsView settings={{ ...settings, source }} save={nothing} />)).not.toContain(
+      "Not connected",
     );
   });
   it("of the example lead to the developer's own projects", () => {

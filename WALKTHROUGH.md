@@ -196,8 +196,13 @@ project**. The form asks for the app's name, a short name for the link, the app'
 customers may do, and who is filling it in. The address must be `https://`, or an app on this computer.
 
 **Project settings** shows the same details and saves changes, with the name of the person. It also names the setting
-in `.env` where the app's key goes. The key is never typed on the website. A new project has no code connected, so it
-cannot be analyzed until connecting a repository is built.
+in `.env` where the app's key goes. The key is never typed on the website. A new project has no code connected, so
+there is nothing to analyze yet.
+
+**Your code**, on the same page, connects one repository on GitHub: the developer picks it from a list, with a branch and,
+if needed, a folder. Gatehouse can only read it, and the list has only what the developer allowed on GitHub. Setting that
+up once is described in the README. **Change or disconnect** is there too. When another repository is connected, the
+developer has to agree again before its code is sent to an AI service. Customers never see any of this.
 
 ### Proposals (`/proposals`)
 

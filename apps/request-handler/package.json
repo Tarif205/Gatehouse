@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@packages/github": "workspace:*",
     "@packages/shared": "workspace:*",
     "postgres": "^3.4.5",
     "zod": "^4.2.0"

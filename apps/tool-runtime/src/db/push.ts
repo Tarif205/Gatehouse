@@ -458,6 +458,17 @@ CREATE TABLE IF NOT EXISTS "project_change" (
   "created_at" timestamp NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS "project_change_newest_idx" ON "project_change" ("project_slug","id");
+
+-- Code from GitHub. GitHub's own number of the repository, because a name can be given to another
+-- one later. A job keeps its own copy, and an agreement says which repository it was for.
+ALTER TABLE "project"
+  ADD COLUMN IF NOT EXISTS "source_kind" text NOT NULL DEFAULT 'local-git',
+  ADD COLUMN IF NOT EXISTS "source_repo" text,
+  ADD COLUMN IF NOT EXISTS "source_repo_id" text;
+ALTER TABLE "job"
+  ADD COLUMN IF NOT EXISTS "source_repo" text,
+  ADD COLUMN IF NOT EXISTS "source_repo_id" text;
+ALTER TABLE "ai_consent" ADD COLUMN IF NOT EXISTS "source_repo_id" text;
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

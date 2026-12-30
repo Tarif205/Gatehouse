@@ -86,7 +86,7 @@ describe("creating", () => {
       contact: "support@example.com",
       policy: NEW.policy,
       keyName: "APP_KEY_MY_SHOP",
-      hasCode: false,
+      source: null,
       changed: { by: "sara", at: expect.any(String) },
     });
     const { projects } = (await (await fetch(`${base}/`)).json()) as { projects: unknown[] };

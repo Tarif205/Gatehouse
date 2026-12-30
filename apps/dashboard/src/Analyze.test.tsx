@@ -16,7 +16,7 @@ const run = (over: Partial<Analysis>): Analysis => ({
 const progress = (over: Partial<Analysis>, workerMissing = false) =>
   renderToStaticMarkup(<Progress analysis={run(over)} workerMissing={workerMissing} />);
 const setup: Setup = {
-  source: { ref: "HEAD", subpath: "some/folder" },
+  source: { ref: "HEAD", subpath: "some/folder", repository: null, repositoryId: null },
   worker: { modelId: "free-model", modelGrade: "demo" },
   service: { name: "FreeAI", notice: ["Code goes to FreeAI.", "It may keep it."], link: "https://example.com" },
   agreed: { service: "FreeAI", by: "Sara", at: "2026-12-29T10:00:00Z" },

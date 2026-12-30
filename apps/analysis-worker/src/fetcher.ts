@@ -8,22 +8,25 @@
  *     with the job, so a proposal can always be traced to the exact text it was made from.
  *
  * `git` is the only program this worker ever starts, and an architecture test holds us to
- * that. The source is behind an interface so the GitHub reader drops in later without the
- * rest of the worker noticing - the same shape as `connectionType: "http"` leaving room for
- * the legacy adapter.
+ * that. The source is behind an interface, so the rest of the worker does not notice whether the
+ * code came from this computer or from GitHub.
+ *
+ * A repository on GitHub may hold anything, so git gets no chance to act on it: no links to other
+ * places on this computer, no filters, no hooks, no other repositories inside it.
  */
 
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { appFromEnv, connectGithub, type GithubPlaces, GithubProblem } from "@packages/github";
 
 const run = promisify(execFile);
 
 export type CodeSource =
   | { kind: "local-git"; repoPath: string; ref: string; subpath?: string }
-  | { kind: "github"; owner: string; repo: string; ref: string; subpath?: string };
+  | { kind: "github"; repository: string; repositoryId: string; ref: string; subpath?: string };
 
 export type FetchedCode = {
   /** Where the read-only copy lives. Nothing here is ever executed. */
@@ -40,12 +43,99 @@ async function resolveCommit(repoPath: string, ref: string): Promise<string> {
   return stdout.trim();
 }
 
-export async function fetchCode(source: CodeSource): Promise<FetchedCode> {
-  if (source.kind === "github") {
-    // Deliberately not built in 7a. A local commit is a real "one chosen version", so the
-    // worker can be finished and tested without a GitHub token on the critical path.
-    throw new Error("github source is not implemented yet; slice 7a uses local-git");
+/** Larger than this, with its history, and it is more likely the wrong repository than an app. */
+const MOST_KB = 1_000_000;
+const FETCH_MS = 180_000;
+
+async function fetchFromGithub(
+  source: Extract<CodeSource, { kind: "github" }>,
+  places?: GithubPlaces,
+): Promise<FetchedCode> {
+  const app = appFromEnv();
+  if (!app) throw new GithubProblem("no GitHub App is set up in .env, so the code cannot be read");
+  const repo = await connectGithub(app, places).open(source.repositoryId, source.repository);
+  let dir: string | undefined;
+  const dispose = async () => {
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  };
+  try {
+    if (repo.sizeKb > MOST_KB) {
+      throw new GithubProblem(`${repo.fullName} is larger than 1 GB, which is more than Gatehouse reads`);
+    }
+    const commitSha = await repo.commit(source.ref);
+    dir = await mkdtemp(join(tmpdir(), "gatehouse-code-"));
+    const store = join(dir, "store");
+    const code = join(dir, "code");
+    await mkdir(code);
+    const settings = {
+      // In the environment, where a list of running programs does not show it.
+      [`http.${repo.url}.extraHeader`]: `Authorization: Basic ${Buffer.from(`x-access-token:${repo.pass}`).toString("base64")}`,
+      "http.followRedirects": "false",
+      "credential.helper": "",
+      "core.symlinks": "false",
+      "core.hooksPath": "/dev/null",
+      "core.longpaths": "true",
+    };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_COUNT: String(Object.keys(settings).length),
+      GIT_TERMINAL_PROMPT: "0",
+      GCM_INTERACTIVE: "never",
+    };
+    Object.entries(settings).forEach(([key, value], i) => {
+      env[`GIT_CONFIG_KEY_${i}`] = key;
+      env[`GIT_CONFIG_VALUE_${i}`] = value;
+    });
+    const git = (args: string[]) => run("git", args, { env, timeout: FETCH_MS });
+    try {
+      await git(["init", "--quiet", "--bare", "--template=", store]);
+      // Counts above the repository's own .gitattributes, which could ask for a filter to be run.
+      await mkdir(join(store, "info"), { recursive: true });
+      await writeFile(join(store, "info", "attributes"), "* -filter -text -ident -working-tree-encoding\n");
+      await git([
+        `--git-dir=${store}`,
+        "fetch",
+        "--quiet",
+        "--depth=1",
+        "--no-tags",
+        "--no-recurse-submodules",
+        repo.url,
+        commitSha,
+      ]);
+      const what = source.subpath ?? ".";
+      await git([
+        "--literal-pathspecs",
+        `--git-dir=${store}`,
+        `--work-tree=${code}`,
+        "checkout",
+        commitSha,
+        "--",
+        what,
+      ]);
+    } catch (err) {
+      const said = String((err as { stderr?: unknown }).stderr ?? "");
+      if (/did not match any file/.test(said)) {
+        throw new GithubProblem(`there is no folder "${source.subpath}" in this version of ${repo.fullName}`);
+      }
+      const why = said.trim().split(/\r?\n/).at(-1);
+      throw new GithubProblem(
+        `the code of ${repo.fullName} could not be copied from GitHub${why && `: ${why}`}`,
+      );
+    }
+    // Only the chosen files are left, not the version they came from.
+    await rm(store, { recursive: true, force: true, maxRetries: 3 });
+    return { dir: source.subpath ? join(code, source.subpath) : code, commitSha, dispose };
+  } catch (err) {
+    await dispose();
+    throw err;
+  } finally {
+    await repo.close();
   }
+}
+
+export async function fetchCode(source: CodeSource, github?: GithubPlaces): Promise<FetchedCode> {
+  if (source.kind === "github") return fetchFromGithub(source, github);
 
   const commitSha = await resolveCommit(source.repoPath, source.ref);
   const dir = await mkdtemp(join(tmpdir(), "gatehouse-code-"));

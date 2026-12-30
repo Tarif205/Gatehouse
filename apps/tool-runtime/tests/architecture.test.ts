@@ -22,6 +22,15 @@ function filesUnder(dir: string): string[] {
 /** The runtime's own code, excluding the seed, which is HelpDesk data by design. */
 const runtimeCode = filesUnder(RUNTIME_SRC).filter((f) => !f.endsWith("seed-helpdesk.ts"));
 
+/** Customers reach the runtime. They never connect GitHub, and nothing here can read the code. */
+it("the runtime cannot reach a developer's repository", () => {
+  const pkg = readFileSync(join(RUNTIME_SRC, "..", "package.json"), "utf8");
+  expect(pkg).not.toMatch(/@packages\/github/);
+  for (const file of runtimeCode) {
+    expect(readFileSync(file, "utf8"), file).not.toMatch(/packages\/github|GITHUB_|api\.github\.com/);
+  }
+});
+
 describe("the runtime is service-agnostic", () => {
   it("contains no domain words - a ticket platform and a shop use the same code", () => {
     const domainWords = ["ticket", "helpdesk", "support", "order", "invoice", "patient", "refund"];
