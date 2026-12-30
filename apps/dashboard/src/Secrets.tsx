@@ -22,6 +22,7 @@ export function Secrets({
     },
   });
   const open = secrets.filter((s) => !s.cleared);
+  const inPolicy = open.some((s) => s.file === "Your policy text"); // the worker's name for it
   const canClear = open.some((s) => s.canClear);
   return (
     <section className="card secrets">
@@ -33,8 +34,9 @@ export function Secrets({
       {open.length > 0 ? (
         <p>
           The scan found {open.length === 1 ? "a possible secret" : `${open.length} possible secrets`} in the
-          code. Move each one out of the code, commit, then click Analyze again. If it is real, also replace
-          it with a new one: Git keeps the old one in its history.
+          code{inPolicy && " or your policy text"}. Move each one out of the code, commit, then click Analyze
+          again. If it is real, also replace it with a new one: Git keeps the old one in its history.
+          {inPolicy && " The policy text is on the Project settings page."}
         </p>
       ) : (
         <p>Everything found here is marked as not a secret. Click Analyze to try again.</p>

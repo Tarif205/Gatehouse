@@ -185,6 +185,16 @@ carried over until the developer confirms them.
 Every call: the tool, the customer, the result and the time. Click one to see whether the app was contacted. A
 refused call should say "No".
 
+### Your projects, and Project settings (`/settings`)
+
+The button at the top right says **Example data** or **Your project**. It opens the list of projects, with **New
+project**. The form asks for the app's name, a short name for the link, the app's address, an owner contact, what
+customers may do, and who is filling it in. The address must be `https://`, or an app on this computer.
+
+**Project settings** shows the same details and saves changes, with the name of the person. It also names the setting
+in `.env` where the app's key goes. The key is never typed on the website. A new project has no code connected, so it
+cannot be analyzed until connecting a repository is built.
+
 ### Proposals (`/proposals`)
 
 The result of section 3. Tiles show how many operations were read, passed, were blocked or gave no tool. The table

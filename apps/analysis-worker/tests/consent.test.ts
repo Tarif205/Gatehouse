@@ -50,7 +50,11 @@ afterAll(async () => {
 
 const url = () => `http://127.0.0.1:${(api.address() as AddressInfo).port}/projects/helpdesk/analyses`;
 async function start(agreedNotice?: string, requestedBy = "sara") {
-  const res = await fetch(url(), { method: "POST", body: JSON.stringify({ requestedBy, agreedNotice }) });
+  const res = await fetch(url(), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ requestedBy, agreedNotice }),
+  });
   return { status: res.status, error: ((await res.json()) as { error?: string }).error };
 }
 const read = async () => (await (await fetch(url())).json()) as { analyses: Analysis[] } & AnalysisSetup;

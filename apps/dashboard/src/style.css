@@ -569,6 +569,46 @@ form {
   margin-top: 16px;
   overflow-wrap: anywhere;
 }
+.projects {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+.pick {
+  width: 100%;
+  text-align: left;
+}
+.app .pick,
+.workspace .pick {
+  justify-content: flex-start;
+}
+.pick span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workspace .pick small {
+  margin: 0;
+  text-align: left;
+}
+.example,
+.back {
+  margin-top: 16px;
+}
+.projectForm {
+  max-width: 560px;
+}
+.projectForm textarea {
+  width: 100%;
+  resize: vertical;
+}
+.projectForm label small,
+.workspace .projectForm label small {
+  margin: 0;
+  text-align: left;
+  font-weight: 400;
+}
 form label {
   display: grid;
   gap: 6px;
@@ -934,19 +974,8 @@ form select {
   height: 1px;
   background: var(--border);
 }
-.entryPane label span {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.entryPane label svg {
-  position: absolute;
-  left: 16px;
-  color: var(--muted);
-}
 .entryPane input {
-  padding: 14px 16px 14px 46px;
-  font: 14px monospace;
+  padding: 14px 16px;
 }
 .entryPane form p {
   font-size: 13px;

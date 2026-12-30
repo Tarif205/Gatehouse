@@ -163,7 +163,11 @@ async function analyse() {
   return { analysis: analyses[0] as Analysis, sent: prompts.map((p) => p.text) };
 }
 async function mark(number: number, body: object) {
-  const res = await fetch(`${base()}/${number}/not-secrets`, { method: "POST", body: JSON.stringify(body) });
+  const res = await fetch(`${base()}/${number}/not-secrets`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
   return { status: res.status, error: ((await res.json()) as { error?: string }).error };
 }
 
@@ -225,6 +229,40 @@ describe("what happens then", () => {
     const out = await draftCandidate({ model, candidate, files: read.files, policy: "" });
     expect(out).toMatchObject({ ok: false, reason: expect.stringContaining("src/config.ts") });
     expect(calls()).toBe(0);
+  });
+
+  it("a secret in the policy text stops it too, and is not kept with the analysis", async () => {
+    await commit({ "src/app.ts": ROUTE });
+    await sql`update project set source_policy = ${`Own tickets only.\npassword: ${PASSWORD}`} where slug = 'helpdesk'`;
+    const { analysis, sent } = await analyse();
+    expect(sent).toEqual([]);
+    expect(analysis).toMatchObject({
+      status: "blocked",
+      failureReason:
+        "1 possible secret was found in the code or your policy text, so nothing was sent to the AI",
+      secrets: [{ file: "Your policy text", line: 2, type: "password", canClear: true }],
+    });
+    const [job] = await sql`select policies::text as policies from job where id = ${analysis.id}`;
+    expect(job?.policies).toContain("Own tickets only.");
+    expect(job?.policies).not.toContain(PASSWORD);
+
+    // Marked, it runs, and the value is still taken out.
+    await mark(analysis.number, { ids: [0], decidedBy: "sara", reason: "made up" });
+    const again = await analyse();
+    expect(again.analysis.status).toBe("ready_for_review");
+    expect(again.sent[0]).toContain("Own tickets only.");
+    expect(again.sent.join()).not.toContain(PASSWORD);
+  });
+
+  it("a policy that cannot be scanned is not sent", async () => {
+    await commit({ "src/app.ts": ROUTE });
+    await sql`update project set source_policy = ${"a ".repeat(600_000)} where slug = 'helpdesk'`;
+    const { analysis, sent } = await analyse();
+    expect(sent).toEqual([]);
+    expect(analysis).toMatchObject({
+      status: "failed",
+      failureReason: expect.stringContaining("policy text was not sent"),
+    });
   });
 
   it("clean code is analyzed as before", async () => {

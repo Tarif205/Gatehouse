@@ -129,8 +129,12 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
         </>
       ) : (
         <section className="card">
-          <h3>No analysis yet</h3>
-          <p>Nothing has read this project’s code yet, so there are no proposals. Click Analyze to start.</p>
+          <h3>{query.data.source ? "No analysis yet" : "No code connected yet"}</h3>
+          <p>
+            {query.data.source
+              ? "Nothing has read this project’s code yet, so there are no proposals. Click Analyze to start."
+              : "Gatehouse suggests tools by reading your code, and this project has none connected. Connecting a repository is not built yet."}
+          </p>
         </section>
       )}
     </>
@@ -340,7 +344,7 @@ export function AnalysisView({
         a.proposals.length > 0 && (
           <small>
             {savedAt
-              ? "This is an example to look at. It cannot be edited or approved. Connect locally to work on your own app’s tools."
+              ? "This is an example to look at. It cannot be edited or approved. Open one of your projects to work on its tools."
               : "These are suggestions. Nothing here is published, and no customer can use any of it."}
           </small>
         )

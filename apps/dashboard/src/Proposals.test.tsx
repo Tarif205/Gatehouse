@@ -90,7 +90,7 @@ describe("the saved run", () => {
 describe("a real project", () => {
   const page = (analyses: Analysis[]) => {
     const client = new QueryClient();
-    client.setQueryData(["analyses", "shop"], { analyses, source: null, worker: null, service: null });
+    client.setQueryData(["analyses", "shop"], { analyses, source: { ref: "HEAD" }, worker: null, service: null });
     return renderToStaticMarkup(
       <QueryClientProvider client={client}>
         <Proposals slug="shop" />
