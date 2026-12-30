@@ -16,6 +16,8 @@ export type OpenApiOperation = {
   file: string;
   method: string;
   path: string;
+  /** As it is written there, without the start that `servers` adds. */
+  pathInFile?: string;
   operationId?: string;
   summary?: string;
 };
@@ -46,6 +48,7 @@ export function readOpenApi(
       problem: `OpenAPI description could not be read: ${(err as Error).message}`,
     };
   }
+  const start = startOfAll(parsed);
   const paths = (parsed as { paths?: Record<string, Record<string, unknown>> }).paths ?? {};
   const operations: OpenApiOperation[] = [];
   for (const [p, ops] of Object.entries(paths)) {
@@ -55,13 +58,26 @@ export function readOpenApi(
       operations.push({
         file,
         method: method.toUpperCase(),
-        path: p,
+        path: start + p,
+        ...(start && { pathInFile: p }),
         operationId: o.operationId,
         summary: o.summary,
       });
     }
   }
   return { operations };
+}
+
+/** The `/api` of `servers: [{ url: "https://example.com/api" }]`: every address starts with it. */
+function startOfAll(description: unknown): string {
+  const d = description as { servers?: { url?: unknown }[]; basePath?: unknown } | null;
+  const url = Array.isArray(d?.servers) ? d.servers[0]?.url : d?.basePath;
+  if (typeof url !== "string" || url.includes("{")) return "";
+  try {
+    return new URL(url, "http://localhost").pathname.replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
 }
 
 /** A path-shaped string literal: starts with a slash, no spaces, no protocol. */
@@ -73,7 +89,7 @@ function looksLikePath(text: string): boolean {
  * Turn a route regex into a comparable path: /^\/tickets\/(\d+)$/ becomes /tickets/{id}.
  * Only the shape is read; the regex is never executed against anything.
  */
-function pathFromRegex(pattern: string): string | undefined {
+export function pathFromRegex(pattern: string): string | undefined {
   const body = pattern.replace(/^\^/, "").replace(/\$$/, "");
   if (!body.startsWith("\\/") && !body.startsWith("/")) return undefined;
   const out = body

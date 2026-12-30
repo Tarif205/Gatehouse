@@ -36,6 +36,8 @@ export type Analysis = {
   finishedAt: string | null;
   /** What stopped a "blocked" analysis. Missing from a saved run, which was never blocked. */
   secrets?: PossibleSecret[];
+  /** Routes that are in the code and could not be read. Missing from a saved run. */
+  notRead?: { file: string; line: number; message: string }[];
   proposals: Proposal[];
 };
 /** Where it is and what kind. The value is never sent here. */

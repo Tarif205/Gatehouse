@@ -90,7 +90,12 @@ describe("the saved run", () => {
 describe("a real project", () => {
   const page = (analyses: Analysis[]) => {
     const client = new QueryClient();
-    client.setQueryData(["analyses", "shop"], { analyses, source: { ref: "HEAD" }, worker: null, service: null });
+    client.setQueryData(["analyses", "shop"], {
+      analyses,
+      source: { ref: "HEAD" },
+      worker: null,
+      service: null,
+    });
     return renderToStaticMarkup(
       <QueryClientProvider client={client}>
         <Proposals slug="shop" />
@@ -122,6 +127,30 @@ it("the example says that it cannot be edited", () => {
   );
   expect(html).toContain("cannot be edited or approved");
   expect(html).not.toContain("Review and edit");
+});
+
+it("lists the routes that could not be read, unless nothing was", () => {
+  const notRead = [{ file: "src/app.ts", line: 11, message: "This address is a pattern" }];
+  expect(show(analysis({ notRead }))).toContain("Routes that could not be read");
+  expect(show(analysis({ notRead }))).toContain("src/app.ts:11");
+  expect(show(analysis({ notRead: [] }))).not.toContain("Routes that could not be read");
+  // Then the reason for the failure has said it.
+  const failed = show(
+    analysis({
+      notRead,
+      status: "failed",
+      failureReason: "No routes were understood",
+      proposals: [],
+      modelId: null,
+    }),
+  );
+  expect(failed).toContain("No routes were understood");
+  expect(failed).not.toContain("Routes that could not be read");
+  expect(failed).not.toContain("The model behind this was not recorded"); // no model was asked
+  // With tools in it, it is never without the label.
+  expect(show(analysis({ status: "failed", modelId: null }))).toContain(
+    "The model behind this was not recorded",
+  );
 });
 
 it("tells a job that is waiting from one that is finished", () => {

@@ -45,6 +45,8 @@ export type Analysis = {
   finishedAt: string | null;
   /** What stopped a "blocked" analysis. Where it is and what kind, never the value. */
   secrets: { id: number; file: string; line: number; type: string; canClear: boolean; cleared: boolean }[];
+  /** Routes that are in the code and could not be read. */
+  notRead: { file: string; line: number; message: string }[];
   proposals: Proposal[];
 };
 
@@ -79,6 +81,9 @@ export async function listAnalyses(
         and n.fingerprint = s.v->>'fingerprint'
     where i.job_id in ${sql(ids.length > 0 ? ids : [""])} order by i.job_id, s.at`;
 
+  const notes = await sql`
+    select job_id, route_notes from source_index where job_id in ${sql(ids.length > 0 ? ids : [""])}`;
+
   return jobs.map((j) => ({
     id: j.id,
     number: j.number,
@@ -102,6 +107,7 @@ export async function listAnalyses(
         canClear: s.can_clear,
         cleared: s.cleared,
       })),
+    notRead: notes.find((n) => n.job_id === j.id)?.route_notes ?? [],
     proposals: proposals
       .filter((p) => p.job_id === j.id)
       .map((p) => ({
