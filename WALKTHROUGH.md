@@ -103,7 +103,8 @@ Every operation gets a result, so nothing disappears quietly:
 | Blocked | The draft is sound, but the operation has a problem to fix first |
 | Rejected | The draft failed our checks |
 | Not a customer action | The AI said it should not be a tool |
-| No usable answer | The AI's answer could not be used, or a time or cost limit was reached |
+| Not done yet | The AI gave no answer it could use, or a limit was reached. It can be asked again |
+| No usable answer | There is no answer, and asking again would not help (or the analysis is an old one) |
 
 ### A real example
 
@@ -190,7 +191,8 @@ The result of section 3. Tiles show how many operations were read, passed, were 
 lists each suggestion with its main finding. Click a row for the full finding, the inputs and the lines of code
 behind it. In preview, this page shows the saved real run from above, labelled "demo – not evidence".
 
-On a connected project, the same window has **Your decision**. The developer can change the wording and the inputs,
+On a connected project, the page shows only that project's own analyses. It opens on the newest, and an older one says
+that it is older. **Review and edit** on a row opens the window with **Edit and decide**. The developer can change the wording and the inputs,
 choose how the app learns who the customer is, and approve or reject. A blocking problem locks approval. Approved
 tools wait in a draft version, which is published on the Versions page.
 
@@ -207,6 +209,13 @@ shows which file and line to fix. A harmless value can be marked as "not a secre
 For each operation, the AI is sent only the code that operation uses: the route, the checks that run before it, and the
 helpers it calls, also from other files. Everything else stays behind. If a helper could not be read, the AI is told, and
 the proposal shows a warning, "The AI was not shown …", so that a check nobody saw is not taken for granted.
+
+If some tools got no answer, for example because the free AI service allows no more questions today, the analysis is
+**Incomplete**. It says how many tools are done, and why the rest is not. The finished ones can be reviewed already.
+**Retry missing tools** asks only about the rest. What is done, and what was decided, stays as it is.
+
+Gatehouse also reads for itself which inputs the code needs. A tool that forgets one, such as the ticket number for
+closing a ticket, is refused, and an edit cannot take such an input away.
 
 ### Customer demo (`/customers`)
 

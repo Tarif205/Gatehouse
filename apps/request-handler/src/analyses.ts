@@ -25,6 +25,8 @@ export type Proposal = {
   attempts: number;
   askedAgain: boolean;
   detail: string | null;
+  /** No answer yet, and it may be asked for again. */
+  canRetry: boolean;
   findings: Finding[];
 };
 export type Analysis = {
@@ -119,6 +121,7 @@ export async function listAnalyses(
         attempts: p.attempts,
         askedAgain: p.asked_again,
         detail: p.detail,
+        canRetry: p.can_retry,
         findings: findings
           .filter((f) => f.proposal_id === p.id)
           .map((f) => ({ level: f.level, message: f.message, file: f.file, line: f.line })),

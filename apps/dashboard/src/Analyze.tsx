@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { ScanSearch, X } from "lucide-react";
+import { RotateCw, ScanSearch, X } from "lucide-react";
 import { useRef } from "react";
 import { type Analysis, DEMO_LABEL, NO_WORKER, type Setup } from "./analyses";
 import { Consent } from "./Consent";
@@ -11,16 +11,20 @@ export function Analyze({
   setup,
   busy,
   started,
+  retry,
 }: {
   slug: string;
   setup: Setup;
   /** An analysis is already waiting or running. */
   busy: boolean;
   started: () => Promise<unknown>;
+  /** Ask only for what this analysis is missing, instead of starting a new one. */
+  retry?: { number: number; missing: number };
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const start = useMutation({
-    mutationFn: (body: { requestedBy: string; agreedNotice?: string }) => api(slug, "analyses", body),
+    mutationFn: (body: { requestedBy: string; agreedNotice?: string }) => 
+      api(slug, retry ? `analyses/${retry.number}/retry` : "analyses", body),
     onSuccess: async () => {
       await started();
       dialog.current?.close();
@@ -39,12 +43,12 @@ export function Analyze({
           dialog.current?.showModal();
         }}
       >
-        <ScanSearch size={16} />
-        {busy ? "Analyzing…" : "Analyze"}
+        {retry ? <RotateCw size={16} /> : <ScanSearch size={16} />}
+        {retry ? "Retry missing tools" : busy ? "Analyzing…" : "Analyze"}
       </button>
       <dialog ref={dialog}>
         <div className="line">
-          <h2>Analyze this app</h2>
+          <h2>{retry ? "Retry missing tools" : "Analyze this app"}</h2>
           <button aria-label="Close" onClick={() => dialog.current?.close()}>
             <X size={20} />
           </button>
@@ -60,7 +64,13 @@ export function Analyze({
             });
           }}
         >
-          <p>
+          {retry && (
+            <p>
+              Asks again about the {retry.missing} {retry.missing === 1 ? "operation" : "operations"} without an
+              answer. The tools you already have, and your decisions about them, stay as they are.
+            </p>
+          )}
+          <p hidden={!!retry}>
             Reads {setup.source?.subpath ? <code>{setup.source.subpath}</code> : "the whole repository"} as
             last committed and suggests tools. The code is read, never run, and nothing is published.
           </p>
@@ -68,7 +78,7 @@ export function Analyze({
             <p>
               Model: {setup.worker.modelId}
               {setup.worker.modelGrade !== "evidence" &&
-                `, a free one (${DEMO_LABEL}). It answers about one question a minute, so expect 5 to 10 minutes`}
+                `, a free one (${DEMO_LABEL}). It answers about one question a minute, so expect ${retry ? `about ${retry.missing} to ${retry.missing * 3}` : "5 to 10"} minutes`}
               . You can leave this page meanwhile.
             </p>
           ) : (
@@ -81,7 +91,7 @@ export function Analyze({
           </label>
           {start.isError && <p role="alert">{start.error.message}</p>}
           <button className="primary" disabled={start.isPending || !(setup.service || setup.agreed)}>
-            Start analysis
+            {retry ? "Retry" : "Start analysis"}
           </button>
         </form>
       </dialog>

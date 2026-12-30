@@ -80,7 +80,8 @@ export function Decide({
         }
       }}
     >
-      <h3>Your decision</h3>
+      <h3>{locked ? "Your decision" : "Edit and decide"}</h3>
+      {!locked && <p>Change anything that is not right, then approve or reject the tool.</p>}
       {r.decidedBy && (
         <p>
           {r.status === "approved" ? "Approved" : "Rejected"} by {r.decidedBy}

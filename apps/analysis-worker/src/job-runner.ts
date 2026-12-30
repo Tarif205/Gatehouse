@@ -18,7 +18,7 @@
 
 import type { Sql } from "./db.js";
 
-export type JobStatus = "submitted" | "running" | "ready_for_review" | "failed" | "blocked";
+export type JobStatus = "submitted" | "running" | "ready_for_review" | "incomplete" | "failed" | "blocked";
 
 export type Job = {
   id: string;
@@ -33,6 +33,8 @@ export type Job = {
   progress: Record<string, unknown> | null;
   failureReason: string | null;
   requestedBy: string;
+  /** Set when somebody asked for the missing tools again. What was done already is then kept. */
+  retriedBy?: string | null;
 };
 
 const asJob = (r: Record<string, unknown>): Job => ({
@@ -48,6 +50,7 @@ const asJob = (r: Record<string, unknown>): Job => ({
   progress: (r.progress ?? null) as Record<string, unknown> | null,
   failureReason: (r.failure_reason as string) ?? null,
   requestedBy: r.requested_by as string,
+  retriedBy: (r.retried_by as string) ?? null,
 });
 
 /**
@@ -93,8 +96,8 @@ export const WORKER_SILENT_SECONDS = 60;
  */
 export async function failLostJobs(sql: Sql): Promise<number> {
   const lost = await sql`
-    UPDATE "job" j SET status = 'failed', finished_at = now(),
-      failure_reason = 'the worker stopped before this analysis finished; start it again'
+    UPDATE "job" j SET status = CASE WHEN retried_by IS NULL THEN 'failed' ELSE 'incomplete' END,
+      finished_at = now(), failure_reason = 'the worker stopped before this analysis finished; start it again'
     WHERE j.status = 'running'
       AND coalesce(j.claimed_at, j.created_at) < now() - make_interval(secs => ${WORKER_SILENT_SECONDS})
       AND NOT EXISTS (SELECT 1 FROM "worker" w WHERE w.id = j.claimed_by
@@ -103,15 +106,20 @@ export async function failLostJobs(sql: Sql): Promise<number> {
   return lost.length;
 }
 
+/**
+ * Ends a job. One that was asked again for its missing tools cannot fail as a whole: the tools it
+ * already had are still there to review, so it goes back to being incomplete, with the reason.
+ */
 export async function finishJob(
   sql: Sql,
   jobId: string,
   /** "blocked": a possible secret was found, so nothing was sent. A developer has to act. */
-  outcome: { status: "ready_for_review" } | { status: "failed" | "blocked"; reason: string },
+  outcome: { status: "ready_for_review" } | { status: "incomplete" | "failed" | "blocked"; reason: string },
 ) {
   await sql`
     UPDATE "job"
-    SET status = ${outcome.status},
+    SET status = CASE WHEN retried_by IS NOT NULL AND ${outcome.status}::text IN ('failed', 'blocked')
+          THEN 'incomplete' ELSE ${outcome.status}::text END,
         failure_reason = ${outcome.status === "ready_for_review" ? null : outcome.reason},
         finished_at = now()
     WHERE id = ${jobId} AND status = 'running'`;
@@ -131,11 +139,20 @@ export type Limits = {
   neverExceedCost?: boolean;
 };
 
+/** The service answers no more questions for now. Asking again only costs time. */
+export class StopAsking extends Error {}
+
 export class LimitWatch {
+  private stopped: string | undefined;
   private readonly startedAt = Date.now();
   private spentUsd = 0;
   private unmeasuredUsd = 0;
   constructor(private readonly limits: Limits) {}
+
+  /** Ends the asking for the rest of the job, whatever the other limits say. */
+  stop(reason: string) {
+    this.stopped = reason;
+  }
 
   spend(usd: number) {
     this.spentUsd += usd;
@@ -168,6 +185,7 @@ export class LimitWatch {
 
   /** The reason to stop, or undefined to carry on. */
   exceeded(nextCallAtMostUsd = 0): string | undefined {
+    if (this.stopped) return this.stopped;
     if (this.elapsedSeconds > this.limits.maxSeconds) {
       return `limit reached: more than ${this.limits.maxSeconds}s`;
     }

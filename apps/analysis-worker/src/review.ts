@@ -43,6 +43,7 @@ type Reviewed =
       rejected: false;
       reason: string;
       stoppedByLimit?: boolean;
+      cannotAsk?: boolean;
       attempts: number;
       /** Present if an earlier attempt did answer before the outage or the limit. */
       firstDraft?: CandidateDraft;
@@ -112,6 +113,7 @@ async function attempts(args: ReviewArgs, onAskAgain: () => void): Promise<Revie
           reason:
             out.unusableText === undefined ? out.reason : `${out.reason} ${whyUnusable(out.unusableText)}`,
           stoppedByLimit: out.stoppedByLimit,
+          cannotAsk: out.cannotAsk,
           firstDraft,
           attempts: attempt,
         };

@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { resolvePort, startListening } from "@packages/shared";
 import { accessChangeRequestSchema, listAccess, listAccessChanges, setAccess } from "./access.js";
 import { listAnalyses } from "./analyses.js";
-import { analysisSetup, startAnalysis, startAnalysisSchema } from "./analysis-jobs.js";
+import { analysisSetup, retryAnalysis, startAnalysis, startAnalysisSchema } from "./analysis-jobs.js";
 import { makeSql, type Sql } from "./db.js";
 import {
   confirmTool,
@@ -78,18 +78,17 @@ export function createAccessApi(sql: Sql) {
         return JSON.parse(raw || "{}") as T;
       };
 
-      if (req.method === "POST" && parts[2] === "analyses" && !parts[3]) {
+      const isRetry = parts[3] !== undefined && parts[4] === "retry";
+      if (req.method === "POST" && parts[2] === "analyses" && (!parts[3] || isRetry)) {
         const parsed = startAnalysisSchema.safeParse(await readBody());
         if (!parsed.success)
           return json(res, 422, {
             error: "Give your name (requestedBy), and nothing but the notice you agreed to",
           });
-        const result = await startAnalysis(
-          sql,
-          projectSlug,
-          parsed.data.requestedBy,
-          parsed.data.agreedNotice,
-        );
+        const { requestedBy, agreedNotice } = parsed.data;
+        const result = isRetry
+          ? await retryAnalysis(sql, projectSlug, Number(parts[3]) || 0, requestedBy, agreedNotice)
+          : await startAnalysis(sql, projectSlug, requestedBy, agreedNotice);
         return result.ok ? json(res, 202, result) : json(res, 409, { error: result.reason });
       }
 

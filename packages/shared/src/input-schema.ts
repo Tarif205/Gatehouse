@@ -21,6 +21,23 @@ export function pathParameters(apiPath: string): string[] {
   return [...apiPath.matchAll(/\{([^}]+)\}/g)].map((m) => m[1] as string);
 }
 
+/** An input the app's own code reads from the request (the worker's inputs-read.ts finds them). */
+export type NeededInput = { name: string; required: boolean; file: string; line: number };
+
+/** Which of those a tool does not have. A schema that cannot be read at all is reported elsewhere. */
+export function missingInputs(schema: unknown, needed: readonly NeededInput[]): string[] {
+  if (!isObject(schema) || !isObject(schema.properties)) return [];
+  const { properties } = schema;
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  return needed.flatMap((n) => {
+    const at = `the code reads "${n.name}" from the request (${n.file} line ${n.line})`;
+    if (Object.hasOwn(properties, n.name) && (!n.required || required.includes(n.name))) return [];
+    return n.required
+      ? [`${at} and cannot work without it, so it must be in "properties" and in "required"`]
+      : [`${at}, so it must be in "properties"`];
+  });
+}
+
 /** What is wrong, in sentences somebody can act on. Empty when it can be used. */
 export function inputSchemaProblems(schema: unknown, apiPath = ""): string[] {
   if (!isObject(schema) || schema.type !== "object" || !isObject(schema.properties)) {
