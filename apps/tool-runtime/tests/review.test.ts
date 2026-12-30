@@ -138,13 +138,14 @@ async function post(proposalId: string, body: object, slug = "helpdesk") {
   await reload();
   return out;
 }
-const approve = (name: string, edit: object = {}, identity: object | null = SIGNED) => {
+const approve = (name: string, edit: object = {}, identity: object | null = SIGNED, more: object = {}) => {
   const t = named(name);
   return post(t.proposalId, {
     decision: "approve",
     decidedBy: "sara",
     tool: { ...t.tool, ...edit },
     ...(identity ? { identity } : {}),
+    ...more,
   });
 };
 const reject = (name: string, reason?: string) =>
@@ -278,10 +279,30 @@ describe("what cannot be approved", () => {
     expect(named("create_ticket")).toMatchObject({ status: "proposed", identity: null });
   });
 
-  it("8. an address with a part to fill in is refused, because the runtime cannot fill it", async () => {
+  it("8. an address with a part to fill in needs a person's word that the app checks ownership", async () => {
+    // As if the AI had missed the gap: the finding would lock it anyway.
     await analyse({ "GET /tickets/{id}": { findings: [] } });
     const out = await approve("get_ticket");
-    expect(out).toMatchObject({ status: 409, body: { error: expect.stringContaining("cannot do yet") } });
+    expect(out).toMatchObject({
+      status: 409,
+      body: { error: expect.stringContaining('your app itself checks who "id" belongs to') },
+    });
+    expect((await approve("get_ticket", {}, SIGNED, { ownershipChecked: true })).status).toBe(200);
+  });
+  it("8b. that word does not open a blocking finding", async () => {
+    const out = await approve("get_ticket", {}, SIGNED, { ownershipChecked: true });
+    expect(out).toMatchObject({
+      status: 409,
+      body: { error: expect.stringContaining("No ownership check") },
+    });
+  });
+  it("8c. without the app's other addresses, it has to be analyzed again", async () => {
+    await analyse({ "GET /tickets/{id}": { findings: [] } });
+    await rt.sql`update capability_record set other_addresses = null where version_id = ${versionId}`;
+    const out = await approve("get_ticket", {}, SIGNED, { ownershipChecked: true });
+    expect(out).toMatchObject({ status: 409, body: { error: expect.stringContaining("analyzed again") } });
+    expect(named("get_ticket").locks.join()).toContain("analyzed again");
+    expect(named("create_ticket").locks).toEqual([]);
   });
 
   it("9. two tools in a version cannot share a name", async () => {
@@ -320,7 +341,8 @@ describe("publishing looks again", () => {
     ["identity_mechanism", rtJson({ type: "unset" }), "no usable identity setting"],
     ["input_schema", rtJson({ title: { type: "string" } }), "inputs cannot be used"],
     ["input_schema", rtJson({ type: "object", properties: {} }), 'reads "title"'],
-    ["api_path", "/tickets/{id}", "cannot do yet"],
+    ["api_path", "/tickets/{id}", "analyzed again"],
+    ["api_path", "/tickets/{id}", "your app itself checks who"],
   ])("12. an approved record with a bad %s does not go live", async (column, value, why) => {
     expect(await approvedAnd(column, value)).toMatchObject({
       status: 409,

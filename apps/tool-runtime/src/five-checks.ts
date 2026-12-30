@@ -12,7 +12,9 @@ import { Ajv } from "@modelcontextprotocol/server/validators/ajv";
 import {
   type CheckOutcome,
   FORBIDDEN_INPUT_FIELDS,
+  fillAddress,
   type IdentityMechanism,
+  pathParameters,
   resolveIdentityMechanism,
 } from "@packages/shared";
 import addFormats from "ajv-formats";
@@ -70,6 +72,12 @@ export async function runFiveChecks(args: {
       "That tool is not set up correctly, so it cannot be used.",
     );
   }
+  if (pathParameters(record.apiPath).length > 0 && !record.otherAddresses) {
+    return stop(
+      { check: "tool_live", passed: false, reason: "the app's other addresses are not known for this tool" },
+      "That tool is not set up correctly, so it cannot be used.",
+    );
+  }
   checks.push({ check: "tool_live", passed: true });
 
   // --- 3. customer allowed right now (read fresh) --------------------------
@@ -102,6 +110,13 @@ export async function runFiveChecks(args: {
     return stop(
       { check: "inputs_correct", passed: false, reason: why },
       `Those inputs are not valid: ${why}`,
+    );
+  }
+  const filled = fillAddress(record.apiPath, inputs, record.otherAddresses);
+  if (!filled.ok) {
+    return stop(
+      { check: "inputs_correct", passed: false, reason: `the address: ${filled.reason}` },
+      `Those inputs are not valid: ${filled.reason}`,
     );
   }
   checks.push({ check: "inputs_correct", passed: true });

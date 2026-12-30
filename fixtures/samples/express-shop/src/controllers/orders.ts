@@ -35,3 +35,11 @@ export function show(req: Request, res: Response) {
   if (!order) return res.status(404).json({ error: "no such order" });
   res.json(order);
 }
+
+export function delivery(req: Request, res: Response) {
+  const order = orders.find((o) => o.id === Number(req.params.orderId));
+  if (!order || order.customer !== res.locals.customer) {
+    return res.status(404).json({ error: "no such order" });
+  }
+  res.json({ orderId: order.id, status: order.status });
+}

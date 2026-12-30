@@ -13,7 +13,7 @@
  * Known limits: a body read by a library that the route only configures, or taken apart in a loop,
  * shows no names. That is `unclear`, and the developer is told rather than the draft refused.
  */
-import { identityInputs } from "@packages/shared";
+import { identityInputs, pathParameters } from "@packages/shared";
 import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
 import { unwrap } from "./modules.js";
@@ -415,6 +415,7 @@ function inDescription(candidate: Candidate, file: EvidenceFile | undefined): In
 export function inputNotes(
   read: InputsRead,
   schema: unknown,
+  address: string,
 ): { message: string; file: string; line: number }[] {
   const offered = (schema as { properties?: object } | null)?.properties ?? {};
   const notes = read.inputs
@@ -424,6 +425,14 @@ export function inputNotes(
       file: i.file,
       line: i.line,
     }));
+  const inAddress = pathParameters(address);
+  for (const i of read.inputs.filter((x) => inAddress.includes(x.name))) {
+    notes.push({
+      message: `Your code reads "${i.name}" from the address and also here. The tool sends it only in the address.`,
+      file: i.file,
+      line: i.line,
+    });
+  }
   if (read.unclear) {
     notes.push({
       message:

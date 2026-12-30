@@ -804,11 +804,12 @@ describe("the sample apps, from the button to the answer", () => {
     return { analysis, sent: prompts.map((p) => p.text) };
   }
 
-  it("Express: all five operations, and the loop is reported", async () => {
+  it("Express: all six operations, and the loop is reported", async () => {
     const got = await readSource(join(SAMPLES, "express-shop"), "x");
     expect(got.workList.candidates.map((c) => `${c.method} ${c.path}`)).toEqual([
       "GET /api/orders",
       "GET /api/orders/{orderId}",
+      "GET /api/orders/{orderId}/delivery",
       "GET /api/products",
       "POST /api/orders",
       "POST /api/orders/cancel",
@@ -827,7 +828,7 @@ describe("the sample apps, from the button to the answer", () => {
 
   it("Express: each operation is asked about, and the note reaches the website", async () => {
     const { analysis, sent } = await analyse("express-shop");
-    expect(analysis?.proposals).toHaveLength(5);
+    expect(analysis?.proposals).toHaveLength(6);
     expect(sent.some((t) => t.includes("POST /api/orders/cancel") && t.includes("order.customer !=="))).toBe(
       true,
     );

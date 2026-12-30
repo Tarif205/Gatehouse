@@ -231,6 +231,11 @@ If some tools got no answer, for example because the free AI service allows no m
 Gatehouse also reads for itself which inputs the code needs. A tool that forgets one, such as the ticket number for
 closing a ticket, is refused, and an edit cannot take such an input away.
 
+Some addresses have a part to fill in, such as `/orders/{orderId}`. Gatehouse fills it in for each call. **It cannot know
+whose order that is**, so the developer has to tick that the app itself refuses somebody else's. That answer is recorded.
+A value that would leave the address, or turn it into the address of another operation, is refused before the app is
+contacted.
+
 **Routes that could not be read** lists places in the code where routes may be missing from the table, with the file and
 line. If no route was understood, the analysis shows **Failed** and the reason, and the AI was not asked anything.
 

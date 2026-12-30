@@ -1725,3 +1725,56 @@ One real run on Groq of `express-shop`, on that same copy (demo, not evidence): 
 - The samples stay in the project list, as there is no delete button.
 
 **Next:** slice 7, addresses with a part to fill in, when the owner says so.
+
+---
+
+## 35. Slice 7: addresses with a part to fill in, 30 Dec 2026
+
+Slice 6 is merged (pull request 6), and the owner's checks passed. The owner's test project "foodvalley" is not in the
+local database (looked at again on 30 Dec): it was removed at the start of slice 6. Slice 7 is on
+`feature/filled-in-addresses`.
+
+**Decided by the owner, for slice 9, not built:** when no supported route is found, the analysis must not be called
+"Failed", because nothing broke. Use something like "Not supported yet – this looks like a Fastify app".
+
+**Built:**
+- `packages/shared/src/filled-address.ts` fills in `/orders/{orderId}`. The value goes in the address only, and not in the
+  query or the body as well.
+- The value is text and nothing more. Refused: empty, `.` and `..`, a slash either way, `%`, control characters, more than
+  200 characters, a list or an object, and a number too large to be exact (it would name another record).
+- **It cannot become another operation.** With `/orders/{orderId}`, the value `export` would call `/orders/export`, which
+  this customer may not be allowed to use. The analysis keeps the app's other addresses with the tool (new column
+  `capability_record.other_addresses`), and such a value is refused.
+- This is part of check 4 (inputs correct), so it comes after the permission and before the question to confirm. The order
+  of the five checks did not change. The app is not contacted, and the record names the input and not what was typed.
+- **A filled-in address is not proof of ownership.** Until now every such tool was locked, which also hid an ownership gap
+  that the AI had missed. So approval now needs a tick that the app itself refuses somebody else's record. The server
+  asks for it, keeps it with the decision, and looks again when publishing. It does not open a blocking finding.
+- A tool from an analysis made before this slice has no `other_addresses`. It is locked and says to analyze again, and the
+  runtime refuses it too.
+- An address that asks who the customer is, such as `/users/{userId}/orders`, can never pass the rule that identity is not
+  an input. It used to cost up to three questions to the AI. Now none is asked, and the row says why.
+- The app's key is sent only to the server that the project names, also when an address in the code points elsewhere.
+- `express-shop` has a sixth operation, `GET /api/orders/{orderId}/delivery`, which does check whose order it is. It is the
+  one to approve. `GET /api/orders/{orderId}` still has the gap.
+
+**Verified:** 897 tests pass (362 runtime, 476 worker, 59 dashboard), typecheck clean.
+53 rules broken on purpose. 2 were missed at first: one got a test, and the other is now caught by the type check. One test
+goes from the sample's code through analysis and approval to a call through the real runtime: Alice gets her order, and
+Bob gets the app's own "no such order". The app in it is a small stand-in, because the sample does not run. In that test
+the version is set live in the database; publishing such a tool is tested only for what it refuses.
+In a real browser on a copy of the local database, with a stand-in for Groq: an old tool locked, a new one refused without
+the tick and approved with it. Desktop and phone, no errors.
+
+One real run on Groq of `express-shop`, on that same copy (demo, not evidence): 6 of 6 answered. The missing ownership check
+was reported as blocking, and the delivery operation came without a finding, at the second try.
+
+**Known limits:**
+- Other operations are known only as far as they were read. One listed under "Routes that could not be read" is not avoided.
+- An id with a slash or a `%` in it cannot be used.
+- If the code reads the same name from the address and from the body, it is sent only in the address. The developer is told.
+- `/users/{userId}/...` cannot be offered. Filling in the customer from the pass would be a decision of its own.
+- The tick is a person's word. Gatehouse does not test the app.
+- The samples do not run, so a real call to one cannot be seen in the browser.
+
+**Next:** slice 8, connect GitHub, when the owner says so. Ask for consent again when another repository is connected.

@@ -17,7 +17,7 @@
  *      fields, so the model has a place to put doubt that is not a guess.
  */
 
-import type { NeededInput } from "@packages/shared";
+import { identityInputs, type NeededInput, pathParameters } from "@packages/shared";
 import type { LanguageModel } from "ai";
 import { APICallError, generateObject, NoObjectGeneratedError } from "ai";
 import type { EvidenceFile } from "./analyse.js";
@@ -132,6 +132,17 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
     return {
       ok: false,
       reason: `possible secrets in ${blocked.join(", ")}, so nothing was sent to the AI`,
+      cannotAsk: true,
+    };
+  }
+  // The address needs it and the rule about identity forbids it, so no answer could be right.
+  const who = pathParameters(args.candidate.path).filter(
+    (name) => identityInputs({ properties: { [name]: {} } }).length > 0,
+  );
+  if (who.length > 0) {
+    return {
+      ok: false,
+      reason: `nothing was sent to the AI: the address asks who the customer is ("${who.join('", "')}"). That comes from the customer's pass and never from an assistant, so this cannot be a tool`,
       cannotAsk: true,
     };
   }

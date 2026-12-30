@@ -1343,7 +1343,8 @@ dialog.wide {
 .consent h3 {
   margin: 0;
 }
-.consent label {
+.consent label,
+.decide .tick {
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -1355,7 +1356,8 @@ dialog.wide {
 .consent a {
   text-decoration: underline;
 }
-.consent input[type="checkbox"] {
+.consent input[type="checkbox"],
+.decide .tick input {
   width: auto;
   margin-top: 3px;
 }

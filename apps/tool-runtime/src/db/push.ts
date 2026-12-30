@@ -444,6 +444,10 @@ ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "needed_inputs" jsonb NOT NULL D
 -- Routes that are in the code and could not be read: where, and why.
 ALTER TABLE "source_index" ADD COLUMN IF NOT EXISTS "route_notes" jsonb NOT NULL DEFAULT '[]'::jsonb;
 
+-- For a tool whose address has a part to fill in: the app's other addresses that a value must not
+-- turn it into. Null for tools from before this, which then have to be analyzed again.
+ALTER TABLE "capability_record" ADD COLUMN IF NOT EXISTS "other_addresses" jsonb;
+
 -- Projects made on the website. Whom a customer can ask, and who entered or changed what.
 ALTER TABLE "project" ADD COLUMN IF NOT EXISTS "owner_contact" text;
 CREATE TABLE IF NOT EXISTS "project_change" (
