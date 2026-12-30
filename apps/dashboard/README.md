@@ -6,8 +6,8 @@ The home page has a pausable pixel animation and three simulated requests. Open
 The default preview uses generated HelpDesk data. Permission edits in preview last until reload.
 
 **Proposals** shows what an analysis suggested for each operation: the evidence, the findings and
-the drafts our checks rejected. The preview shows one saved run. A local connection shows the
-project's own analyses, with the saved run a click away. A run on anything but the evidence model
+the drafts our checks rejected. The preview shows one saved run. A local connection shows only the
+project's own analyses, the newest first. A run on anything but the evidence model
 carries the label "demo – not evidence" on the page and in the details of every proposal.
 
 - `pnpm --filter "@apps/analysis-worker" demo:job` runs one real analysis on the free model in

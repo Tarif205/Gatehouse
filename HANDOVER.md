@@ -1600,3 +1600,20 @@ for Groq: 2 of 4 done, the reason, the retry, 4 of 4 in the same draft. Desktop 
 - If our reading of the code is wrong, a tool must carry an input it does not need. There is no button to overrule it.
 
 **Next:** slice 5, creating a project on the website, when the owner says so.
+
+### Added 30 Dec 2026: a simpler Proposals page
+
+The owner took the saved demo run for their own analysis and could not find how to edit a tool. Changed in pull request 4:
+- The saved run is no longer reachable from a connected project. It stays in the preview, which now says it is an
+  example that cannot be edited.
+- The page opens on the newest analysis. An older one says so, with a button back to the newest.
+- Each row says what can be done: "Review and edit", "Change" (already decided), "Review" (locked: only rejection is
+  possible) or "View".
+- The window no longer writes out the description and answers that the form below already holds. The inputs the AI
+  suggested, the findings and the evidence stay. A locked or published tool still shows everything as text.
+
+No rule about approval, locks or publishing changed: only the dashboard was touched.
+**Verified:** 621 tests pass (252 runtime, 319 worker, 50 dashboard), typecheck clean. 14 rules broken on purpose: one was missed at first (a published tool
+counted as editable), a test was added, and it is now caught. Checked in a real browser on a copy of the local
+database: approve, change of analysis and back, desktop and phone, no errors.
+Slice 9 still has to give the two meanings of "Blocked" their own words.

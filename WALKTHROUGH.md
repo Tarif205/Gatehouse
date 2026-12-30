@@ -191,7 +191,8 @@ The result of section 3. Tiles show how many operations were read, passed, were 
 lists each suggestion with its main finding. Click a row for the full finding, the inputs and the lines of code
 behind it. In preview, this page shows the saved real run from above, labelled "demo – not evidence".
 
-On a connected project, the same window has **Your decision**. The developer can change the wording and the inputs,
+On a connected project, the page shows only that project's own analyses. It opens on the newest, and an older one says
+that it is older. **Review and edit** on a row opens the window with **Edit and decide**. The developer can change the wording and the inputs,
 choose how the app learns who the customer is, and approve or reject. A blocking problem locks approval. Approved
 tools wait in a draft version, which is published on the Versions page.
 

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, CheckCircle2, CircleSlash, ScanSearch, ShieldOff, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api } from "./data";
+import { Analyze, Progress } from "./Analyze";
 import {
   type Analysis,
   blockingFirst,
@@ -12,10 +12,10 @@ import {
   type SavedRun,
   type Setup,
 } from "./analyses";
-import { Analyze, Progress } from "./Analyze";
 import { Decide } from "./Decide";
-import { Secrets } from "./Secrets";
+import { api } from "./data";
 import type { DecisionBody, Review, ReviewedTool } from "./review";
+import { Secrets } from "./Secrets";
 import savedRun from "./saved-run.json";
 
 const saved = savedRun as SavedRun;
@@ -37,10 +37,9 @@ const STATUSES: Record<string, string> = {
 const answer = (value: string | null) =>
   value === "true" ? "Yes" : value === "false" ? "No" : "Not settled by the code";
 
-/** On a local connection: the project's real analyses, with the saved run a click away. */
+/** On a local connection: only the project's real analyses. The saved run is an example for the preview. */
 export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?: () => void }) {
-  const [number, setNumber] = useState(0),
-    [showSaved, setShowSaved] = useState(false);
+  const [number, setNumber] = useState(0); // 0 is the newest, whichever that is
   const query = useQuery<{ analyses: Analysis[] } & Setup>({
     queryKey: ["analyses", slug],
     queryFn: () => api(slug, "analyses"),
@@ -77,7 +76,7 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
   return (
     <>
       <div className="toolbar">
-        {query.data && !showSaved && (
+        {query.data && (
           <Analyze
             slug={slug}
             setup={query.data}
@@ -88,27 +87,9 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
             }}
           />
         )}
-        <button className="secondary" aria-pressed={showSaved} onClick={() => setShowSaved(!showSaved)}>
-          {showSaved ? "Back to this project" : "Show the saved demo run"}
-        </button>
-        {!showSaved && analyses.length > 1 && (
-          <select
-            aria-label="Analysis"
-            value={chosen?.number}
-            onChange={(e) => setNumber(Number(e.target.value))}
-          >
-            {analyses.map((a) => (
-              <option key={a.id} value={a.number}>
-                Analysis {a.number}, {when(a.createdAt)}
-                {isDemo(a) ? ` (${DEMO_LABEL})` : ""}
-              </option>
-            ))}
-          </select>
-        )}
       </div>
-      {showSaved ? (
-        <AnalysisView analysis={saved.analysis} savedAt={saved.savedAt} />
-      ) : query.isError ? (
+      {chosen && <Picker analyses={analyses} chosen={chosen} choose={setNumber} />}
+      {query.isError ? (
         <section className="card">
           <h3>Couldn’t load the analyses</h3>
           <p>{query.error.message}</p>
@@ -132,7 +113,10 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
                   setup={query.data}
                   busy={analyses.some(isUnfinished)}
                   started={() => query.refetch()}
-                  retry={{ number: chosen.number, missing: chosen.proposals.filter((p) => p.canRetry).length }}
+                  retry={{
+                    number: chosen.number,
+                    missing: chosen.proposals.filter((p) => p.canRetry).length,
+                  }}
                 />
               )
             }
@@ -153,6 +137,50 @@ export function Proposals({ slug, goToVersions }: { slug: string; goToVersions?:
   );
 }
 
+/** Which analysis is on the page. The newest is the one to work on, so an older one says that it is older. */
+export function Picker({
+  analyses,
+  chosen,
+  choose,
+}: {
+  analyses: Analysis[];
+  chosen: Analysis;
+  /** 0 goes to the newest, and stays with it when another is made. */
+  choose: (number: number) => void;
+}) {
+  const newest = analyses[0];
+  if (analyses.length < 2 || !newest) return null;
+  const older = chosen.number !== newest.number;
+  return (
+    <div className="picker">
+      <label>
+        Showing
+        <select
+          value={chosen.number}
+          onChange={(e) => {
+            const picked = Number(e.target.value);
+            choose(picked === newest.number ? 0 : picked);
+          }}
+        >
+          {analyses.map((a) => (
+            <option key={a.id} value={a.number}>
+              {a === newest ? "Newest: analysis" : "Older: analysis"} {a.number}, {when(a.createdAt)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {older && (
+        <p className="warning">
+          This is an older analysis.{" "}
+          <button className="secondary" onClick={() => choose(0)}>
+            Go to the newest
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
 export type Reviewing = {
   review: Review;
   slug: string;
@@ -161,6 +189,9 @@ export type Reviewing = {
   send: (proposalId: string, body: DecisionBody) => Promise<void>;
 };
 
+/** The form can change this tool: it is not published, and its approval is not locked. */
+export const canEdit = (review?: Review, tool?: ReviewedTool) =>
+  review?.version?.status === "draft" && tool?.locks.length === 0;
 const isUnfinished = (a: Analysis) => a.status === "running" || a.status === "submitted";
 const isBlocked = (p: Proposal) => p.outcome === "accepted" && p.findings.some((f) => f.level === "blocking");
 
@@ -200,6 +231,12 @@ export function AnalysisView({
   reviewing?: Reviewing;
 }) {
   const decided = (p: Proposal) => reviewing?.review.tools.find((t) => t.proposalId === p.id);
+  const editable = (p: Proposal) => canEdit(reviewing?.review, decided(p));
+  const action = (p: Proposal) => {
+    if (reviewing?.review.version?.status !== "draft" || !decided(p)) return "View";
+    if (!editable(p)) return "Review"; // it can only be rejected
+    return decided(p)?.status === "proposed" ? "Review and edit" : "Change";
+  };
   const [open, setOpen] = useState<Proposal>();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -286,7 +323,9 @@ export function AnalysisView({
                       {summary(p)}
                     </td>
                     <td>
-                      <ArrowUpRight size={15} />
+                      <button className="open">
+                        {action(p)} <ArrowUpRight size={15} />
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -299,12 +338,22 @@ export function AnalysisView({
         <DraftVersion reviewing={reviewing} />
       ) : (
         a.proposals.length > 0 && (
-          <small>These are suggestions. Nothing here is published, and no customer can use any of it.</small>
+          <small>
+            {savedAt
+              ? "This is an example to look at. It cannot be edited or approved. Connect locally to work on your own app’s tools."
+              : "These are suggestions. Nothing here is published, and no customer can use any of it."}
+          </small>
         )
       )}
       <dialog ref={dialog} className="wide" onClose={() => setOpen(undefined)}>
         {open && (
-          <Details proposal={open} demo={demo} close={() => setOpen(undefined)} reviewed={decided(open)}>
+          <Details
+            proposal={open}
+            demo={demo}
+            close={() => setOpen(undefined)}
+            reviewed={decided(open)}
+            editable={editable(open)}
+          >
             {reviewing && decided(open) && (
               <Decide
                 proposal={open}
@@ -359,12 +408,15 @@ export function Details({
   demo,
   close,
   reviewed,
+  editable,
   children,
 }: {
   proposal: Proposal;
   demo: boolean;
   close?: () => void;
   reviewed?: ReviewedTool;
+  /** The form below holds the description and the answers, so they are not also written out here. */
+  editable?: boolean;
   children?: ReactNode;
 }) {
   const fields = inputs(p.inputSchema);
@@ -383,7 +435,7 @@ export function Details({
         <Outcome proposal={p} reviewed={reviewed} />
         {demo && <DemoBadge />}
       </div>
-      {p.description && <p>{p.description}</p>}
+      {!editable && p.description && <p>{p.description}</p>}
       {p.reasonDismissed && (
         <div className="entry">
           <b>Why it is not a customer action</b>
@@ -417,13 +469,17 @@ export function Details({
       )}
       {p.toolName && (
         <dl className="facts">
-          <dt>Effect</dt>
-          <dd>{p.effect || "Not stated"}</dd>
-          <dt>Ask the customer first</dt>
-          <dd>{answer(p.needsConfirmation)}</dd>
-          <dt>Safe to repeat</dt>
-          <dd>{answer(p.safeToRepeat)}</dd>
-          <dt>Inputs</dt>
+          {!editable && (
+            <>
+              <dt>Effect</dt>
+              <dd>{p.effect || "Not stated"}</dd>
+              <dt>Ask the customer first</dt>
+              <dd>{answer(p.needsConfirmation)}</dd>
+              <dt>Safe to repeat</dt>
+              <dd>{answer(p.safeToRepeat)}</dd>
+            </>
+          )}
+          <dt>{editable ? "Inputs the AI suggested" : "Inputs"}</dt>
           <dd>
             {fields.unusable.length > 0
               ? `The draft names ${fields.unusable.join(", ")}, but not in a form that can be used. Fix this before approval.`

@@ -1095,8 +1095,32 @@ dialog.wide {
 .decide .entry p::first-letter {
   text-transform: uppercase;
 }
-.toolbar select {
+.toolbar select,
+.picker select {
   max-width: 100%;
+}
+.picker {
+  margin-bottom: 16px;
+}
+.picker label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.picker p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 0;
+}
+.proposals .open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  color: var(--accent);
 }
 .tool .demoLabel {
   margin-right: 9px;

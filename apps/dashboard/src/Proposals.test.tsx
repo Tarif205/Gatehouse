@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Decide } from "./Decide";
-import { AnalysisView, Details, Proposals } from "./Proposals";
 import { type Analysis, DEMO_LABEL, inputs, isDemo, type Proposal, type SavedRun } from "./analyses";
+import { Decide } from "./Decide";
+import { AnalysisView, canEdit, Details, Picker, Proposals } from "./Proposals";
 import { approval, type Review, type ReviewedTool } from "./review";
 import savedRun from "./saved-run.json";
 
@@ -85,6 +85,43 @@ describe("the saved run", () => {
   it("shows every operation it holds, whatever became of it", () => {
     for (const p of saved.analysis.proposals) expect(html).toContain(`${p.apiMethod} ${p.apiPath}`);
   });
+});
+
+describe("a real project", () => {
+  const page = (analyses: Analysis[]) => {
+    const client = new QueryClient();
+    client.setQueryData(["analyses", "shop"], { analyses, source: null, worker: null, service: null });
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <Proposals slug="shop" />
+      </QueryClientProvider>,
+    );
+  };
+  it("shows its own analyses and never the saved example", () => {
+    const html = page([analysis()]);
+    expect(html).toContain("GET /things");
+    expect(html).not.toMatch(/saved (demo run|copy)/i);
+    expect(html).not.toContain("This is an example");
+    expect(page([])).toContain("No analysis yet");
+  });
+  it("opens on the newest, and says so when an older one is shown", () => {
+    const both = [analysis({ id: "b", number: 2 }), analysis()];
+    expect(page(both)).toContain("Newest: analysis 2");
+    expect(page(both)).not.toContain("This is an older analysis");
+    const pick = (chosen: Analysis) =>
+      renderToStaticMarkup(<Picker analyses={both} chosen={chosen} choose={() => {}} />);
+    expect(pick(both[1]!)).toContain("This is an older analysis");
+    expect(pick(both[0]!)).not.toContain("This is an older analysis");
+    expect(page([analysis()])).not.toContain("Showing"); // nothing to choose from
+  });
+});
+
+it("the example says that it cannot be edited", () => {
+  const html = renderToStaticMarkup(
+    <AnalysisView analysis={analysis()} savedAt="2026-01-02T03:04:05.000Z" />,
+  );
+  expect(html).toContain("cannot be edited or approved");
+  expect(html).not.toContain("Review and edit");
 });
 
 it("tells a job that is waiting from one that is finished", () => {
@@ -258,6 +295,44 @@ describe("deciding", () => {
     expect(page("approved")).not.toContain('disabled=""');
     expect(page("proposed")).toContain('disabled=""');
     expect(page("approved")).toContain(DEMO_LABEL); // a decision does not remove the label
+  });
+
+  it("each row says what can be done with it", () => {
+    const page = (over: Partial<ReviewedTool>, status = "draft") =>
+      renderToStaticMarkup(
+        <AnalysisView
+          analysis={{ ...saved.analysis, proposals: [passed] }}
+          reviewing={{
+            review: review([reviewed(over)], status),
+            slug: "shop",
+            actor: "",
+            send: async () => {},
+          }}
+        />,
+      );
+    expect(page({})).toContain("Review and edit");
+    expect(page({ status: "approved" })).toMatch(/class="open">Change/);
+    expect(page({ locks: ["anyone can read it"] })).toMatch(/class="open">Review </);
+    expect(page({}, "live")).toMatch(/class="open">View/);
+  });
+
+  it("only an unpublished tool that is not locked can be edited", () => {
+    const tool = reviewed();
+    expect(canEdit(review([tool]), tool)).toBe(true);
+    expect(canEdit(review([tool], "live"), tool)).toBe(false);
+    expect(canEdit(review([tool]), reviewed({ locks: ["x"] }))).toBe(false);
+    expect(canEdit(undefined, undefined)).toBe(false); // the saved example
+  });
+
+  it("does not write out what the form already shows, but keeps the inputs and the evidence", () => {
+    const show = (editable: boolean) =>
+      renderToStaticMarkup(<Details proposal={proposal()} demo editable={editable} />);
+    for (const text of ["Lists things.", "<dt>Effect</dt>", "<dt>Safe to repeat</dt>"]) {
+      expect(show(false)).toContain(text);
+      expect(show(true)).not.toContain(text);
+    }
+    for (const text of ["page (string, required)", "src/a.ts", DEMO_LABEL])
+      expect(show(true)).toContain(text);
   });
 
   it("the form becomes the request, and a missing answer or broken JSON is a sentence", () => {
