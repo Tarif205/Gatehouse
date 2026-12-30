@@ -153,6 +153,33 @@ export async function readSource(
   };
 }
 
+/** What the policy is called in a list of findings. It is typed on the website, so it has no file. */
+export const POLICY_TEXT = "Your policy text";
+
+/**
+ * The policy is sent with every question, so it is scanned like a file. Adds what it finds to the
+ * findings of the code, and returns the text with any secret taken out.
+ */
+async function readPolicy(
+  sql: Sql,
+  job: Job,
+  read: ReadResult,
+  notSecrets: ReadonlySet<string>,
+): Promise<string> {
+  const text = String((job.policies as { summary?: unknown }).summary ?? "");
+  const scan = await scanText(`${POLICY_TEXT}.md`, text);
+  if (scan.kind === "excluded") throw new Error(`the policy text was not sent: ${scan.reason}`);
+  if (scan.kind === "clean") return scan.text;
+  for (const s of scan.secrets) {
+    const cleared = s.fingerprint !== null && notSecrets.has(clearedKey(POLICY_TEXT, s.fingerprint));
+    read.secrets.push({ ...s, file: POLICY_TEXT, cleared });
+  }
+  read.secretsFound = read.secrets.length;
+  // The job has its own copy, which nobody can edit. The secret must not stay in there.
+  await sql`UPDATE "job" SET policies = ${sql.json({ summary: scan.text })} WHERE id = ${job.id}`;
+  return scan.text;
+}
+
 export const DEFAULT_LIMITS: Limits = { maxSeconds: 600, maxCostUsd: 2 };
 
 /**
@@ -201,11 +228,9 @@ export async function runOneJob(
     await saveProgress(sql, job.id, { step: "reading code", commitSha: code.commitSha });
     const cleared = await sql`
       SELECT file, fingerprint FROM "not_a_secret" WHERE project_slug = ${job.projectSlug}`;
-    const read = await readSource(
-      code.dir,
-      code.commitSha,
-      new Set(cleared.map((c) => clearedKey(c.file, c.fingerprint))),
-    );
+    const notSecrets = new Set(cleared.map((c) => clearedKey(c.file, c.fingerprint)));
+    const read = await readSource(code.dir, code.commitSha, notSecrets);
+    const policy = await readPolicy(sql, job, read, notSecrets);
 
     await sql`
       INSERT INTO "source_index"
@@ -246,12 +271,14 @@ export async function runOneJob(
 
     // Before anything is sent. The agent refuses too (discovery-agent.ts), so that no other way
     // of running it can forget this.
-    const secrets = read.secrets.filter((s) => !s.cleared).length;
+    const open = read.secrets.filter((s) => !s.cleared);
+    const secrets = open.length;
     if (secrets > 0) {
+      const where = open.some((s) => s.file === POLICY_TEXT) ? "the code or your policy text" : "the code";
       const reason =
         secrets === 1
-          ? "1 possible secret was found in the code, so nothing was sent to the AI"
-          : `${secrets} possible secrets were found in the code, so nothing was sent to the AI`;
+          ? `1 possible secret was found in ${where}, so nothing was sent to the AI`
+          : `${secrets} possible secrets were found in ${where}, so nothing was sent to the AI`;
       await finishJob(sql, job.id, { status: "blocked", reason });
       return { ok: false, reason };
     }
@@ -292,7 +319,7 @@ export async function runOneJob(
         model: opts.model,
         candidate,
         files: read.files,
-        policy: String((job.policies as { summary?: unknown }).summary ?? ""),
+        policy,
         watch,
         pricePerMTok: opts.pricePerMTok,
         taken,

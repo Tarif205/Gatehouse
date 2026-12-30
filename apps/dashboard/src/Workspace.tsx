@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, BookOpen, Headphones, Server, Pause, Play, Terminal, ArrowUpRight } from "lucide-react";
+import { ArrowRight, BookOpen, Headphones, Pause, Play, Terminal, ArrowUpRight } from "lucide-react";
+import { Projects } from "./Projects";
 
 export function Signal({ compact = false }: { compact?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -73,15 +74,7 @@ export function Signal({ compact = false }: { compact?: boolean }) {
     </div>
   );
 }
-export function Workspace({
-  connect,
-  preview,
-  error,
-}: {
-  connect: (data: FormData) => void;
-  preview: () => void;
-  error: string;
-}) {
+export function Workspace({ open }: { open: (slug: string, made?: boolean) => void }) {
   return (
     <div className="workspace">
       <div className="portal">
@@ -108,42 +101,19 @@ export function Workspace({
             <Terminal size={16} /> Workspace access
           </div>
           <h2>Welcome back</h2>
-          <p>Explore a sample workspace or connect your local project.</p>
-          <button className="primary" onClick={preview}>
+          <p>Open one of your projects, or create a new one.</p>
+          <Projects open={open} />
+          <small>
+            There is no sign-in yet. Projects are saved in the database on this computer, so use it only on a
+            computer you trust.
+          </small>
+          <div className="divide">or look around first</div>
+          <button className="secondary" onClick={() => open("")}>
             <Headphones size={18} />
-            Open HelpDesk preview
+            Open the example
             <ArrowRight size={18} />
           </button>
-          <small>Sample data only. Changes reset on reload.</small>
-          <div className="divide">or connect locally</div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              connect(new FormData(e.currentTarget));
-            }}
-          >
-            <label>
-              Project slug
-              <span>
-                <Server size={17} />
-                <input
-                  name="slug"
-                  autoComplete="off"
-                  required
-                  placeholder="helpdesk"
-                  defaultValue="helpdesk"
-                />
-              </span>
-            </label>
-            {error && <p role="alert">{error}</p>}
-            <button className="secondary">
-              Connect locally <ArrowRight size={16} />
-            </button>
-            <p>
-              Local access has no sign-in. Changes write to PostgreSQL. Use only on a trusted development
-              machine.
-            </p>
-          </form>
+          <small>Made-up data. Changes are gone when you reload.</small>
           <a href="/guide">
             <BookOpen size={16} />
             Developer guide <ArrowUpRight size={14} />

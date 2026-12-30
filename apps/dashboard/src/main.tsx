@@ -30,6 +30,7 @@ import {
   Plug,
   History,
   BookOpen,
+  Settings2,
   MessagesSquare,
 } from "lucide-react";
 import "@fontsource-variable/inter";
@@ -39,6 +40,7 @@ import { Signal, Workspace } from "./Workspace";
 import { preview, load, api, type Call, type Tool, type Grant, type Version } from "./data";
 import { Overview, Calls } from "./Overview";
 import { Customers } from "./Customers";
+import { Projects, Settings } from "./Projects";
 import { Proposals } from "./Proposals";
 import { DEMO_LABEL } from "./analyses";
 const pages = {
@@ -47,6 +49,7 @@ const pages = {
   access: ["Access control", Users],
   versions: ["Versions", Layers],
   activity: ["Activity", Activity],
+  settings: ["Project settings", Settings2],
   proposals: ["Proposals", ScanSearch],
   customers: ["Customer demo", MessagesSquare],
   guide: ["Guide", BookOpen],
@@ -144,17 +147,15 @@ function App() {
   const draftTools = data?.tools.filter((t) => t.version_id === version?.id) || [];
   const stops = tools.map((t) => t.tool_name).filter((name) => !draftTools.some((t) => t.tool_name === name));
   const previous = data?.versions.find((v) => v.status === "old" && v.number < (live?.number || 0));
+  /** One of the developer's own projects, or the example when `next` is empty. */
+  function open(next: string, made = false) {
+    setSlug(next);
+    setActor("");
+    go(made ? "settings" : "overview"); // the settings say what a new project still needs
+    if (made) setMessage("Project created");
+  }
   async function save(form: FormData) {
     const field = (key: string) => String(form.get(key) || "").trim();
-    if (entering || modal === "Project connection") {
-      const next = field("slug");
-      if (!/^[a-z0-9][a-z0-9_-]*$/i.test(next))
-        return setError("Enter a project slug using letters, numbers, underscores or hyphens.");
-      setSlug(next);
-      setActor("");
-      go("overview");
-      return;
-    }
     const by = field("actor");
     if (!by) return setError("Enter your name for the change record.");
     setActor(by);
@@ -268,18 +269,7 @@ function App() {
       </React.Fragment>
     );
   });
-  if (entering)
-    return (
-      <Workspace
-        connect={save}
-        preview={() => {
-          setSlug("");
-          setActor("");
-          go("overview");
-        }}
-        error={error}
-      />
-    );
+  if (entering) return <Workspace open={open} />;
   return (
     <div className="app">
       {menu && <button className="shade" aria-label="Close navigation" onClick={() => setMenu(false)} />}
@@ -290,7 +280,7 @@ function App() {
           </svg>
           Gatehouse
         </a>
-        <button className="project" onClick={() => setModal("Project connection")}>
+        <button className="project" onClick={() => setModal("Your projects")}>
           <span className="square">
             <Headphones size={19} />
           </span>
@@ -315,11 +305,11 @@ function App() {
           <span>{data?.project.name || slug}</span>
           <ChevronRight size={15} />
           <b>{pages[page][0]}</b>
-          <button className="mode" onClick={() => setModal("Project connection")}>
+          <button className="mode" onClick={() => setModal("Your projects")}>
             <i />
-            {slug ? "Local API" : "Preview data"}
+            {slug ? "Your project" : "Example data"}
           </button>
-          <button className="icon" title="Connection settings" onClick={() => setModal("Project connection")}>
+          <button className="icon" title="Your projects" onClick={() => setModal("Your projects")}>
             <Plug size={18} />
           </button>
         </header>
@@ -331,8 +321,8 @@ function App() {
               <button className="primary" onClick={() => query.refetch()}>
                 Retry
               </button>{" "}
-              <button className="secondary" onClick={() => setSlug("")}>
-                Use preview
+              <button className="secondary" onClick={() => setModal("Your projects")}>
+                Your projects
               </button>
             </section>
           ) : !data ? (
@@ -509,6 +499,9 @@ function App() {
                   {!data.versions.length && <p>No versions for this project.</p>}
                 </section>
               )}
+              {page === "settings" && (
+                <Settings key={slug} slug={slug} choose={() => setModal("Your projects")} />
+              )}
               {page === "proposals" && (
                 <Proposals key={slug} slug={slug} goToVersions={() => go("versions")} />
               )}
@@ -568,6 +561,14 @@ function App() {
             <X size={20} />
           </button>
         </div>
+        {modal === "Your projects" && (
+          <>
+            <Projects current={slug} open={open} />
+            <button type="button" className="text example" onClick={() => (slug ? open("") : setModal(""))}>
+              {slug ? "Look at the example with made-up data" : "Keep looking at the example"}
+            </button>
+          </>
+        )}
         <form
           key={modal}
           onSubmit={(e) => {
@@ -575,32 +576,6 @@ function App() {
             save(new FormData(e.currentTarget));
           }}
         >
-          {modal === "Project connection" && (
-            <>
-              <p>Preview uses sample data. Changes stay in this tab until reload.</p>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  setSlug("");
-                  setActor("");
-                  go("overview");
-                }}
-              >
-                Open HelpDesk preview
-              </button>
-              <h3>Local developer API</h3>
-              <p>
-                Local changes write to PostgreSQL. Developer sign-in is unfinished. Use a local development
-                database only.
-              </p>
-              <label>
-                Project slug
-                <input required name="slug" defaultValue={slug || "helpdesk"} />
-              </label>
-              <button className="primary">Connect locally</button>
-            </>
-          )}
           {modal === "Change access" && (
             <>
               <p>
@@ -716,7 +691,7 @@ function App() {
                 </p>
               )}
               {!slug ? (
-                <p>Preview only. Connect locally to publish or roll back.</p>
+                <p>This is example data. Open one of your projects to publish or roll back.</p>
               ) : !reviewAccess.isSuccess || reviewAccess.isFetching ? (
                 <p>Permissions must load before release actions are available.</p>
               ) : version.status === "draft" || (version.status === "live" && previous) ? (

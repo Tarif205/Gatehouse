@@ -59,7 +59,11 @@ afterAll(async () => {
 const base = () => `http://127.0.0.1:${(api.address() as AddressInfo).port}/projects/helpdesk`;
 const get = async <T>(path: string) => (await (await fetch(`${base()}/${path}`)).json()) as T;
 async function post(path: string, body: object = { requestedBy: "sara" }) {
-  const res = await fetch(`${base()}/${path}`, { method: "POST", body: JSON.stringify(body) });
+  const res = await fetch(`${base()}/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
   return { status: res.status, error: ((await res.json()) as { error?: string }).error };
 }
 const newest = async () => (await get<{ analyses: Analysis[] }>("analyses")).analyses[0] as Analysis;

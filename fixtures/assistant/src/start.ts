@@ -157,7 +157,7 @@ async function main() {
     }
   }
   console.log(`
-Ready. Open http://127.0.0.1:5173/customers and choose "Connect locally".
+Ready. Open http://127.0.0.1:5173/customers, click "Example data" at the top and choose HelpDesk.
 Ctrl+C stops what was started here.
 `);
 }

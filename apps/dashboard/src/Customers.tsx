@@ -33,7 +33,7 @@ export function Customers({ slug }: { slug: string }) {
         <p>
           Here two made-up customers, Alice and Bob, use the published tools side by side. Every call is real,
           so it works only where the tool runtime runs. Start it with <code>pnpm start:demo</code>, then
-          choose “Connect locally”.
+          click “Example data” at the top and choose HelpDesk.
         </p>
       </section>
     );

@@ -109,9 +109,12 @@ export function preview(): Snapshot {
     })),
   };
 }
-export async function api(slug: string, path: string, body?: object) {
+export const api = (slug: string, path: string, body?: object) =>
+  request("/projects/" + encodeURIComponent(slug) + "/" + path, body);
+/** To the local API. With a body it is a POST. */
+export async function request(path: string, body?: object) {
   const r = await fetch(
-    "/projects/" + encodeURIComponent(slug) + "/" + path,
+    path,
     body
       ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
       : {},

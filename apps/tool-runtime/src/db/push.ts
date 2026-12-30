@@ -441,6 +441,17 @@ ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "can_retry" boolean NOT NULL DEF
 ALTER TABLE "job" ADD COLUMN IF NOT EXISTS "retried_by" text;
 -- The inputs the app's code reads, which no tool for the operation may leave out.
 ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "needed_inputs" jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+-- Projects made on the website. Whom a customer can ask, and who entered or changed what.
+ALTER TABLE "project" ADD COLUMN IF NOT EXISTS "owner_contact" text;
+CREATE TABLE IF NOT EXISTS "project_change" (
+  "id" bigserial PRIMARY KEY,
+  "project_slug" text NOT NULL REFERENCES "project"("slug") ON DELETE CASCADE,
+  "changed_by" text NOT NULL,
+  "changes" jsonb NOT NULL,
+  "created_at" timestamp NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "project_change_newest_idx" ON "project_change" ("project_slug","id");
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

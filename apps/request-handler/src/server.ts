@@ -24,6 +24,15 @@ import {
   rollback,
 } from "./publishing.js";
 import { notSecrets, notSecretsSchema } from "./not-secrets.js";
+import {
+  changeSettings,
+  createProject,
+  listProjects,
+  newProjectSchema,
+  readSettings,
+  reasons,
+  settingsSchema,
+} from "./projects.js";
 import { decide, decisionSchema, readReview } from "./reviewing.js";
 
 const json = (res: import("node:http").ServerResponse, status: number, body: unknown) => {
@@ -39,8 +48,38 @@ export function createAccessApi(sql: Sql) {
 
       if (url.pathname === "/health") return json(res, 200, { ok: true });
 
-      if (parts[0] !== "projects" || !parts[1]) return json(res, 404, { error: "not found" });
+      if (parts[0] !== "projects") return json(res, 404, { error: "not found" });
+      // Any website open in the developer's browser can post plain text here. JSON it cannot, without
+      // our permission, which we never give. Now that an app's address can be changed, that matters.
+      if (req.method === "POST" && !/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
+        return json(res, 415, { error: "send JSON" });
+      }
+      const readBody = async <T>(): Promise<T> => {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        return JSON.parse(raw || "{}") as T;
+      };
+
       const projectSlug = parts[1];
+      if (!projectSlug) {
+        if (req.method === "GET") return json(res, 200, { projects: await listProjects(sql) });
+        if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+        const parsed = newProjectSchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await createProject(sql, parsed.data);
+        return result.ok ? json(res, 201, result) : json(res, 409, { error: result.reason });
+      }
+
+      if (parts[2] === "settings" && req.method === "GET") {
+        const settings = await readSettings(sql, projectSlug);
+        return settings ? json(res, 200, settings) : json(res, 404, { error: "Project not found" });
+      }
+      if (parts[2] === "settings" && req.method === "POST") {
+        const parsed = settingsSchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await changeSettings(sql, projectSlug, parsed.data);
+        return result.ok ? json(res, 200, result) : json(res, 404, { error: result.reason });
+      }
 
       // Only expose the fields the console displays. In particular, omit app keys,
       // request bodies, fingerprints, result payloads and raw check details.
@@ -71,12 +110,6 @@ export function createAccessApi(sql: Sql) {
         const review = await readReview(sql, projectSlug, Number(parts[3]) || 0);
         return review ? json(res, 200, review) : json(res, 404, { error: "no such analysis for this app" });
       }
-
-      const readBody = async <T>(): Promise<T> => {
-        let raw = "";
-        for await (const chunk of req) raw += chunk;
-        return JSON.parse(raw || "{}") as T;
-      };
 
       const isRetry = parts[3] !== undefined && parts[4] === "retry";
       if (req.method === "POST" && parts[2] === "analyses" && (!parts[3] || isRetry)) {

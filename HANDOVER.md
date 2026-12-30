@@ -1617,3 +1617,48 @@ No rule about approval, locks or publishing changed: only the dashboard was touc
 counted as editable), a test was added, and it is now caught. Checked in a real browser on a copy of the local
 database: approve, change of analysis and back, desktop and phone, no errors.
 Slice 9 still has to give the two meanings of "Blocked" their own words.
+
+---
+
+## 33. Slice 5: creating a project on the website, 30 Dec 2026
+
+Slice 4 is merged (pull request 4). The owner checked it in the browser: `ticketId` shows as required, and approving
+without it is refused. Slice 5 is on `feature/create-project`.
+
+**Added to the plan by the owner, for later, not built:** a tool from an analysis made before slice 4 must be clearly
+marked "made before current checks – re-analyze before approving", or be blocked from approval, so that nobody approves
+an old broken tool by mistake. No slice was named for it. Such proposals have an empty `needed_inputs`, but so has a
+new one whose code reads no inputs, so that column alone cannot tell them apart.
+
+**Built:**
+- `apps/request-handler/src/projects.ts`: `GET` and `POST /projects`, `GET` and `POST /projects/:slug/settings`. New
+  column `project.owner_contact` and table `project_change` (who created or changed what; for the policy only that it
+  changed, not its text).
+- The website lists the projects instead of asking for a "slug", has **New project**, and a **Project settings** page.
+  "Connect locally" is gone: the button at the top says "Example data" or "Your project".
+- The app's address must be `https://`, or `http://` on this computer, because the app's key and the customers' passes go
+  there. A path is refused: a tool's own address replaces it, so it would silently be lost.
+- The name of the key's setting is made from the short name (`APP_KEY_MY_SHOP`), never chosen or shared. The key itself is
+  never asked for.
+- The API now refuses every `POST` that is not JSON. Without that, any website open in the developer's browser could have
+  changed an app's address.
+- **The policy text is now scanned for secrets.** It goes to the AI with every question, and until now only files were
+  scanned. A find blocks the analysis like one in the code, and the copy kept with the analysis has it taken out.
+
+**Verified:** 686 tests pass (308 runtime, 321 worker, 57 dashboard), typecheck clean.
+39 rules broken on purpose. Two were missed at first (a taken short name whose key has another name, and a draft shown as
+live), tests were added, and all are caught now. One test creates a project through the API and has the real runtime call a
+real server at the entered address with that project's key, then changes the address and calls again. In a real browser on
+a copy of the local database: refused address, create, change, proposals of a project without code. Desktop and phone, no
+errors. No analysis was run on Groq for this slice.
+
+**Known limits:**
+- A new project cannot be analyzed: connecting code is slice 8.
+- There is no button to delete a project, and the short name cannot be changed.
+- The owner contact is stored but not shown to customers yet (slice 13).
+- The website does not say whether the key is really in `.env`. A missing one shows at the first call.
+- A secret typed in the policy stays in the project's settings until somebody takes it out.
+- The overview still shows the MCP link before anything is published (slice 9).
+- There is still no developer sign-in, so the name that is recorded is only what was typed.
+
+**Next:** slice 6, Express routes and a clear message when no route is understood, when the owner says so.
