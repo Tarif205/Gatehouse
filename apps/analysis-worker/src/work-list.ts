@@ -22,12 +22,16 @@ export type Candidate = {
   notInOpenApi: boolean;
   operationId?: string;
   openApiFile?: string;
+  /** Its address as written in that file, when that is not the whole address. */
+  openApiPath?: string;
   summary?: string;
   /** Where in the code it was found, when it was. */
   evidence?: { file: string; line: number; rawPath: string };
 };
 
 const key = (method: string, path: string) => `${method.toUpperCase()} ${path}`;
+/** `/tickets/{id}` and `/tickets/{ticketId}` are one address. */
+const same = (method: string, path: string) => key(method, path.replace(/\{[^}]*\}/g, "{}"));
 
 export function buildWorkList(
   openapi: OpenApiOperation[],
@@ -36,22 +40,32 @@ export function buildWorkList(
   const byKey = new Map<string, Candidate>();
 
   for (const op of openapi) {
-    byKey.set(key(op.method, op.path), {
+    byKey.set(same(op.method, op.path), {
       method: op.method.toUpperCase(),
       path: op.path,
       foundIn: "openapi",
       notInOpenApi: false,
       operationId: op.operationId,
       openApiFile: op.file,
+      ...(op.pathInFile && { openApiPath: op.pathInFile }),
       summary: op.summary,
     });
   }
 
   for (const r of routes) {
-    const k = key(r.method, r.path);
-    const existing = byKey.get(k);
+    const k = same(r.method, r.path);
+    // The code knows its own addresses. A start that only `servers` adds is put there by something else.
+    const existing =
+      byKey.get(k) ??
+      [...byKey.values()].find((c) => c.openApiPath && !c.evidence && same(c.method, c.openApiPath) === k);
     const evidence = { file: r.file, line: r.line, rawPath: r.rawPath };
     if (existing) {
+      if (byKey.get(k) !== existing) {
+        byKey.delete(same(existing.method, existing.path));
+        existing.path = r.path;
+        existing.openApiPath = undefined;
+        byKey.set(k, existing);
+      }
       existing.foundIn = "both";
       existing.evidence = evidence;
     } else {

@@ -16,7 +16,8 @@
 import { identityInputs } from "@packages/shared";
 import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
-import { type RouteCode, routeCode, stops, unwrap } from "./route-code.js";
+import { unwrap } from "./modules.js";
+import { type RouteCode, routeCode, stops } from "./route-code.js";
 import type { Candidate } from "./work-list.js";
 
 export type InputRead = {
@@ -50,6 +51,12 @@ const isRequest = (n: ts.Expression): boolean => {
   return ts.isIdentifier(u)
     ? /^(req|request)$/i.test(u.text)
     : ts.isPropertyAccessExpression(u) && /^(req|request)$/.test(u.name.text);
+};
+
+/** `req.query` */
+const isQuery = (n: ts.Expression): boolean => {
+  const u = plain(n);
+  return ts.isPropertyAccessExpression(u) && u.name.text === "query" && isRequest(u.expression);
 };
 
 type Declared = ts.VariableDeclaration | ts.BindingElement | ts.ParameterDeclaration;
@@ -216,6 +223,7 @@ class Reader {
     } else if ((ts.isVariableDeclaration(n) || ts.isParameter(n)) && ts.isObjectBindingPattern(n.name)) {
       const isBody = this.bodies.has(n) || (n.initializer && this.isBody(n.initializer));
       if (isBody) this.takeApart(n.name);
+      else if (n.initializer && isQuery(n.initializer)) this.takeApart(n.name, true);
     } else if (ts.isCallExpression(n)) {
       this.lookInCall(n);
     } else if (ts.isSpreadAssignment(n) && this.isBody(n.expression)) {
@@ -250,7 +258,7 @@ class Reader {
     });
   }
 
-  private takeApart(pattern: ts.ObjectBindingPattern) {
+  private takeApart(pattern: ts.ObjectBindingPattern, isFromQuery = false) {
     for (const e of pattern.elements) {
       if (e.dotDotDotToken) {
         this.unclear ??= e;
@@ -262,7 +270,7 @@ class Reader {
         : ts.isIdentifier(e.name)
           ? this.needOfName(e.name)
           : "expected";
-      this.add(name, e, need);
+      this.add(name, e, isFromQuery && need === "expected" ? "optional" : need);
     }
   }
 
@@ -384,7 +392,7 @@ function inDescription(candidate: Candidate, file: EvidenceFile | undefined): In
     }
     return at;
   };
-  const path = (root?.paths as Any)?.[candidate.path] as Any;
+  const path = (root?.paths as Any)?.[candidate.openApiPath ?? candidate.path] as Any;
   const operation = path?.[candidate.method.toLowerCase()] as Any;
   const out: InputRead[] = [];
   const add = (name: unknown, required: boolean) =>

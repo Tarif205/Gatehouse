@@ -13,9 +13,19 @@
  * Known limits: a call through a value made while the program runs (`container.get("x").check()`)
  * cannot be followed or named, and code reached through a path alias is only named.
  */
-import { posix } from "node:path";
 import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
+import { type ExpressRoute, expressApp, routeCall, type Step } from "./express.js";
+import {
+  declared,
+  type Found,
+  type Imported,
+  importedAs,
+  Modules,
+  type Parsed,
+  parse,
+  unwrap,
+} from "./modules.js";
 import { pathsIn } from "./reader.js";
 import type { Candidate } from "./work-list.js";
 
@@ -40,42 +50,8 @@ export type RouteCode =
   | { ok: false; reason: string };
 
 export type Range = [from: number, to: number];
-type Parsed = {
-  path: string;
-  sf: ts.SourceFile;
-  /** Names given `path.match(/^...$/)` exactly once: true only for that whole address. */
-  anchored: Set<string>;
-};
 /** A class or an object of functions. Only the members something asks for are picked from it. */
 type Container = { file: Parsed; members: readonly ts.Node[] };
-
-const parsed = new WeakMap<EvidenceFile, Parsed>();
-function parse(file: EvidenceFile): Parsed {
-  let p = parsed.get(file);
-  if (!p) {
-    const text = file.text ?? "";
-    const sf = ts.createSourceFile(file.path, text, ts.ScriptTarget.Latest, true);
-    p = { path: file.path, sf, anchored: anchoredIn(sf) };
-    parsed.set(file, p);
-  }
-  return p;
-}
-
-function anchoredIn(sf: ts.SourceFile): Set<string> {
-  const times = new Map<string, number>();
-  const found = new Set<string>();
-  const visit = (n: ts.Node) => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
-      const name = n.name.text;
-      times.set(name, (times.get(name) ?? 0) + 1);
-      const text = n.initializer?.getText(sf) ?? "";
-      if (/^\w*(path|pathname|url)\.match\(\/\^.*\$\/\)$/i.test(text)) found.add(name);
-    }
-    n.forEachChild(visit);
-  };
-  visit(sf);
-  return new Set([...found].filter((name) => times.get(name) === 1));
-}
 
 const lineOf = (sf: ts.SourceFile, at: number) => sf.getLineAndCharacterOfPosition(at).line + 1;
 const contains = (outer: ts.Node, inner: ts.Node) => outer.pos <= inner.pos && inner.end <= outer.end;
@@ -90,11 +66,6 @@ function startOf(sf: ts.SourceFile, n: ts.Node): number {
   return start;
 }
 
-export function unwrap(n: ts.Expression): ts.Expression {
-  return ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n)
-    ? unwrap(n.expression)
-    : n;
-}
 const isFunction = (n: ts.Node) =>
   ts.isMethodDeclaration(n) ||
   ts.isGetAccessor(n) ||
@@ -102,25 +73,6 @@ const isFunction = (n: ts.Node) =>
   ((ts.isPropertyAssignment(n) || ts.isPropertyDeclaration(n)) &&
     n.initializer !== undefined &&
     (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer)));
-
-function boundNames(name: ts.BindingName): string[] {
-  return ts.isIdentifier(name)
-    ? [name.text]
-    : name.elements.flatMap((e) => (ts.isBindingElement(e) ? boundNames(e.name) : []));
-}
-function declared(st: ts.Node): string[] {
-  if (ts.isVariableStatement(st)) return st.declarationList.declarations.flatMap((d) => boundNames(d.name));
-  if (
-    ts.isFunctionDeclaration(st) ||
-    ts.isClassDeclaration(st) ||
-    ts.isInterfaceDeclaration(st) ||
-    ts.isTypeAliasDeclaration(st) ||
-    ts.isEnumDeclaration(st)
-  ) {
-    return st.name ? [st.name.text] : [];
-  }
-  return [];
-}
 
 type Use = { name: string; member?: string; at: ts.Node };
 /** Every name a piece of code refers to, and every `.member` it asks for. */
@@ -156,7 +108,7 @@ function usesIn(root: ts.Node): { names: Use[]; members: Set<string> } {
 class Picker {
   readonly ranges = new Map<Parsed, Range[]>();
   readonly notShown: NotShown[] = [];
-  private readonly byPath: Map<string, EvidenceFile>;
+  private readonly modules: Modules;
   private readonly ownPackages = new Set<string>();
   private readonly taken = new Set<ts.Node>();
   private readonly containers: Container[] = [];
@@ -165,7 +117,7 @@ class Picker {
   private size = 0;
 
   constructor(files: EvidenceFile[]) {
-    this.byPath = new Map(files.map((f) => [f.path, f]));
+    this.modules = new Modules(files);
     for (const f of files) {
       const name = /(^|\/)package\.json$/.test(f.path) && f.text?.match(/"name"\s*:\s*"([^"]+)"/)?.[1];
       if (name) this.ownPackages.add(name);
@@ -196,6 +148,40 @@ class Picker {
   }
   get tooBig() {
     return this.size > MAX_CODE;
+  }
+
+  /** A check that runs before the route. It is named when it does not fit. */
+  takeCheck(step: Step) {
+    const at = step.call.getStart(step.file.sf);
+    if (this.size + step.call.end - at > MAX_CODE) {
+      const name = step.args[0]?.getText(step.file.sf).slice(0, 60) ?? "a check";
+      return this.miss(name, "it did not fit", step.file, step.call);
+    }
+    this.takeStep(step);
+  }
+  /** One call on a router, without the rest of its chain, and what it runs. */
+  takeStep({ file, call, args }: Step) {
+    if (this.taken.has(call)) return;
+    this.taken.add(call);
+    const { sf } = file;
+    let first: ts.Expression = call; // what the chain is called on: `router`, or `router.route("/x")`
+    const head = ts.isCallExpression(call) ? routeCall(call) : undefined;
+    while (first !== head && ts.isCallExpression(first) && ts.isPropertyAccessExpression(first.expression)) {
+      first = first.expression.expression;
+    }
+    let top: ts.Node = call;
+    while (ts.isPropertyAccessExpression(top.parent) || ts.isCallExpression(top.parent)) top = top.parent;
+    const from = ts.isExpressionStatement(top.parent) ? startOf(sf, top.parent) : first.getStart(sf);
+    this.take(file, from, first.end);
+    const link = ts.isPropertyAccessExpression(call.expression) ? call.expression.expression.end : from;
+    this.take(file, link, call.end);
+    for (const a of args) this.follow(file, a);
+    // this.list, or handlers.list in the object this is written in
+    for (let n: ts.Node = call; !ts.isSourceFile(n); n = n.parent) {
+      const { parent } = n;
+      if (ts.isClassLike(parent)) this.within(file, parent.members, n);
+      else if (ts.isObjectLiteralExpression(parent)) this.within(file, parent.properties, n);
+    }
   }
 
   /** Nearest first, so what is left out for size is what is furthest from the route. */
@@ -260,10 +246,11 @@ class Picker {
   }
 
   private fromModule(file: Parsed, use: Use, { from, name }: Imported) {
-    const isLocal = /^[.]/.test(from);
-    // `@/lib/auth`, `~/auth`, `#auth`: the app's own code behind a nickname we do not read.
-    if (!isLocal && /^(@\/|~|#)/.test(from)) {
-      return this.miss(use.name, `"${from}" is a path alias, which is not followed yet`, file, use.at);
+    const target = this.modules.locate(file.path, from);
+    const isLocal = target !== undefined || /^[.]/.test(from);
+    // `@/lib/auth`, `~/auth`, `#auth`: the app's own code behind a nickname no tsconfig explains.
+    if (!isLocal && (/^(@\/|~|#)/.test(from) || this.modules.shortcut(file.path, from).length > 0)) {
+      return this.miss(use.name, `"${from}" is a path alias that could not be followed`, file, use.at);
     }
     if (!isLocal) {
       // Somebody else's package: the import line says which. One of the app's own is a helper.
@@ -273,7 +260,6 @@ class Picker {
       }
       return;
     }
-    const target = this.locate(file.path, from);
     if (!target) return this.miss(use.name, `"${from}" was not found`, file, use.at);
     if (target.path.endsWith(".json"))
       return this.miss(use.name, `${target.path} holds data, not code`, file, use.at);
@@ -284,83 +270,16 @@ class Picker {
     // A whole module, asked for one member: only that member. `name` undefined means the whole.
     const wanted = name === undefined || name === "default" ? use.member : name;
     let found: Found[] = [];
-    if (name === undefined && wanted) found = this.exported(module, wanted);
-    if (found.length === 0) found = this.exported(module, name ?? "default");
-    if (found.length === 0 && wanted) found = this.exported(module, wanted);
+    if (name === undefined && wanted) found = this.modules.exported(module, wanted);
+    if (found.length === 0) found = this.modules.exported(module, name ?? "default");
+    if (found.length === 0 && wanted) found = this.modules.exported(module, wanted);
     if (found.length === 0) {
       return this.miss(use.name, `it was not found in ${target.path}`, file, use.at);
     }
     for (const f of found) this.helper(f.file, f.node, use.name, use.at, file);
   }
-
-  private locate(from: string, spec: string): EvidenceFile | undefined {
-    const base = posix.normalize(posix.join(posix.dirname(from), spec));
-    const bare = base.replace(/\.(js|mjs|cjs)$/, "");
-    const ends = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
-    return [base, ...ends.map((e) => bare + e), ...ends.map((e) => `${base}/index${e}`)]
-      .map((p) => this.byPath.get(p))
-      .find((f) => f !== undefined);
-  }
-
-  /** What a file exports under a name, in either module style, through any re-exports. */
-  private exported(file: Parsed, name: string, seen = new Set<string>()): Found[] {
-    const id = `${file.path} ${name}`;
-    if (seen.has(id)) return [];
-    seen.add(id);
-    const statements = file.sf.statements;
-    const local = (wanted: string): Found[] => {
-      for (const st of statements) {
-        const imported = importedAs(st, wanted);
-        if (imported) return this.elsewhere(file, imported.from, imported.name ?? "default", seen);
-        if (declared(st).includes(wanted)) return [{ file, node: st }];
-      }
-      return [];
-    };
-    const value = (e: ts.Expression): Found[] => {
-      const v = unwrap(e);
-      return ts.isIdentifier(v) ? local(v.text) : [{ file, node: v }];
-    };
-    for (const st of statements) {
-      const isDefault = (ts.canHaveModifiers(st) ? ts.getModifiers(st) : undefined)?.some(
-        (m) => m.kind === ts.SyntaxKind.DefaultKeyword,
-      );
-      if (name === "default" && isDefault) return [{ file, node: st }];
-      if (name === "default" && ts.isExportAssignment(st)) return value(st.expression);
-      if (ts.isExportDeclaration(st)) {
-        const from =
-          st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : "";
-        if (st.exportClause && ts.isNamedExports(st.exportClause)) {
-          const e = st.exportClause.elements.find((x) => x.name.text === name);
-          if (!e) continue;
-          const inner = (e.propertyName ?? e.name).text;
-          return from ? this.elsewhere(file, from, inner, seen) : local(inner);
-        }
-        if (!st.exportClause && from) {
-          const found = this.elsewhere(file, from, name, seen);
-          if (found.length > 0) return found;
-        }
-      }
-      if (!ts.isExpressionStatement(st) || !ts.isBinaryExpression(st.expression)) continue;
-      const left = st.expression.left.getText(file.sf);
-      const right = unwrap(st.expression.right);
-      if (left === `exports.${name}` || left === `module.exports.${name}`) return value(right);
-      if (left !== "module.exports") continue;
-      if (name === "default") return value(right);
-      if (!ts.isObjectLiteralExpression(right)) continue;
-      const p = right.properties.find((x) => x.name?.getText(file.sf) === name);
-      if (p && ts.isShorthandPropertyAssignment(p)) return local(name);
-      if (p && ts.isPropertyAssignment(p)) return value(p.initializer);
-      if (p) return [{ file, node: p }];
-    }
-    return name === "default" ? [] : local(name);
-  }
-  private elsewhere(file: Parsed, from: string, name: string, seen: Set<string>): Found[] {
-    const target = from.startsWith(".") ? this.locate(file.path, from) : undefined;
-    return target?.text === undefined ? [] : this.exported(parse(target), name, seen);
-  }
 }
 
-type Found = { file: Parsed; node: ts.Node };
 /** `const guards = { check() {} }`, or the object itself. */
 function objectOf(n: ts.Node): ts.ObjectLiteralExpression | undefined {
   if (ts.isVariableStatement(n)) {
@@ -369,41 +288,6 @@ function objectOf(n: ts.Node): ts.ObjectLiteralExpression | undefined {
     return init && ts.isObjectLiteralExpression(init) ? init : undefined;
   }
   return ts.isObjectLiteralExpression(n) ? n : undefined;
-}
-
-/** `name` is the export's own name, "default", or undefined for the module as a whole. */
-type Imported = { from: string; name?: string };
-function importedAs(st: ts.Node, wanted: string): Imported | undefined {
-  if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
-    const from = st.moduleSpecifier.text;
-    const clause = st.importClause;
-    if (clause?.name?.text === wanted) return { from, name: "default" };
-    const named = clause?.namedBindings;
-    if (named && ts.isNamespaceImport(named)) return named.name.text === wanted ? { from } : undefined;
-    const e = named?.elements.find((x) => x.name.text === wanted);
-    return e && { from, name: (e.propertyName ?? e.name).text };
-  }
-  if (!ts.isVariableStatement(st)) return undefined;
-  for (const d of st.declarationList.declarations) {
-    let init = d.initializer && unwrap(d.initializer);
-    if (init && ts.isAwaitExpression(init)) init = unwrap(init.expression);
-    let member: string | undefined;
-    if (init && ts.isPropertyAccessExpression(init)) {
-      member = init.name.text; // require("./guards").check
-      init = init.expression;
-    }
-    if (!init || !ts.isCallExpression(init) || !/^(require|import)$/.test(init.expression.getText()))
-      continue;
-    const [spec] = init.arguments;
-    if (!spec || !ts.isStringLiteralLike(spec)) continue;
-    if (ts.isIdentifier(d.name)) {
-      if (d.name.text === wanted) return { from: spec.text, name: member };
-    } else if (ts.isObjectBindingPattern(d.name)) {
-      const e = d.name.elements.find((x) => ts.isIdentifier(x.name) && x.name.text === wanted);
-      if (e) return { from: spec.text, name: (e.propertyName ?? e.name).getText() };
-    }
-  }
-  return undefined;
 }
 
 /** The outermost statement that begins on a line, which is where the reader said the route is. */
@@ -518,6 +402,12 @@ function pickRoute(picker: Picker, file: Parsed, route: ts.Statement, candidate:
   }
 }
 
+/** The route, and every check on the way to it from the app. */
+function pickExpress(picker: Picker, route: ExpressRoute) {
+  for (const step of route.route) picker.takeStep(step);
+  for (const step of route.before) picker.takeCheck(step);
+}
+
 /** One operation of an OpenAPI description, with the shared pieces it points at. */
 function pickOperation(picker: Picker, file: EvidenceFile, candidate: Candidate): boolean {
   const sf = ts.parseJsonText(file.path, file.text ?? "");
@@ -532,7 +422,7 @@ function pickOperation(picker: Picker, file: EvidenceFile, candidate: Candidate)
     );
   };
   const root = sf.statements[0]?.expression;
-  const path = member(member(root, "paths")?.initializer, candidate.path);
+  const path = member(member(root, "paths")?.initializer, candidate.openApiPath ?? candidate.path);
   const operation = member(path?.initializer, candidate.method);
   if (!path || !operation) return false;
   const seen = new Set<ts.Node>();
@@ -602,7 +492,14 @@ export function routeCode(candidate: Candidate, files: EvidenceFile[]): RouteCod
     return { ok: false, reason: "the code of this operation was not found" };
 
   const picker = new Picker(files);
-  if (candidate.evidence) {
+  const { evidence } = candidate;
+  const express =
+    evidence &&
+    expressApp(files).routes.find(
+      (r) => r.file === evidence.file && r.line === evidence.line && r.method === candidate.method,
+    );
+  if (express) pickExpress(picker, express);
+  else if (candidate.evidence) {
     const p = parse(file);
     const route = statementAt(p.sf, candidate.evidence.line);
     if (!route)

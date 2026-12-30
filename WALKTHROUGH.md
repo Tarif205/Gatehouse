@@ -54,6 +54,10 @@ Ordinary code builds the list from two places: the app's own API description and
 HelpDesk's description mentions only two of its four operations, and one of the missing two has a security
 problem.
 
+Express apps are read too, also when their routes are split over many files. A route that cannot be read for certain is
+never guessed: the Proposals page names the file and line. If no route is understood at all, the analysis stops
+**before** the AI, says which framework it saw, and suggests adding an `openapi.json` file.
+
 ### Step 3: The AI fills in a form, one operation at a time
 
 For each operation the AI sees the developer's short policy and the source file where the operation was found. It
@@ -226,6 +230,9 @@ If some tools got no answer, for example because the free AI service allows no m
 
 Gatehouse also reads for itself which inputs the code needs. A tool that forgets one, such as the ticket number for
 closing a ticket, is refused, and an edit cannot take such an input away.
+
+**Routes that could not be read** lists places in the code where routes may be missing from the table, with the file and
+line. If no route was understood, the analysis shows **Failed** and the reason, and the AI was not asked anything.
 
 ### Customer demo (`/customers`)
 

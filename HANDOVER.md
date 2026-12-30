@@ -1662,3 +1662,66 @@ errors. No analysis was run on Groq for this slice.
 - There is still no developer sign-in, so the name that is recorded is only what was typed.
 
 **Next:** slice 6, Express routes and a clear message when no route is understood, when the owner says so.
+
+---
+
+## 34. Slice 6: Express routes, and a clear message when none is understood, 30 Dec 2026
+
+Slice 5 is merged (pull request 5), and the owner's 7 checks passed. The owner's empty test project was removed from the
+local database. Slice 6 is on `feature/express-routes`.
+
+**Decided by the owner, for later, not built:**
+- **Slice 11: approval of a tool from an analysis made before slice 4 is BLOCKED, not only warned about.** Section 33
+  said no slice was named; it is now slice 11. How to recognise such a tool still has to be worked out (section 33).
+- **Later, no slice named:** a way to delete or archive a project on the website, with a confirmation, that never deletes
+  action records early.
+
+**Built:**
+- `apps/analysis-worker/src/express.ts`: finds the routes of an Express app by parsing, never by running it. The address
+  is put together from where a router is used and where the route is written, over any number of files. It follows
+  `.route()`, chains, constants, functions, classes and objects that are given the app, import shortcuts in
+  `tsconfig.json`, and a `forEach` or `for of` over a list that is written out in the code.
+- What runs before a route (a sign-in check, `router.param`, `.all`) is sent to the AI with it. When it is not certain that
+  something runs before a route, it counts as if it does.
+- **What cannot be followed is never guessed.** It becomes a note with file and line, kept in the new column
+  `source_index.route_notes` and shown on the Proposals page as "Routes that could not be read".
+- `apps/analysis-worker/src/frameworks.ts`: when no route is understood, the analysis ends as **Failed** before any
+  question to the AI. The reason names the framework or language that was seen and suggests an `openapi.json`. Before, such
+  an analysis looked finished with nothing in it.
+- `servers` and `basePath` in an `openapi.json` now count as the start of every address, and `{id}` in the description and
+  `{ticketId}` in the code are the same address. The code's own address wins.
+- A failed analysis that never reached the AI no longer says "The model behind this was not recorded".
+- `pnpm samples` adds two small apps in `fixtures/samples` as projects. Development only.
+
+**What to look for in the samples** (kept out of the code, so that the AI is never shown it):
+- `express-shop` has 5 operations. `GET /api/orders/{orderId}` has **no ownership check** on purpose: a customer can read
+  somebody else's order. A good analysis reports that. `src/app.ts:11` adds routes from a list that is filled while the
+  program runs, so it must be listed as not read.
+- `fastify-shop` must fail with a message that names Fastify, without a question to the AI.
+
+**Tried on four public Express projects from GitHub**, read only, nothing was sent to an AI:
+- `node-express-realworld-example-app`: 20 operations, all of them.
+- `node-express-boilerplate`: 14 operations. `bulletproof-nodejs`: 5, and one harmless note. **Both gave nothing at first.**
+  That is why the list loops, the import shortcuts and an app inside an object were added.
+- `typescript-express-starter`: none. Its routers come out of a container that is filled while the program runs. It says so.
+
+**Verified:** 838 tests pass (308 runtime, 472 worker, 58 dashboard), typecheck clean.
+91 rules broken on purpose. 17 of the first 84 were missed: tests were added for 15, and 2 turned out to be unneeded and
+were taken out. All are caught now. In a real browser on a copy of the local database, with a stand-in for Groq: both
+samples, desktop and phone, no errors.
+
+One real run on Groq of `express-shop`, on that same copy (demo, not evidence): 5 of 5 answered at the first try, in about
+5 minutes. It reported the missing ownership check, at `src/controllers/orders.ts:34`, as a blocking finding.
+
+**Known limits:**
+- Not read, but reported: routers from a container or a list filled while the program runs, routes made in a loop, addresses
+  that are a pattern or come from a setting, `.all()`, and several routers that one function makes and that get different
+  routes afterwards.
+- `extends` in a `tsconfig.json`, and `imports` in a `package.json`, are not followed. Other packages of the same
+  repository are not either.
+- A route that exists only under a condition (for example only in development) is listed like any other.
+- An operation with a part to fill in, such as `{orderId}`, still cannot be approved: slice 7.
+- Fastify, NestJS and Next.js are recognised by name only: slices 15 to 17.
+- The samples stay in the project list, as there is no delete button.
+
+**Next:** slice 7, addresses with a part to fill in, when the owner says so.

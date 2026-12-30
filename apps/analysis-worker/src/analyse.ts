@@ -11,15 +11,17 @@ import { join, relative } from "node:path";
 import { AI_SERVICES, covers } from "@packages/shared";
 import type { LanguageModel } from "ai";
 import type { Sql } from "./db.js";
+import { expressApp, type RouteNote } from "./express.js";
 import { fetchCode } from "./fetcher.js";
+import { unreadFrameworks, whyNoRoutes } from "./frameworks.js";
 import { inputNotes, inputsRead } from "./inputs-read.js";
 import { finishJob, type Job, type Limits, LimitWatch, saveProgress, stillRunning } from "./job-runner.js";
 import type { ChosenModel, ProviderName } from "./model.js";
 import { type CandidateOutcome, earlierDraft, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
 import { type ScanOutcome, type Secret, scanText } from "./redact.js";
-import { routeCode } from "./route-code.js";
 import { draftAndValidate } from "./review.js";
+import { routeCode } from "./route-code.js";
 import { neededInputs } from "./validator.js";
 import { buildWorkList } from "./work-list.js";
 
@@ -64,6 +66,8 @@ export type ReadResult = {
   openapi: OpenApiOperation[];
   openapiProblem?: string;
   workList: ReturnType<typeof buildWorkList>;
+  /** Routes that are there and could not be read, for the developer. */
+  notes: RouteNote[];
   excluded: { path: string; reason: string }[];
   secretsFound: number;
   /** Every secret found, cleared or not. The value itself is nowhere in here. */
@@ -138,6 +142,10 @@ export async function readSource(
     }
   }
 
+  // An Express route's address may come from several files, so they are read together.
+  const express = expressApp(files);
+  routes.push(...express.routes.map(({ route: _route, before: _before, ...r }) => r));
+
   if (openapi.length === 0 && !openapiProblem) openapiProblem = "no OpenAPI description found";
 
   return {
@@ -147,6 +155,7 @@ export async function readSource(
     openapi,
     openapiProblem,
     workList: buildWorkList(openapi, routes),
+    notes: [...express.notes, ...unreadFrameworks(files)],
     excluded,
     secretsFound: secrets.length,
     secrets,
@@ -235,17 +244,17 @@ export async function runOneJob(
     await sql`
       INSERT INTO "source_index"
         (job_id, commit_sha, files, routes, openapi_operations, work_list, excluded_files,
-         secrets_found, secrets)
+         secrets_found, secrets, route_notes)
       VALUES (${job.id}, ${read.commitSha},
         ${sql.json(read.files.map(({ text: _text, ...rest }) => rest))},
         ${sql.json(read.routes)}, ${sql.json(read.openapi)},
         ${sql.json(read.workList.candidates)}, ${sql.json(read.excluded)}, ${read.secretsFound},
-        ${sql.json(read.secrets.filter((s) => !s.cleared))})
+        ${sql.json(read.secrets.filter((s) => !s.cleared))}, ${sql.json(read.notes)})
       ON CONFLICT (job_id) DO UPDATE SET
         commit_sha = EXCLUDED.commit_sha, files = EXCLUDED.files, routes = EXCLUDED.routes,
         openapi_operations = EXCLUDED.openapi_operations, work_list = EXCLUDED.work_list,
         excluded_files = EXCLUDED.excluded_files, secrets_found = EXCLUDED.secrets_found,
-        secrets = EXCLUDED.secrets`;
+        secrets = EXCLUDED.secrets, route_notes = EXCLUDED.route_notes`;
 
     await saveProgress(sql, job.id, {
       step: "work list ready",
@@ -280,6 +289,13 @@ export async function runOneJob(
           ? `1 possible secret was found in ${where}, so nothing was sent to the AI`
           : `${secrets} possible secrets were found in ${where}, so nothing was sent to the AI`;
       await finishJob(sql, job.id, { status: "blocked", reason });
+      return { ok: false, reason };
+    }
+
+    // Without this, "nothing was understood" would look like "there is nothing to offer".
+    if (read.workList.candidates.length === 0) {
+      const reason = whyNoRoutes(read);
+      await finishJob(sql, job.id, { status: "failed", reason });
       return { ok: false, reason };
     }
 

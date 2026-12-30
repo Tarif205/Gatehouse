@@ -12,6 +12,7 @@
     "test:worker": "pnpm --filter @apps/analysis-worker test",
     "check": "biome check .",
     "start:demo": "pnpm --filter @fixtures/assistant start:demo",
+    "samples": "pnpm --filter @fixtures/assistant samples",
     "dev:worker": "pnpm --filter @apps/analysis-worker dev",
     "dev:access": "pnpm --filter @apps/request-handler dev"
   },

@@ -441,6 +441,8 @@ ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "can_retry" boolean NOT NULL DEF
 ALTER TABLE "job" ADD COLUMN IF NOT EXISTS "retried_by" text;
 -- The inputs the app's code reads, which no tool for the operation may leave out.
 ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "needed_inputs" jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- Routes that are in the code and could not be read: where, and why.
+ALTER TABLE "source_index" ADD COLUMN IF NOT EXISTS "route_notes" jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 -- Projects made on the website. Whom a customer can ask, and who entered or changed what.
 ALTER TABLE "project" ADD COLUMN IF NOT EXISTS "owner_contact" text;

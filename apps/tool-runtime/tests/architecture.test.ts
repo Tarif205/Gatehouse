@@ -69,6 +69,7 @@ describe("dev-only fixtures never become product", () => {
       "fixtures/dev-pass/src/mint.ts",
       "fixtures/assistant/src/server.ts",
       "fixtures/assistant/src/start.ts",
+      "fixtures/assistant/src/samples.ts",
       "fixtures/assistant/src/runtime-client.ts",
     ]) {
       const text = readFileSync(join(REPO, f), "utf8");

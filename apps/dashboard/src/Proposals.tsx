@@ -249,6 +249,9 @@ export function AnalysisView({
   }, [open]);
   const demo = isDemo(a);
   const unfinished = isUnfinished(a);
+  /** Not when it stopped before the AI. With tools to show it always was, also when no name was kept. */
+  const usedAi =
+    !!a.modelId || a.proposals.length > 0 || !(unfinished || a.status === "blocked" || a.status === "failed");
   const blocked = a.proposals.filter(isBlocked).length;
   const waiting = a.proposals.filter((p) => p.canRetry).length;
   const passed = a.proposals.filter((p) => p.outcome === "accepted").length - blocked;
@@ -265,7 +268,7 @@ export function AnalysisView({
   ];
   return (
     <>
-      {demo && a.status !== "blocked" && (a.modelId || !unfinished) && (
+      {demo && usedAi && (
         <div className="demoStrip" role="note">
           <DemoBadge />
           <small>
@@ -338,6 +341,22 @@ export function AnalysisView({
           </div>
         )}
       </section>
+      {!!a.notRead?.length && a.status !== "failed" && (
+        <section className="card">
+          <h3>Routes that could not be read</h3>
+          <small>
+            These may be missing from the list above. An openapi.json file that describes them would help.
+          </small>
+          {a.notRead.map((n) => (
+            <div className="entry" key={`${n.file}:${n.line}`}>
+              <code>
+                {n.file}:{n.line}
+              </code>
+              <p>{n.message}</p>
+            </div>
+          ))}
+        </section>
+      )}
       {reviewing?.review.version ? (
         <DraftVersion reviewing={reviewing} />
       ) : (
