@@ -8,7 +8,7 @@
  * Nothing here knows what a ticket is. Method, path and identity all come from the record.
  */
 
-import type { IdentityMechanism } from "@packages/shared";
+import { fillAddress, type IdentityMechanism } from "@packages/shared";
 import { request } from "undici";
 import { mintIdentityToken } from "./identity-token.js";
 import type { LiveTool, Project } from "./tool-loader.js";
@@ -136,18 +136,23 @@ export async function callApp(args: {
   }
 
   const hasBody = record.apiMethod !== "GET" && record.apiMethod !== "DELETE";
+  // Check 4 has refused what cannot be filled in. Asked again, so that nothing is sent without it.
+  const filled = fillAddress(record.apiPath, inputs, record.otherAddresses);
+  if (!filled.ok) return { kind: "unavailable", detail: `the address: ${filled.reason}` };
   let url: URL;
   try {
-    url = new URL(record.apiPath, project.apiBaseUrl);
+    url = new URL(filled.address, project.apiBaseUrl);
+    // The app's key goes along, so it goes to the app and nowhere else.
+    if (url.origin !== new URL(project.apiBaseUrl).origin) throw new Error("another server");
   } catch {
     return { kind: "unavailable", detail: "the app's address is not a valid URL" };
   }
-  if (!hasBody) for (const [k, v] of Object.entries(inputs)) url.searchParams.set(k, String(v));
+  if (!hasBody) for (const [k, v] of Object.entries(filled.rest)) url.searchParams.set(k, String(v));
 
   // One limit for the whole answer, not one per chunk, and the request outlives it: giving up
   // on the customer's behalf is not the same as no longer wanting to know.
   const limit = appCallTimeoutMs();
-  const answer = send(url, record, headers, hasBody ? JSON.stringify(inputs) : undefined, limit);
+  const answer = send(url, record, headers, hasBody ? JSON.stringify(filled.rest) : undefined, limit);
   let timer: NodeJS.Timeout | undefined;
   const gaveUp = new Promise<AppCallResult>((done) => {
     timer = setTimeout(

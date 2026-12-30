@@ -348,7 +348,9 @@ export async function runOneJob(
         reviewed,
         notShown: code.ok ? code.notShown : [],
         needed: neededInputs(candidate, read.files),
-        inputNotes: draft ? inputNotes(inputsRead(candidate, read.files), draft.inputSchema) : [],
+        inputNotes: draft
+          ? inputNotes(inputsRead(candidate, read.files), draft.inputSchema, candidate.path)
+          : [],
       });
       if (reviewed.ok && !reviewed.draft.notACustomerAction) taken.add(reviewed.draft.toolName);
       // No break on a spent budget, deliberately. draftAndValidate returns before calling the
@@ -365,6 +367,7 @@ export async function runOneJob(
     }
     const written = await writeProposals(sql, { jobId: job.id, projectSlug: job.projectSlug }, outcomes, {
       retry: !!job.retriedBy,
+      all: read.workList.candidates,
     });
     if (written.left > 0) {
       // The last one's reason: a limit that was reached is still there at the end.

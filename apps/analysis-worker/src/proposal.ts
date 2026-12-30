@@ -35,8 +35,8 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { addressesToAvoid, type NeededInput, pathParameters } from "@packages/shared";
 import type { TransactionSql } from "postgres";
-import type { NeededInput } from "@packages/shared";
 import type { Sql } from "./db.js";
 import type { CandidateDraft } from "./discovery-agent.js";
 import { UNKNOWN } from "./draft-schema.js";
@@ -93,16 +93,26 @@ export async function earlierDraft(sql: Sql | TransactionSql, jobId: string) {
   };
 }
 
+const jsonOrNull = (tx: TransactionSql, value: string[] | null) => (value ? tx.json(value) : null);
+
 export async function writeProposals(
   sql: Sql,
   args: { jobId: string; projectSlug: string },
   outcomes: CandidateOutcome[],
   /** Adds the missing tools to an analysis that has some already. Those are left as they are. */
-  opts: { retry?: boolean } = {},
+  opts: { retry?: boolean; all?: readonly Candidate[] } = {},
 ): Promise<WriteResult> {
   const accepted = outcomes.filter(
     (o): o is CandidateOutcome & { reviewed: Extract<ReviewedDraft, { ok: true }> } => o.reviewed.ok,
   );
+  /** Null when the address has nothing to fill in, or when the app's other operations were not given. */
+  const toAvoid = (c: { method: string; path: string }) =>
+    pathParameters(c.path).length > 0 && opts.all
+      ? addressesToAvoid(
+          c.path,
+          opts.all.filter((o) => o.method === c.method).map((o) => o.path),
+        )
+      : null;
   const toolWorthy = accepted.filter((o) => !o.reviewed.draft.notACustomerAction);
 
   const result: WriteResult = {
@@ -231,10 +241,12 @@ export async function writeProposals(
         const recordId = randomUUID();
         await tx`insert into capability_record (
           id, project_slug, version_id, tool_name, description, input_schema, connection_type,
-          api_method, api_path, identity_mechanism, effect, needs_confirmation, safe_to_repeat, status
+          api_method, api_path, other_addresses, identity_mechanism, effect, needs_confirmation, safe_to_repeat,
+          status
         ) values (
           ${recordId}, ${args.projectSlug}, ${versionId}, ${d.toolName}, ${d.description},
           ${tx.json(d.inputSchema as Record<string, never>)}, 'http', ${d.operation.method}, ${d.operation.path},
+          ${jsonOrNull(tx, toAvoid(d.operation))},
           ${tx.json({ type: "unset" })}, ${d.effect},
           ${cautious(d.needsConfirmation, true)}, ${cautious(d.safeToRepeat, false)}, 'proposed'
         )`;

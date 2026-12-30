@@ -170,6 +170,16 @@ export function Decide({
               </label>
             )}
           </div>
+          {r.addressInputs.length > 0 && (
+            <label className="tick">
+              <input type="checkbox" name="ownership" required defaultChecked={r.status === "approved"} />
+              <span>
+                I checked my app: it refuses when {r.addressInputs.join(" or ")} belongs to another customer,
+                or it shows the same to everyone. Gatehouse fills in what the assistant asks for and cannot
+                check whose it is.
+              </span>
+            </label>
+          )}
         </>
       )}
       <div className="pair">

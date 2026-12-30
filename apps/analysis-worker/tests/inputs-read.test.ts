@@ -256,13 +256,22 @@ describe("a tool that misses one", async () => {
     ) as Candidate;
     expect(neededInputs(post, read.files).map((n) => n.name)).toEqual(["title"]);
     const inputs = inputsRead(post, read.files);
-    const notes = inputNotes(inputs, { type: "object", properties: { title: {} } });
+    const notes = inputNotes(inputs, { type: "object", properties: { title: {} } }, "");
     expect(notes.map((n) => n.message).join()).toMatch(/also use "description"/);
-    expect(inputNotes(inputs, RECORDED["POST /tickets"]?.inputSchema)).toEqual([]);
-    expect(inputNotes({ inputs: [], unclear: { file: "a.ts", line: 3 } }, {})[0]?.message).toContain(
+    expect(inputNotes(inputs, RECORDED["POST /tickets"]?.inputSchema, "")).toEqual([]);
+    expect(inputNotes({ inputs: [], unclear: { file: "a.ts", line: 3 } }, {}, "")[0]?.message).toContain(
       "could not see",
     );
   });
+});
+
+it("12c. an input that is in the address and also read elsewhere is pointed out", () => {
+  const inputs = { inputs: [{ name: "id", need: "needed" as const, file: "a.ts", line: 3 }] };
+  const schema = { type: "object", properties: { id: {} } };
+  expect(inputNotes(inputs, schema, "/orders/{id}")).toEqual([
+    { message: expect.stringContaining("sends it only in the address"), file: "a.ts", line: 3 },
+  ]);
+  expect(inputNotes(inputs, schema, "/orders/{orderId}")).toEqual([]);
 });
 
 describe("the form the AI is shown", () => {
@@ -300,6 +309,20 @@ describe("the form the AI is shown", () => {
     expect(out).toMatchObject({ ok: false, cannotAsk: true });
     expect(prompts).toHaveLength(0);
   });
+  it.each(["userId", "customer_id", "accountId"])(
+    "14c. an address that asks who the customer is (%s) is not sent, and says why",
+    async (name) => {
+      const { model, prompts } = recordedModel([{}]);
+      const theirs = { ...candidate, path: `/users/{${name}}/tickets` };
+      const out = await draftAndValidate({ model, candidate: theirs, files, policy: "" });
+      expect(out).toMatchObject({
+        ok: false,
+        cannotAsk: true,
+        reason: expect.stringContaining(`asks who the customer is ("${name}")`),
+      });
+      expect(prompts).toHaveLength(0);
+    },
+  );
   it("15. a service that refuses its own badly formed answer counts as one that misses the form", async () => {
     const refuse = (message: string) =>
       new APICallError({ message, url: "x", requestBodyValues: {}, statusCode: 400 });

@@ -70,6 +70,11 @@ export const capabilityRecords = pgTable(
       .default("http"),
     apiMethod: text("api_method", { enum: ["GET", "POST", "PATCH", "PUT", "DELETE"] }).notNull(),
     apiPath: text("api_path").notNull(),
+    /**
+     * For an address with a part to fill in: the app's other addresses it must never become.
+     * Null: it was not worked out, so the tool cannot be used.
+     */
+    otherAddresses: jsonb("other_addresses").$type<string[]>(),
     identityMechanism: jsonb("identity_mechanism").notNull(),
     effect: text("effect").notNull(),
     needsConfirmation: boolean("needs_confirmation").notNull().default(false),

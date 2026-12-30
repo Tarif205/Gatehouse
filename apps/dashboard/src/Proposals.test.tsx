@@ -255,6 +255,7 @@ describe("deciding", () => {
     proposalId: passed.id,
     status: "proposed",
     locks: [],
+    addressInputs: [],
     tool,
     identity: null,
     decidedBy: null,
@@ -284,6 +285,16 @@ describe("deciding", () => {
     expect(html).toContain('value="approve"');
     expect(html).toContain('value="X-Platform-Identity"');
     expect(html).toContain('value="shop"');
+  });
+
+  it("asks who checks ownership only when the address has a part to fill in", () => {
+    const html = form(reviewed({ addressInputs: ["orderId"] }));
+    expect(html).toMatch(/type="checkbox"[^>]*name="ownership"|name="ownership"[^>]*type="checkbox"/);
+    expect(html).toMatch(/<input[^>]*required=""[^>]*name="ownership"|name="ownership"[^>]*required=""/);
+    expect(html).toContain("refuses when orderId belongs to another customer");
+    expect(html).not.toContain("checked=");
+    expect(form(reviewed({ addressInputs: ["orderId"], status: "approved" }))).toContain("checked=");
+    expect(form(reviewed())).not.toContain('name="ownership"');
   });
 
   it("offers only rejection when approval is locked, and says why", () => {
@@ -396,6 +407,7 @@ describe("deciding", () => {
       },
       identity: { type: "signed_token", header: "X-Id", audience: "shop", ttlSeconds: 60 },
     });
+    expect(approval(fields({ ownership: "on" }))).toMatchObject({ ownershipChecked: true });
     expect(approval(fields({ identity: "forwarded_token" })).identity).toEqual({
       type: "forwarded_token",
       header: "X-Id",

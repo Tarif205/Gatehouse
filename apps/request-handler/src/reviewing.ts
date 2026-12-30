@@ -41,6 +41,8 @@ export const decisionSchema = z.discriminatedUnion("decision", [
       safeToRepeat: z.boolean(),
     }),
     identity: identityMechanismSchema,
+    /** Asked for an address with a part to fill in: the app keeps customers to their own data. */
+    ownershipChecked: z.boolean().optional(),
   }),
   z.object({
     decision: z.literal("reject"),
@@ -63,17 +65,24 @@ const stored = (value: unknown) => {
 type Outcome<T = object> = ({ ok: true } & T) | { ok: false; reason: string };
 
 /** What the developer cannot fix by editing. Empty when approval is possible. */
-function locks(p: { apiPath: string; blocking: string[] }): string[] {
+function locks(p: { apiPath: string; otherAddresses: unknown; blocking: string[] }): string[] {
   const reasons = p.blocking.map((m) => `blocking problem: ${m}`);
-  const names = pathParameters(p.apiPath);
-  if (names.length > 0) {
-    // Truthful rather than convenient: such a tool would be approved, published, and then
-    // send every call to an address that does not exist.
+  // Without them, a value could turn this address into one the customer may not use.
+  if (pathParameters(p.apiPath).length > 0 && !Array.isArray(p.otherAddresses)) {
     reasons.push(
-      `the address ${p.apiPath} needs "${names.join('", "')}" filled in, which the tool runtime cannot do yet`,
+      `this was analyzed before Gatehouse could fill in an address such as ${p.apiPath}, so it has to be analyzed again`,
     );
   }
   return reasons;
+}
+
+/** A filled-in address is not proof of ownership, and Gatehouse cannot see whose record it is. */
+function ownershipOpen(apiPath: string, checked: unknown): string[] {
+  const names = pathParameters(apiPath);
+  if (names.length === 0 || checked === true) return [];
+  return [
+    `confirm that your app itself checks who "${names.join('", "')}" belongs to, because Gatehouse cannot`,
+  ];
 }
 
 /** What is wrong with the tool itself. Asked at approval and again when the version goes live. */
@@ -104,7 +113,9 @@ export async function whyNotServable(
   versionId: string,
 ): Promise<string[]> {
   const tools = await sql`
-    select r.tool_name, r.api_path, r.input_schema, r.identity_mechanism, p.needed_inputs,
+    select r.tool_name, r.api_path, r.other_addresses, r.input_schema, r.identity_mechanism, p.needed_inputs,
+      (select d.approved_tool->'ownershipChecked' from review_decision d where d.proposal_id = p.id
+        order by d.created_at desc limit 1) as ownership_checked,
       coalesce(array_agg(f.message) filter (where f.level = 'blocking'), '{}') as blocking
     from capability_record r
       left join proposal p on p.capability_record_id = r.id
@@ -114,7 +125,8 @@ export async function whyNotServable(
   if (tools.length === 0) return ["no tool in this version is approved"];
   return tools.flatMap((t) =>
     [
-      ...locks({ apiPath: t.api_path, blocking: t.blocking }),
+      ...locks({ apiPath: t.api_path, otherAddresses: t.other_addresses, blocking: t.blocking }),
+      ...ownershipOpen(t.api_path, t.ownership_checked),
       ...toolProblems({
         apiPath: t.api_path,
         inputSchema: stored(t.input_schema),
@@ -133,7 +145,7 @@ export async function decide(
 ): Promise<Outcome<{ versionId: string }>> {
   return await sql.begin(async (tx): Promise<Outcome<{ versionId: string }>> => {
     const [p] = await tx`
-      select p.api_path, p.needed_inputs, r.id as record_id, r.version_id
+      select p.api_path, p.needed_inputs, r.id as record_id, r.version_id, r.other_addresses
       from proposal p left join capability_record r on r.id = p.capability_record_id
       where p.id = ${proposalId} and p.project_slug = ${projectSlug}`;
     if (!p) return { ok: false, reason: "no such proposal for this app" };
@@ -150,7 +162,12 @@ export async function decide(
       const blocking = await tx`
         select message from finding where proposal_id = ${proposalId} and level = 'blocking'`;
       const problems = [
-        ...locks({ apiPath: p.api_path, blocking: blocking.map((f) => f.message) }),
+        ...locks({
+          apiPath: p.api_path,
+          otherAddresses: p.other_addresses,
+          blocking: blocking.map((f) => f.message),
+        }),
+        ...ownershipOpen(p.api_path, d.ownershipChecked),
         ...toolProblems({
           apiPath: p.api_path,
           inputSchema: d.tool.inputSchema,
@@ -182,7 +199,15 @@ export async function decide(
       insert into review_decision (id, proposal_id, decision, decided_by, reason, approved_tool)
       values (${randomUUID()}, ${proposalId}, ${d.decision}, ${d.decidedBy},
         ${d.decision === "reject" ? (d.reason ?? null) : null},
-        ${d.decision === "approve" ? tx.json({ ...d.tool, identity: d.identity } as never) : null})`;
+        ${
+          d.decision === "approve"
+            ? tx.json({
+                ...d.tool,
+                identity: d.identity,
+                ...(pathParameters(p.api_path).length > 0 && { ownershipChecked: d.ownershipChecked }),
+              } as never)
+            : null
+        })`;
     return { ok: true, versionId: p.version_id };
   });
 }
@@ -192,6 +217,8 @@ export type ReviewedTool = {
   status: "proposed" | "approved" | "rejected";
   /** Why approval is locked, whatever the developer edits. */
   locks: string[];
+  /** The parts of its address that are filled in for each call. */
+  addressInputs: string[];
   tool: Extract<Decision, { decision: "approve" }>["tool"];
   /** Null until a developer chooses. */
   identity: IdentityMechanism | null;
@@ -237,7 +264,8 @@ export async function readReview(sql: Sql, projectSlug: string, number: number):
     tools: rows.map((r) => ({
       proposalId: r.proposal_id,
       status: r.status,
-      locks: locks({ apiPath: r.api_path, blocking: r.blocking }),
+      locks: locks({ apiPath: r.api_path, otherAddresses: r.other_addresses, blocking: r.blocking }),
+      addressInputs: pathParameters(r.api_path),
       tool: {
         toolName: r.tool_name,
         description: r.description,

@@ -8,6 +8,8 @@ export type ReviewedTool = {
   status: string;
   /** Why approval is locked, whatever is edited. */
   locks: string[];
+  /** The parts of its address that are filled in for each call. */
+  addressInputs: string[];
   tool: {
     toolName: string;
     description: string;
@@ -62,5 +64,6 @@ export function approval(form: FormData) {
       safeToRepeat: yesNo("repeat", "Safe to do twice?"),
     },
     identity,
+    ...(form.get("ownership") !== null && { ownershipChecked: true }),
   };
 }
