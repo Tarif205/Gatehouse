@@ -26,6 +26,8 @@ export const publishTickedSchema = z.strictObject({
   comparedWith: z.string().nullable(),
   /** The changed tools whose customers the developer knows will lose them. */
   confirmedChanges: z.array(z.string()).max(500),
+  /** Every tool that is live now and not in this version, as the developer read it. Customers lose these. */
+  takenAway: z.array(z.string()).max(500),
 });
 
 type Result = { ok: true; version: number } | { ok: false; reason: string };
@@ -49,7 +51,7 @@ async function all(
   tx: TransactionSql<{ utc: Date }>,
   projectSlug: string,
   number: number,
-  { publishedBy, ticked, comparedWith, confirmedChanges }: z.infer<typeof publishTickedSchema>,
+  { publishedBy, ticked, comparedWith, confirmedChanges, takenAway }: z.infer<typeof publishTickedSchema>,
 ): Promise<Result> {
   const must = <T extends { ok: true }>(r: T | { ok: false; reason: string }): T => {
     if (!r.ok) throw new Refused(r.reason);
@@ -85,6 +87,14 @@ async function all(
       throw new Refused(`${name}: open it first. ${decision.error.issues.map((i) => i.message).join("; ")}`);
     }
     must(await decideIn(tx, projectSlug, proposalId, decision.data));
+  }
+  const going = new Set(ticked.map((t) => t.tool.toolName));
+  const lost = (review.live?.toolNames ?? []).filter((name) => !going.has(name));
+  const unread = lost.filter((name) => !takenAway.includes(name));
+  if (unread.length > 0 || takenAway.length !== lost.length) {
+    throw new Refused(
+      `publishing takes away ${lost.join(", ") || "nothing"}, and that is not what you confirmed. Load the page again`,
+    );
   }
   // Approved before, and not ticked now. Left as it is, it would go live too.
   for (const t of review.tools.filter((t) => t.status === "approved" && !wanted.has(t.proposalId))) {

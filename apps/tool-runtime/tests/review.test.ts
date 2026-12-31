@@ -16,6 +16,7 @@
  *   - publishing needs a comparison with the version that is live now, for the tools it holds now
  *   - the one Publish button publishes exactly the ticked tools, as they were on the screen, or
  *     changes nothing at all
+ *   - a live tool is called gone only when the code was read in full and has no such route
  *   - a sign-in route, and a tool from before the inputs were checked, are refused everywhere
  */
 import type { ChildProcess } from "node:child_process";
@@ -455,6 +456,7 @@ describe("the one Publish button", () => {
       ticked,
       comparedWith: review.live?.id ?? null,
       confirmedChanges: names.filter((n) => named(n).comparison === "changed"),
+      takenAway: (review.live?.toolNames ?? []).filter((n) => !names.includes(n)),
       ...over,
     };
     const res = await fetch(`${API}/analyses/${number}/publish`, {
@@ -567,6 +569,31 @@ describe("the one Publish button", () => {
     expect(await visible(alice)).toEqual(["check_my_access"]);
   });
 
+  it("28b. what customers lose has to be read first, no more and no less", async () => {
+    const seen = ["close_my_ticket", "create_ticket"];
+    for (const takenAway of [[], ["create_ticket"], [...seen, "list_my_tickets"], ["create_ticket", "x"]]) {
+      await refused(["list_my_tickets"], "takes away close_my_ticket, create_ticket", { takenAway });
+    }
+    expect((await button(["list_my_tickets"], { takenAway: undefined })).status).toBe(422);
+    expect((await button(["list_my_tickets"], { takenAway: seen })).status).toBe(200);
+  });
+
+  it("28c. analyzed again, the same tool is not changed and keeps its customers", async () => {
+    expect((await button(["create_ticket", "list_my_tickets"])).status).toBe(200);
+    const set = { customerId: "alice", toolName: "create_ticket", allowed: true, changedBy: "sara" };
+    await sara.set("helpdesk", set);
+    const liveNumber = review.version?.number;
+    await analyse({ "GET /tickets": { effect: "Shows the tickets of this customer." } });
+    expect(review.live).toMatchObject({ number: liveNumber, sameCode: true });
+    expect(named("create_ticket")).toMatchObject({ comparison: "unchanged", differences: [] });
+    expect(named("list_my_tickets").comparison).toBe("changed");
+    expect(named("list_my_tickets").differences).toMatchObject([
+      { what: "What it does", after: "Shows the tickets of this customer." },
+    ]);
+    expect((await button(["create_ticket"])).status).toBe(200);
+    expect(await visible(alice)).toEqual(["create_ticket"]);
+  });
+
   it("29. nothing is decided while identity is not chosen, and nothing is published twice", async () => {
     await rt.sql`update project set identity_mechanism = null where slug = 'helpdesk'`;
     await refused(["list_my_tickets"], "choose first how your app learns who the customer is");
@@ -638,6 +665,115 @@ describe("the one Publish button", () => {
     await rt.sql`update proposal set input_schema = ${rtJson(drafted)}::jsonb where id = ${named("create_ticket").proposalId}`;
     await reload();
     await everyWay("create_ticket", "A password would pass through the AI");
+  });
+});
+
+describe("what became of the live tools", () => {
+  const job = () => rt.sql`select id from job where project_slug = 'helpdesk' and number = ${number}`;
+  const fates = async () => {
+    await reload();
+    return Object.fromEntries((review.live?.tools ?? []).map((t) => [t.toolName, t.fate]));
+  };
+  /** The route is no longer in the code: not in the list, and never sent to the AI. */
+  const takeOut = async (path: string, alsoFromList = true) => {
+    const [j] = await job();
+    await rt.sql`delete from proposal where job_id = ${j?.id} and api_path = ${path}`;
+    if (!alsoFromList) return;
+    await rt.sql`update source_index set work_list = (select coalesce(jsonb_agg(c), '[]') from
+      jsonb_array_elements(work_list) c where c->>'path' <> ${path}) where job_id = ${j?.id}`;
+  };
+
+  it("37. all are found again, and one on the same route under another name is said to be that", async () => {
+    await analyse({ "POST /tickets/close": { toolName: "end_ticket" } });
+    expect(await fates()).toEqual({
+      close_my_ticket: { kind: "proposed", as: "end_ticket" },
+      create_ticket: { kind: "proposed", as: "create_ticket" },
+      list_my_tickets: { kind: "proposed", as: "list_my_tickets" },
+    });
+    expect(named("end_ticket")).toMatchObject({ comparison: "new", insteadOf: "close_my_ticket" });
+    expect(named("end_ticket").differences[0]).toMatchObject({ what: "Name", before: "close_my_ticket" });
+    expect(named("get_ticket")).toMatchObject({ comparison: "new", insteadOf: null, differences: [] });
+    expect(named("create_ticket").insteadOf).toBeNull();
+    expect(review.live?.sameCode).toBe(false); // the live version was written by hand
+  });
+
+  it("38. one that an unfinished analysis missed is never called gone", async () => {
+    await rt.sql`update job set status = 'incomplete' where number = ${number} and project_slug = 'helpdesk'`;
+    await takeOut("/tickets/close", false);
+    expect((await fates()).close_my_ticket).toEqual({ kind: "not_done" });
+    // The one that was asked for and got no answer: its row is there, without a tool.
+    await rt.sql`update proposal set outcome = 'undrafted', can_retry = true, capability_record_id = null
+      where project_slug = 'helpdesk' and api_path = '/tickets' and api_method = 'POST'`;
+    expect((await fates()).create_ticket).toEqual({ kind: "not_done" });
+  });
+
+  it("39. it is gone when the code was read and has no such route, and at any doubt it is not", async () => {
+    await takeOut("/tickets/close");
+    const closed = async () => (await fates()).close_my_ticket;
+    expect(await closed()).toEqual({ kind: "gone" });
+    const [j] = await job();
+    const id = j?.id;
+    const doubt = async (change: Promise<unknown>, why: string, back: () => Promise<unknown>) => {
+      await change;
+      expect(await closed(), why).toEqual({ kind: "unsure", why: expect.stringContaining(why) });
+      await back();
+      expect(await closed(), `${why}, put back`).toEqual({ kind: "gone" });
+    };
+    const index = (column: string, value: object) =>
+      rt.sql`update source_index set ${rt.sql(column)} = ${rtJson(value)}::jsonb where job_id = ${id}`;
+    const status = (to: string) => rt.sql`update job set status = ${to} where id = ${id}`;
+    await doubt(index("route_notes", [{ file: "a.ts", line: 1, message: "?" }]), "could not be read", () =>
+      index("route_notes", []),
+    );
+    await doubt(index("excluded_files", [{ path: "a.ts", reason: "?" }]), "could not be read", () =>
+      index("excluded_files", []),
+    );
+    await doubt(status("failed"), "did not finish", () => status("ready_for_review"));
+    // The routes are listed before the AI is asked, so an unfinished analysis knows them all.
+    await status("incomplete");
+    expect(await closed()).toEqual({ kind: "gone" });
+    const published = (at: string) =>
+      rt.sql`update version set published_at = now() + ${at}::interval where id = 'ver_helpdesk_1'`;
+    await doubt(published("1 hour"), "older than the live version", () => published("-1 hour"));
+    await rt.sql`delete from source_index where job_id = ${id}`;
+    expect(await closed()).toEqual({ kind: "unsure", why: expect.stringContaining("no list") });
+  });
+
+  it("40. beside an analysis, it also matters which is newer, where the code came from, and openapi.json", async () => {
+    for (const t of ["create_ticket", "list_my_tickets"]) await approve(t);
+    expect((await goLive()).status).toBe(200);
+    const before = number;
+    await analyse();
+    await takeOut("/tickets");
+    const created = async () => (await fates()).create_ticket;
+    expect(await created()).toEqual({ kind: "gone" });
+    expect(review.live?.sameCode).toBe(true);
+    const [j] = await job();
+    const unsure = async (why: string) =>
+      expect(await created(), why).toEqual({ kind: "unsure", why: expect.stringContaining(why) });
+
+    for (const [column, was] of [
+      ["source_subpath", null],
+      ["source_repo", null],
+      ["source_ref", "HEAD"],
+    ] as const) {
+      await rt.sql`update job set ${rt.sql(column)} = 'elsewhere' where id = ${j?.id}`;
+      await unsure("another folder, branch or repository");
+      if (column !== "source_ref") expect(review.live?.sameCode).toBe(false);
+      await rt.sql`update job set ${rt.sql(column)} = ${was} where id = ${j?.id}`;
+    }
+    const kept = (await rt.sql`select openapi_operations as o from source_index where job_id = ${j?.id}`)[0]
+      ?.o;
+    expect(kept.length).toBeGreaterThan(0);
+    await rt.sql`update source_index set openapi_operations = '[]' where job_id = ${j?.id}`;
+    await unsure("no openapi.json");
+    await rt.sql`update source_index set openapi_operations = ${rtJson(kept)}::jsonb where job_id = ${j?.id}`;
+    await rt.sql`update job set commit_sha = 'another' where id = ${j?.id}`;
+    expect(await created()).toEqual({ kind: "gone" });
+    expect(review.live?.sameCode).toBe(false);
+    // The live version's own analysis was made after this one.
+    await rt.sql`update job set number = ${number + 100} where project_slug = 'helpdesk' and number = ${before}`;
+    await unsure("older than the live version");
   });
 });
 

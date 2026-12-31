@@ -242,6 +242,11 @@ first. The developer ticks the tools to include and clicks **Publish**. A last w
 replaces, and what stops. After that the page shows the link for AI assistants with a **Copy** button. Nobody can use a new
 tool until access is given.
 
+After another analysis, **Compared with version N, which is live now** shows what is different: changed tools with the old
+and the new text, new ones, unchanged ones, and what became of a live tool that is not proposed again. "Removed from your
+code" is only said when the code was read in full. If the analysis is unfinished or something could not be read, it says so.
+Publishing asks for a tick when customers lose a tool.
+
 - **Risk** is Low (only reads), Medium (adds or changes) or High (deletes, ends or pays). A fixed rule decides from the
   address, not the AI.
 - **Answer first** means that a box cannot be ticked yet, because the code left a question for the developer.

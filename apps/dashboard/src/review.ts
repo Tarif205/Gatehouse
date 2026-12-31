@@ -16,6 +16,10 @@ export type ReviewedTool = {
   risk: { level: "low" | "medium" | "high"; why: string };
   /** Beside the version that is live now. */
   comparison: "new" | "changed" | "unchanged";
+  /** The live tool on the same route under another name. For its customers this is a new tool. */
+  insteadOf: string | null;
+  /** From the live tool to this one. */
+  differences: { what: string; before: string; after: string }[];
   /** The parts of its address that are filled in for each call. */
   addressInputs: string[];
   /** The one of those that says who the customer is. Only the customer's pass can fill it in. */
@@ -32,12 +36,26 @@ export type ReviewedTool = {
   decidedAt: string | null;
   reason: string | null;
 };
+/** What an analysis knows about a tool that is live now (changes.ts in the request handler). */
+export type Fate =
+  | { kind: "proposed"; as: string }
+  | { kind: "not_done" }
+  | { kind: "no_tool"; why: string }
+  | { kind: "gone" }
+  | { kind: "unsure"; why: string };
 export type Review = {
   version: { id: string; number: number; status: string } | null;
   /** Whether somebody chose how the app learns who the customer is. Nothing is published before. */
   identityChosen: boolean;
   /** What publishing replaces. Null when nothing is live. */
-  live: { id: string; number: number; toolNames: string[] } | null;
+  live: {
+    id: string;
+    number: number;
+    toolNames: string[];
+    tools: { toolName: string; fate: Fate }[];
+    /** Analyzed from the same code as the live version. */
+    sameCode: boolean;
+  } | null;
   tools: ReviewedTool[];
 };
 /** The one Publish button. Each tool goes along as it was on the screen, so nothing else can go live. */
@@ -46,6 +64,7 @@ export type PublishBody = {
   ticked: { proposalId: string; tool: ReviewedTool["tool"] }[];
   comparedWith: string | null;
   confirmedChanges: string[];
+  takenAway: string[];
 };
 
 export type DecisionBody = { decision: string; decidedBy: string; [field: string]: unknown };

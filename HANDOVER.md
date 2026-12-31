@@ -2100,3 +2100,42 @@ access sees the message with the contact, and Activity lists it. Desktop and pho
 - Only denials survive a rollback. A tool that was set back to "Nobody yet" gets the older version's choice again.
 
 **Next:** slice 14, changes after a re-analysis, when the owner says so.
+
+---
+
+## 42. Slice 14: what changed after another analysis, 31 Dec 2026
+
+Slice 13 is merged (pull request 13). The owner checked steps 1 to 5 in the browser and skipped the last two, which tests
+cover. Slice 14 is on `feature/changes-after-analysis`.
+
+**Decided by the owner:** "Connect GitHub" stays after slice 17, together with developer sign-in, and the GitHub App stays on
+"Only on this account" until then. Checklists for the owner have at most 3 steps, only for what tests cannot prove.
+
+**Built:**
+- **"Compared with version N, which is live now"** on Proposed tools (`Changes.tsx`, `changes.ts`): changed tools with the old
+  and the new text of each part, new ones, unchanged ones, and every live tool that is not proposed again.
+- **A live tool is only called "Removed from your code" when the analysis can know that:** its route is not in the list that
+  ordinary code made, and there is no doubt. It is in doubt when the analysis did not finish reading, is older than the live
+  version, read another folder, branch or repository, could not read some route or file, or found no `openapi.json` where the
+  live version had one. Then the page says "Not found, but it may still be there" with the reason.
+- A route that is there and has no tool yet is "Still in your code. This analysis has not finished it", or the reason why no
+  tool came of it.
+- **A renamed tool is recognised by its route** ("close_ticket was close_my_ticket"). It still counts as new, so nobody has
+  access. That rule did not change.
+- When the code is the same commit as the live version's, the page says that only the words differ.
+- **Publishing lists what customers lose, with the reason, and needs a tick.** The request carries that list
+  (`takenAway`), and the server refuses when it is not exactly what would go away.
+
+**Verified:** 1189 tests pass (480 runtime, 600 worker, 109 dashboard), typecheck clean. 43 rules broken on purpose: 2 were
+missed at first, the tests were made sharper, and all are caught now. In a real browser on a copy of the local database,
+with an older analysis changed by hand to have one missed and one removed route: each was in the right place, and a version
+was published through the window with the new tick. Desktop and phone, no errors. No analysis was run on the AI.
+
+**Known limits:**
+- **The AI words the same tool differently each time.** A new effect text or name counts as a change, so its customers lose
+  access when it is published, also when the code is the same. The developer can type the live text back in the form.
+- Publishing an unfinished analysis takes the missed tools away, after the tick. They are not carried over. Retry first.
+- A route that moved to another address under another name shows as one removed and one new.
+- An analysis that finds no route at all ends before this page, so it does not list what is gone.
+
+**Next:** slice 15, Fastify, when the owner says so.

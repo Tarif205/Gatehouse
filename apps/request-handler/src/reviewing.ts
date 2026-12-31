@@ -25,6 +25,15 @@ import {
 } from "@packages/shared";
 import type { TransactionSql } from "postgres";
 import { z } from "zod";
+import {
+  counterpart,
+  type Difference,
+  differences,
+  type Fate,
+  fateOf,
+  readReading,
+  type Side,
+} from "./changes.js";
 import { accessRelevantChange, type ComparedTool } from "./comparing.js";
 import type { Sql } from "./db.js";
 
@@ -283,6 +292,10 @@ export type ReviewedTool = {
   risk: Risk;
   /** Beside the version that is live now. Only an unchanged tool keeps its customers. */
   comparison: Comparison;
+  /** The live tool on the same route when that has another name. For its customers this is a new tool. */
+  insteadOf: string | null;
+  /** What is different from that live tool, for a person to read. Empty for a tool that is really new. */
+  differences: Difference[];
   /** The parts of its address that are filled in for each call. */
   addressInputs: string[];
   /** The one of those that says who the customer is, so that only the pass can fill it in. */
@@ -297,7 +310,15 @@ export type Review = {
   /** Whether somebody chose how the app learns who the customer is. Nothing is published before. */
   identityChosen: boolean;
   /** What publishing replaces. Null when nothing is live. */
-  live: { id: string; number: number; toolNames: string[] } | null;
+  live: {
+    id: string;
+    number: number;
+    toolNames: string[];
+    /** Each live tool, and what this analysis knows about it (changes.ts). */
+    tools: { toolName: string; fate: Fate }[];
+    /** The same code as the live version was made from, so what differs is how it was put into words. */
+    sameCode: boolean;
+  } | null;
   tools: ReviewedTool[];
 };
 type Comparison = "new" | "changed" | "unchanged";
@@ -353,6 +374,27 @@ export async function readReview(
       ? "changed"
       : "unchanged";
   };
+  const side = (r: Row): Side => ({
+    toolName: r.tool_name,
+    method: r.api_method,
+    path: r.api_path,
+    description: r.description,
+    effect: r.effect,
+    inputSchema: stored(r.input_schema),
+    needsConfirmation: r.needs_confirmation,
+    safeToRepeat: r.safe_to_repeat,
+  });
+  const liveSides = live.filter((t) => t.tool_name).map(side);
+  const proposed = rows.map(side);
+  const reading = live[0] && (await readReading(sql, job.id, live[0].version_id));
+  const beside = (r: Row) => {
+    const now = side(r);
+    const before = counterpart(now, liveSides, proposed);
+    return {
+      insteadOf: before && before.toolName !== now.toolName ? before.toolName : null,
+      differences: before ? differences(before, now) : [],
+    };
+  };
   const first = rows[0];
   return {
     version: first
@@ -363,7 +405,14 @@ export async function readReview(
       ? {
           id: live[0].version_id,
           number: live[0].number,
-          toolNames: live.flatMap((t) => (t.tool_name ? [t.tool_name] : [])),
+          toolNames: liveSides.map((t) => t.toolName),
+          tools: liveSides.map((t) => ({
+            toolName: t.toolName,
+            fate: reading
+              ? fateOf(t, proposed, reading)
+              : { kind: "unsure" as const, why: "nothing was read" },
+          })),
+          sameCode: reading?.sameCode ?? false,
         }
       : null,
     tools: rows.map((r) => ({
@@ -378,6 +427,7 @@ export async function readReview(
         safeToRepeat: r.safe_to_repeat,
       }),
       comparison: compare(r),
+      ...beside(r),
       addressInputs: pathParameters(r.api_path),
       customerInAddress: customerInAddress(r.api_path).name,
       tool: {

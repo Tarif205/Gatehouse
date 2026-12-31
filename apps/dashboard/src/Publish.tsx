@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { isRenamed, whatBecame } from "./Changes";
 import { ChooseFirst } from "./Identity";
 import { McpLink } from "./LiveTools";
 import type { PublishBody, Review, ReviewedTool } from "./review";
@@ -131,8 +132,10 @@ export function ConfirmPublish({
 }) {
   const changed = ticked.filter((t) => t.comparison === "changed");
   const leftOut = review.tools.filter((t) => t.status === "approved" && !ticked.includes(t));
-  const live = review.live?.toolNames ?? [];
-  const stops = live.filter((name) => !ticked.some((t) => t.tool.toolName === name));
+  const stops = (review.live?.tools ?? []).filter((l) => !ticked.some((t) => t.tool.toolName === l.toolName));
+  /** Under its own name it is on the page, so it is simply not ticked. */
+  const why = ({ toolName, fate }: (typeof stops)[number]) =>
+    fate.kind === "proposed" && fate.as === toolName ? "You did not tick it." : whatBecame(fate);
   const send = useMutation({
     mutationFn: async (form: FormData) => {
       const publishedBy = String(form.get("actor") ?? "").trim();
@@ -142,6 +145,7 @@ export function ConfirmPublish({
         ticked: ticked.map(({ proposalId, tool }) => ({ proposalId, tool })),
         comparedWith: review.live?.id ?? null,
         confirmedChanges: changed.map((t) => t.tool.toolName).filter((name) => form.has(`changed:${name}`)),
+        takenAway: form.has("takenAway") ? stops.map((t) => t.toolName) : [],
       });
     },
   });
@@ -168,7 +172,9 @@ export function ConfirmPublish({
               {t.tool.needsConfirmation ? "The customer is asked first." : "The customer is not asked first."}{" "}
               Inputs: {inputs.join(", ") || "none"}.
             </p>
-            <p>{COMPARED[t.comparison]}</p>
+            <p>
+              {isRenamed(t) ? `Takes the place of ${t.insteadOf}. ${COMPARED.new}` : COMPARED[t.comparison]}
+            </p>
             {t.risk.level === "high" && !t.tool.needsConfirmation && (
               <p className="warning">High risk, and it runs without asking the customer. Is that right?</p>
             )}
@@ -179,7 +185,23 @@ export function ConfirmPublish({
         <p className="warning">Approved, but not ticked, so left out: {names(leftOut)}.</p>
       )}
       {stops.length > 0 && (
-        <p className="warning">Live now, but not ticked. Publishing takes them away: {stops.join(", ")}.</p>
+        <div className="warning">
+          <b>Live now, and not in this version. Publishing takes them away from every customer:</b>
+          {stops.map((t) => (
+            <p key={t.toolName}>
+              <code>{t.toolName}</code> {why(t)}
+            </p>
+          ))}
+          {stops.some((t) => t.fate.kind === "not_done") && (
+            <p>To keep what is not finished, cancel, and finish the analysis with Retry first.</p>
+          )}
+        </div>
+      )}
+      {stops.length > 0 && (
+        <label className="tick">
+          <input type="checkbox" name="takenAway" required />
+          <span>I know that nobody can use {stops.map((t) => t.toolName).join(", ")} after this.</span>
+        </label>
       )}
       {changed.map((t) => (
         <label className="tick" key={t.proposalId}>

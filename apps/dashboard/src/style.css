@@ -1563,3 +1563,29 @@ dialog.wide {
     padding: 0;
   }
 }
+.changes .names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.changes summary {
+  cursor: pointer;
+  padding: 5px 0;
+}
+.differences {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.differences dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.differences del {
+  opacity: 0.65;
+}
+.differences ins {
+  display: block;
+  color: var(--accent);
+  text-decoration: none;
+}
