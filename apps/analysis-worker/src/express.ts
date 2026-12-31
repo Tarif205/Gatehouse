@@ -89,6 +89,7 @@ class Reader extends Values {
   private readonly routers = new Map<ts.Node, Router>();
   /** Parameters that are given a router, as `app` is in `register(app)`. */
   private readonly given = new Set<ts.Node>();
+  private walks = 0;
 
   read(): ExpressApp {
     // A function that is given the app may give it to another, so go round until nothing is new.
@@ -99,6 +100,7 @@ class Reader extends Values {
         n.forEachChild(visit); // the inner part of a chain comes first, as it runs first
         if (ts.isCallExpression(n)) calls.push({ file, call: n });
         if (ts.isNewExpression(n)) made.push({ file, call: n });
+        this.findAdded(n, file);
       };
       visit(file.sf);
     }
@@ -213,9 +215,11 @@ class Reader extends Values {
       }
       if (this.given.has(p) && r.events.some((e) => e.step.call === call && e.children.includes(p))) continue;
       this.given.add(p);
+      const step = this.stepOn(r.node, { file, call, args: [] });
+      this.lead(p, step);
       r.events.push({
         kind: "use",
-        step: { file, call, args: [] },
+        step,
         methods: [],
         at: [""],
         raw: "",
@@ -253,7 +257,7 @@ class Reader extends Values {
     }
     if (name === "route") return; // its .get() and .post() come by themselves
     const args = [...call.arguments];
-    const step = { file, call, args };
+    const step = this.stepOn(r.node, { file, call, args });
     const from = chain ? chain.arguments[0] : args[0];
     const raw = from?.getText(file.sf) ?? "";
     if (name === "param") {
@@ -311,7 +315,7 @@ class Reader extends Values {
     if (children.length > 0 && at.includes(undefined)) this.note(file, call, UNREADABLE);
     r.events.push({
       kind: "use",
-      step: { file, call, args: handlers },
+      step: this.stepOn(r.node, { file, call, args: handlers }),
       methods: [],
       at,
       raw: hasAddress ? first.getText(file.sf) : "",
@@ -355,6 +359,10 @@ class Reader extends Values {
   ) {
     reached.add(r.node);
     if (above.some((a) => a.router === r)) return; // a router that uses itself
+    if (++this.walks > MOST_WALKS) {
+      if (this.walks === MOST_WALKS + 1) this.note(r.file, r.node, TOO_MANY);
+      return;
+    }
     if (isMixed(r)) {
       this.note(r.file, r.node, MIXED);
       return this.reachAll(r, reached, true);
@@ -439,6 +447,10 @@ function isMixed({ isApp, maker, made, events }: Router): boolean {
   return !isApp && made.size > 1 && events.some((e) => !isInside(e.step.call));
 }
 const MIXED = "Several routers are made here and we could not tell them apart, so their routes are missing.";
+/** Each way from the app to a router is one walk. Ten functions that all call each other have a million. */
+const MOST_WALKS = 10_000;
+const TOO_MANY =
+  "This app is put together in more ways than we can follow, so routes and checks may be missing.";
 const UNREADABLE =
   "This address is a pattern, or is worked out while the program runs, so the routes here are missing.";
 

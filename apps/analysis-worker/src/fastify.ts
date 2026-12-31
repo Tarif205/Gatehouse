@@ -31,6 +31,7 @@ import {
   type AppRoute,
   assigned,
   calledMember,
+  contains,
   givenByName,
   type Handed,
   IS_CODE,
@@ -168,6 +169,7 @@ class Reader extends Shapes {
         n.forEachChild(visit); // the inner part of a chain comes first, as it runs first
         if (ts.isCallExpression(n)) calls.push({ file, call: n });
         if (ts.isNewExpression(n)) made.push({ file, call: n });
+        this.findAdded(n, file);
       };
       visit(file.sf);
     }
@@ -534,7 +536,7 @@ class Reader extends Shapes {
 
   /** Puts a loaded folder in the app: one wall around the files that share hooks. */
   private useFolder(file: Parsed, call: ts.CallExpression, app: Instance, list: Loaded[]) {
-    const step: Step = { file, call, args: [] };
+    const step = this.stepOn(app.node, { file, call, args: [] });
     const shared = new Map<string, Instance>();
     for (const l of list) {
       if (l.hook) app.hooks.push(l.hook);
@@ -546,13 +548,18 @@ class Reader extends Shapes {
           app.children.push({ node: into.node, step, prefix: "", isSame: false });
           for (const h of l.hooks) {
             const node = h.fn.parameters[0];
-            if (node) into.children.push({ node, step, prefix: "", isSame: true });
+            if (!node) continue;
+            this.lead(node, step);
+            into.children.push({ node, step, prefix: "", isSame: true });
           }
         }
       }
       const node = l.plugin?.fn.parameters[0];
       const isSame = l.plugin?.isSame ?? false;
-      if (node) into.children.push({ node, step, prefix: l.prefix(), isSame });
+      if (node) {
+        this.lead(node, step);
+        into.children.push({ node, step, prefix: l.prefix(), isSame });
+      }
       if (l.route) {
         const holder = this.madeUp(l.route.file, false);
         this.addObject(holder, l.route, [], step);
@@ -573,7 +580,9 @@ class Reader extends Shapes {
       }
       if (this.given.has(p) && app.children.some((c) => c.step?.call === call && c.node === p)) continue;
       this.given.add(p);
-      app.children.push({ node: p, step: { file, call, args: [] }, prefix: "", isSame: true });
+      const step = this.stepOn(app.node, { file, call, args: [] });
+      this.lead(p, step);
+      app.children.push({ node: p, step, prefix: "", isSame: true });
     }
   }
 
@@ -598,19 +607,19 @@ class Reader extends Shapes {
     if (!first) return;
     if (name === "register") return this.register(file, call, app);
     if (name === "route") return this.routeObject(file, call, app, first);
+    const step = this.stepOn(app.node, { file, call, args: name === "use" ? args : args.slice(1) });
     if (name === "addHook") {
       const which = this.text(first, file);
-      if (which && NOT_BEFORE.has(which)) return;
-      app.hooks.push({ step: { file, call, args: args.slice(1) } });
+      if (!which || !NOT_BEFORE.has(which)) app.hooks.push({ step });
       return;
     }
     if (name === "use") {
-      app.hooks.push({ step: { file, call, args } });
+      app.hooks.push({ step });
       return;
     }
     if (/^decorate(Request|Reply)?$/.test(name)) {
       const key = this.text(first, file);
-      if (key) this.decorators.push({ name: key, step: { file, call, args: args.slice(1) } });
+      if (key) this.decorators.push({ name: key, step });
       else {
         this.note(
           file,
@@ -633,7 +642,7 @@ class Reader extends Shapes {
           ? args[1]
           : undefined;
     app.routes.push({
-      steps: [{ file, call, args: args.slice(1) }],
+      steps: [step],
       methods: [name.toUpperCase()],
       url: this.text(first, file),
       raw: first.getText(file.sf),
@@ -669,11 +678,11 @@ class Reader extends Shapes {
   private register(file: Parsed, call: ts.CallExpression, app: Instance) {
     const [first, options] = call.arguments;
     if (!first) return;
-    const args = [...call.arguments];
+    const whole = this.stepOn(app.node, { file, call, args: [...call.arguments] });
     const unread = (message: string) => {
       this.note(file, call, message);
       const name = first.getText(file.sf).slice(0, 60);
-      app.hooks.push({ step: { file, call, args }, missing: { name, why: MAY_CHECK, file, at: first } });
+      app.hooks.push({ step: whole, missing: { name, why: MAY_CHECK, file, at: first } });
     };
     if (this.isAutoload(first, file)) {
       const list = this.load(file, call);
@@ -693,14 +702,15 @@ class Reader extends Shapes {
         unread("We could not follow what is registered here. If it has routes, they are missing.");
       } else if (FINDS_ROUTES.test(from)) {
         unread("This package looks for routes by itself, so those are missing.");
-      } else if (mayCheck(from)) app.hooks.push({ step: { file, call, args } });
+      } else if (mayCheck(from)) app.hooks.push({ step: whole });
       return;
     }
     const node = p.fn.parameters[0];
     if (!node) return;
     const inline = contains(call, p.fn) ? p.fn.body : undefined;
     // Its options come along when the plugin uses them.
-    const step: Step = { file, call, args: [], ...(inline && { leaveOut: [inline] }) };
+    const step: Step = { ...whole, args: [], ...(inline && { leaveOut: [inline] }) };
+    this.lead(node, step);
     this.hand(p.fn, step, node);
     const prefix = !options ? "" : this.prefix(options, file);
     app.children.push({ node, step, prefix, isSame: p.isSame });
@@ -757,7 +767,7 @@ class Reader extends Shapes {
       this.note(file, call, "We could not read what this route is, so it is missing.");
       return;
     }
-    this.addObject(app, v, [first], { file, call, args: [] });
+    this.addObject(app, v, [first], this.stepOn(app.node, { file, call, args: [] }));
   }
   /** `{ method: "GET", url: "/x", handler }`. `use` is the call that makes a route of it. */
   private addObject(app: Instance, v: Found, args: ts.Expression[], use: Step) {
@@ -968,9 +978,6 @@ const REQUEST = /^_?req(uest)?$|^FastifyRequest\b/i;
 const REQUEST_OR_REPLY = /^_?(req(uest)?|rep(ly)?|res)$|^Fastify(Request|Reply)\b/i;
 const isOne = (p: ts.ParameterDeclaration, of: RegExp) =>
   of.test(p.name.getText()) || of.test(p.type?.getText() ?? "");
-
-const contains = (outer: ts.Node, inner: ts.Node) =>
-  outer.getSourceFile() === inner.getSourceFile() && outer.pos <= inner.pos && inner.end <= outer.end;
 
 /** What a file gives as a whole: `export default x`, or `module.exports = x`. */
 function defaultOf(sf: ts.SourceFile): ts.Expression | undefined {

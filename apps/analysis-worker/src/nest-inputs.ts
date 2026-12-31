@@ -29,8 +29,8 @@ export class NestInputs extends NestLinks {
     const given: Given[] = [];
     for (const param of method.parameters) {
       this.eachDecorator(param, file, (d) => {
-        const from = d.name === "Body" ? "body" : d.name === "Query" ? "query" : undefined;
-        if (!from || d.from !== "@nestjs/common") return;
+        const from = d.nest === "Body" ? "body" : d.nest === "Query" ? "query" : undefined;
+        if (!from) return;
         const [first, ...rest] = d.args;
         const name = first && this.text(first, d.file);
         given.push({ param, from, ...(name !== undefined && { name }) });

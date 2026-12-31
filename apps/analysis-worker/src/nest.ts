@@ -20,33 +20,46 @@
  */
 import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
+import { waysTo } from "./conditions.js";
 import { fromExpressPath } from "./express.js";
 import type { Found, Parsed } from "./modules.js";
 import { asPattern, isListed, type Listed, mayRunFor, nestAddress, type Version } from "./nest-address.js";
 import { type Given, NestInputs } from "./nest-inputs.js";
-import { type Class, type Decorator, eitherOf, extendedBy } from "./nest-parts.js";
+import {
+  type Class,
+  type Decorator,
+  eitherOf,
+  extendedBy,
+  type Item,
+  type Items,
+  type Maybe,
+} from "./nest-parts.js";
 import type { Schema } from "./shapes.js";
 import {
   type AppRoute,
+  assigned,
   calledMember,
+  contains,
   type Handed,
-  IS_CODE,
+  holderOf,
   isFunction,
   type Links,
   lineOf,
   MAY_CHECK,
   type Missing,
+  nameOf,
   plain,
   type RouteNote,
   returned,
   type Step,
+  type Where,
 } from "./values.js";
 
 /** `given`: which parameters of the method get the body and the query, for our own check of the inputs. */
 export type NestRoute = AppRoute & { schema?: Schema; missing: Missing[]; given: Given[] };
 export type NestApp = { routes: NestRoute[]; notes: RouteNote[]; links: Links; handed: Handed };
 
-const USES_NEST = /["']@nestjs\/core["']/;
+const USES_NEST = /["']@nestjs\//;
 const VERB: Record<string, string> = {
   Get: "GET",
   Post: "POST",
@@ -56,7 +69,10 @@ const VERB: Record<string, string> = {
 };
 /** What is called on the app that decides about its routes or what runs before them. */
 const SETTINGS =
-  /^(setGlobalPrefix|enableVersioning|useGlobal(Guards|Interceptors|Pipes)|use|register|listen(Async)?|init)$/;
+  /^(setGlobalPrefix|enableVersioning|useGlobal(Guards|Interceptors|Pipes)|use|register|addHook|listen|init)$/;
+/** What gives the app itself once more, a promise of it, or the server under it. */
+const STILL_IT =
+  /^(set\w*|enable\w*|disable|use\w*|register|addHook|init|then|catch|finally|getHttpAdapter|getInstance)$/;
 /** What a module gives to every route of the app. */
 const FOR_ALL = /^APP_(GUARD|INTERCEPTOR|PIPE)$/;
 /** Whether something from a package may be a check, so the AI is shown that it is there. Its name says so. */
@@ -64,12 +80,10 @@ const MAY_BE_CHECK =
   /auth|guard|jwt|session|csrf|passport|keycloak|casl|acl|rbac|permission|oidc|saml|firebase|supabase|clerk|cerbos/i;
 /** Words in the code of what runs before a route that is about who is asking. One without them comes last. */
 const ABOUT_PERSON =
-  /(?<!o)auth(?!or\b)|user|customer|member|account|session|cookie|token|jwt|forbid|\b40[13]\b|permission|role|tenant|api-?key|login|sign-?in|guard|verif|access/i;
+  /auth|user|customer|member|account|session|cookie|token|jwt|forbid|\b40[13]\b|permission|role|tenant|api-?key|login|sign-?in|guard|verif|access/i;
 /** Decorators of other packages that add routes, or put a route somewhere we cannot see. */
 const MAKES_ROUTES = /crud|route|endpoint|contract|implement|handler|^api$/i;
 
-/** `undefined`: it could not be read. */
-type Maybe<T> = T | undefined;
 type Setting = {
   start?: { text: Maybe<string>; leftOut: Maybe<Listed>[]; file: Parsed; at: ts.Node };
   versions?: {
@@ -81,6 +95,8 @@ type Setting = {
   };
 };
 type Middleware = { step: Step; to: ts.Expression[]; not: ts.Expression[]; file: Parsed };
+/** `of`: the call that makes the app or, inside of a function that is given it, the parameter. */
+type Known = { app: App; of: ts.Node };
 type App = Setting & {
   file: Parsed;
   call: ts.CallExpression;
@@ -94,15 +110,17 @@ type App = Setting & {
   /** Where the `RouterModule` puts a module. */
   places: Map<ts.Node, Maybe<string>>;
   forAll: Step[];
-  /** The `APP_GUARD`s among them, and those that were found elsewhere are of another app. */
+  /** The `APP_GUARD`s among them. */
   guards: Set<ts.Node>;
   /** For every route, and which of them look at the data is asked later. */
   pipes: Pick<Decorator, "file" | "args">[];
   middleware: Middleware[];
   packages: Step[];
   missing: Missing[];
-  /** A list of providers that could not be followed. */
-  unread?: { file: Parsed; at: ts.Expression };
+  /** A part of the address that only a condition switches on. */
+  unsure?: { file: Parsed; at: ts.Node };
+  /** A provider, or a list of them, that could not be followed. It may be a guard for all routes. */
+  unread?: Found;
 };
 type Handler = {
   verb: string;
@@ -119,6 +137,7 @@ type Handler = {
 type Around = { head: Step; others: ts.Node[]; pipes: Decorator[] };
 
 class Reader extends NestInputs {
+  /** By the call that makes it, and by the server under it when the code makes that itself. */
   private readonly apps = new Map<ts.Node, App>();
   /** Parameters that are given an app, as `app` is in `configure(app)`. */
   private readonly given = new Map<ts.Node, Set<App>>();
@@ -131,13 +150,15 @@ class Reader extends NestInputs {
       const visit = (n: ts.Node) => {
         n.forEachChild(visit);
         if (ts.isCallExpression(n) || ts.isNewExpression(n)) calls.push({ file, call: n });
+        this.findAdded(n, file);
       };
       visit(file.sf);
     }
     for (const { file, call } of calls) if (ts.isCallExpression(call)) this.start(file, call);
     if (this.apps.size > 0) {
-      for (let before = -1; before !== this.given.size; ) {
-        before = this.given.size;
+      const known = () => [...this.given.values()].reduce((sum, apps) => sum + apps.size, 0);
+      for (let before = -1; before !== known(); ) {
+        before = known();
         for (const { file, call } of calls) this.handOver(file, call);
       }
       for (const { file, call } of calls) if (ts.isCallExpression(call)) this.setting(file, call);
@@ -150,11 +171,14 @@ class Reader extends NestInputs {
     );
     for (const app of served ?? []) {
       const [root] = app.call.arguments;
-      if (root) this.open(root, app.file, app);
-      const guards = this.provided().filter((p) => this.nest(p.token.raw, p.token.file) === "APP_GUARD");
-      if (app.unread && guards.some((g) => !app.guards.has(g.node))) {
-        app.missing.push(this.maybe(app.unread.at, app.unread.file));
-      }
+      if (root) this.open(root, app.file, app, { of: app.call, by: [] });
+    }
+    const guards = this.provided().filter((p) => this.nest(p.token.raw, p.token.file) === "APP_GUARD");
+    // One for all routes that no app was seen to use: then we missed how it is used.
+    const lost = guards.find((g) => !served?.some((a) => a.guards.has(g.node)));
+    for (const app of served ?? []) {
+      const missed = app.unread ?? lost;
+      if (missed) this.miss(app, missed.node, missed.file);
       for (const { c, modules } of app.controllers.values()) this.controller(app, c, modules);
     }
     this.unused(served ?? []);
@@ -169,7 +193,7 @@ class Reader extends NestInputs {
     const e = call.expression;
     if (calledMember(call)?.text !== "create" || !ts.isPropertyAccessExpression(e)) return;
     if (this.nest(e.expression, file) !== "NestFactory") return;
-    this.apps.set(call, {
+    const app: App = {
       file,
       call,
       isServed: false,
@@ -184,29 +208,48 @@ class Reader extends NestInputs {
       middleware: [],
       packages: [],
       missing: [],
-    });
+    };
+    this.apps.set(call, app);
+    // create(AppModule, new ExpressAdapter(server)): what is put on that server is on this app.
+    const [, second] = call.arguments;
+    const adapter = second && this.value(second, file);
+    const [under] = (adapter && ts.isNewExpression(adapter.node) && adapter.node.arguments) || [];
+    const server = under && adapter && this.value(under, adapter.file)?.node;
+    if (server && ts.isCallExpression(server)) this.apps.set(server, app);
   }
-  private appsOf(raw: ts.Expression, file: Parsed): App[] {
+  private appsOf(raw: ts.Expression, file: Parsed): Known[] {
     const v = this.value(raw, file);
     if (!v) return [];
-    const known = this.apps.get(v.node);
-    if (known) return [known];
-    if (!ts.isCallExpression(v.node)) return [...(this.given.get(v.node) ?? [])];
-    const { expression } = v.node;
+    const { node: of } = v;
+    const known = this.apps.get(of);
+    if (known) return [{ app: known, of }];
+    if (!ts.isCallExpression(of)) return [...(this.given.get(of) ?? [])].map((app) => ({ app, of }));
+    const { expression } = of;
     return (
-      this.once(v.node, () => {
+      this.once(of, () => {
         // app.setGlobalPrefix("api").use(...) is still that app.
-        if (ts.isPropertyAccessExpression(expression) && SETTINGS.test(expression.name.text)) {
+        if (ts.isPropertyAccessExpression(expression) && STILL_IT.test(expression.name.text)) {
           return this.appsOf(expression.expression, v.file);
         }
         const fn = this.value(expression, v.file); // const app = await createApp()
-        return fn && isFunction(fn.node) ? returned(fn.node).flatMap((e) => this.appsOf(e, fn.file)) : [];
+        const made =
+          fn && isFunction(fn.node) ? returned(fn.node).flatMap((e) => this.appsOf(e, fn.file)) : [];
+        return made.map(({ app }) => ({ app, of }));
       }) ?? []
     );
   }
-  /** `configure(app)`: inside, the parameter stands for this app. */
+  /** `configure(app)` and `create(...).then((app) => ...)`: inside, the parameter stands for this app. */
   private handOver(file: Parsed, call: ts.CallExpression | ts.NewExpression) {
-    if (!call.arguments?.length) return;
+    const [first] = call.arguments ?? [];
+    if (!first) return;
+    if (calledMember(call)?.text === "then") {
+      const apps = this.appsOf((call.expression as ts.PropertyAccessExpression).expression, file);
+      const next = apps.length > 0 ? this.value(first, file)?.node : undefined;
+      const isRead = next !== undefined && isFunction(next);
+      if (!isRead) this.lose(apps, first, file);
+      else if (next.parameters[0]) this.give(apps, next.parameters[0], file, call);
+      return;
+    }
     if (call.expression.kind === ts.SyntaxKind.SuperKeyword) {
       // class SocketAdapter extends IoAdapter: what a package does with the app is not ours to follow
       const around = ts.findAncestor(call, ts.isClassLike);
@@ -218,19 +261,22 @@ class Reader extends NestInputs {
       return apps.length > 0 ? apps : undefined;
     };
     for (const { it: apps, as } of this.handedOver(file, call, find)) {
-      if (as) this.given.set(as, new Set([...(this.given.get(as) ?? []), ...apps]));
-      else if (this.isOwn(call.expression, file)) {
-        this.note(
-          file,
-          call,
-          "We could not follow this call. If it changes the addresses, they are wrong here.",
-        );
-        for (const a of apps) a.missing.push(this.maybe(call.expression, file));
-      }
+      if (as) this.give(apps, as, file, call);
+      else this.lose(apps, call.expression, file);
     }
   }
-  private maybe(at: ts.Node, file: Parsed): Missing {
-    return { name: at.getText(file.sf).slice(0, 60), why: MAY_CHECK, file, at };
+  private give(apps: Known[], to: ts.Node, file: Parsed, call: ts.Node) {
+    this.given.set(to, new Set([...(this.given.get(to) ?? []), ...apps.map((a) => a.app)]));
+    for (const { of } of apps) this.lead(to, this.stepOn(of, { file, call, args: [] }));
+  }
+  /** Code of the app's own gets the app, and we cannot see what it does with it. */
+  private lose(apps: Known[], by: ts.Expression, file: Parsed) {
+    if (apps.length === 0 || !this.isOwn(by, file)) return;
+    this.note(file, by, "We could not follow this call. If it changes the addresses, they are wrong here.");
+    for (const { app } of apps) this.miss(app, by, file);
+  }
+  private miss(app: App, at: ts.Node, file: Parsed) {
+    app.missing.push({ name: at.getText(file.sf).slice(0, 60), why: MAY_CHECK, file, at });
   }
 
   private setting(file: Parsed, call: ts.CallExpression) {
@@ -238,15 +284,23 @@ class Reader extends NestInputs {
     if (!ts.isPropertyAccessExpression(e) || !SETTINGS.test(e.name.text)) return;
     const name = e.name.text;
     const [first, second] = call.arguments;
-    for (const app of this.appsOf(e.expression, file)) {
-      if (name.startsWith("listen")) app.isServed = true;
+    for (const { app, of } of this.appsOf(e.expression, file)) {
+      if (name === "listen") app.isServed = true;
       else if (name === "init") app.isReady = true;
-      else if (name === "setGlobalPrefix") {
-        const text = first && isCertain(call, first) ? this.text(first, file) : undefined;
-        const without = second && this.member({ file, node: plain(second) }, "exclude");
-        app.start = { text, leftOut: without ? this.listed(without) : [], file, at: call };
-      } else if (name === "enableVersioning") app.versions = this.versioning(first, file, call);
-      else {
+      else if (name === "setGlobalPrefix" || name === "enableVersioning") {
+        // if (PREFIX) app.setGlobalPrefix(PREFIX) is about one value, and that can be read. And inside a
+        // `try` it is done, unless something goes wrong: then the app does not work at all.
+        const isSure = waysTo(this.stepOn(of, { file, call, args: [] })).every(({ conditions }) =>
+          conditions.every(({ on }) => ts.isCatchClause(on) || on.getText() === first?.getText()),
+        );
+        if (!isSure) app.unsure ??= { file, at: call };
+        if (name === "enableVersioning") app.versions = this.versioning(first, file, call);
+        else {
+          const without = second && this.member({ file, node: plain(second) }, "exclude");
+          const text = first && this.text(first, file);
+          app.start = { text, leftOut: without ? this.listed(without) : [], file, at: call };
+        }
+      } else {
         const at = name === "use" && first ? this.text(first, file) : undefined;
         const all = [...call.arguments];
         if (name === "useGlobalPipes") app.pipes.push({ file, args: all });
@@ -254,7 +308,7 @@ class Reader extends NestInputs {
         if (args.length === 0) continue;
         const isLast = name === "use" && !args.some((a) => this.isAboutPerson(a, file));
         app.before.push({
-          step: { file, call, args, ...(isLast && { isLast }) },
+          step: this.stepOn(of, { file, call, args, ...(isLast && { isLast }) }),
           ...(at !== undefined && { at }),
         });
       }
@@ -275,22 +329,36 @@ class Reader extends NestInputs {
       at,
     };
   }
-  /** What an object has under a name, as it is written. */
-  private raw(o: Found, name: string): Maybe<{ raw: ts.Expression; file: Parsed }> {
-    const p = this.parts(o)?.find((x) => x.name === name);
-    if (!p) return undefined;
-    const raw = ts.isPropertyAssignment(p.node)
-      ? p.node.initializer
-      : ts.isShorthandPropertyAssignment(p.node)
-        ? p.node.name
-        : undefined;
-    return raw && { raw: plain(raw), file: p.file };
+  /**
+   * What an object has under a name, as it is written. When `...another` may have it, and cannot be
+   * followed, it is `another`: whoever reads that finds nothing it can read, and says so.
+   */
+  private raw({ file, node }: Found, name: string, where?: Where): Maybe<Item> {
+    if (!ts.isObjectLiteralExpression(node)) return undefined;
+    // The last one wins, as it does when the code runs.
+    for (const p of [...node.properties].reverse()) {
+      if (ts.isSpreadAssignment(p)) {
+        const rest = this.value(p.expression, file);
+        const isRead = rest !== undefined && ts.isObjectLiteralExpression(rest.node);
+        const found = isRead
+          ? this.once(p, () => this.raw(rest, name, this.whereIs(rest, p.expression, file, where)))
+          : { raw: p.expression, file, where };
+        if (found) return found;
+      } else if (nameOf(p.name) === name) {
+        const raw = ts.isPropertyAssignment(p) ? p.initializer : p.name;
+        return ts.isExpression(raw) ? { raw: plain(raw), file, where } : undefined;
+      }
+    }
+    // const parts = {}; parts.providers = [...]
+    const d = holderOf(node);
+    const later = ts.isVariableDeclaration(d) && assigned(d.getSourceFile(), `${d.name.getText()}.${name}`);
+    return later ? { raw: plain(later), file, where } : undefined;
   }
   private versionsIn(raw: ts.Expression, file: Parsed): Maybe<Version>[] {
     const isNeutral = (e: ts.Expression, f: Parsed) => this.nest(e, f) === "VERSION_NEUTRAL";
     if (isNeutral(raw, file)) return [null];
     const v = this.value(raw, file);
-    if (!v || !ts.isArrayLiteralExpression(v.node)) return this.texts(raw, file);
+    if (!v || !this.isWhole(v.node)) return this.texts(raw, file);
     return v.node.elements.map((e) => (isNeutral(e, v.file) ? null : this.text(e, v.file)));
   }
   /** Addresses in a list, each as a text or as `{ path, method }`. */
@@ -304,38 +372,42 @@ class Reader extends NestInputs {
       if (path === undefined || (method && !verb)) return [undefined];
       return [{ path, ...(verb && verb !== "ALL" && { method: verb }) }];
     };
-    if (!ts.isArrayLiteralExpression(node)) return ts.isExpression(node) ? one(node, file) : [undefined];
-    return node.elements.flatMap((e) => {
+    if (!this.isWhole(node)) return ts.isExpression(node) ? one(node, file) : [undefined];
+    const each = (e: ts.Expression) => {
       if (!ts.isSpreadElement(e)) return one(e, file);
       const v = this.value(e.expression, file);
       return v && ts.isArrayLiteralExpression(v.node) ? this.listed(v) : one(e.expression, file);
-    });
+    };
+    return this.once(node, () => node.elements.flatMap(each)) ?? [];
   }
 
   // --- modules ------------------------------------------------------------------------------
 
   /** One module that is imported: a class, `X.forRoot(...)`, or an object that says which. */
-  private open(raw: ts.Expression, file: Parsed, app: App) {
-    if (this.isOpened(raw, file, app)) return;
-    if (!this.isOwn(raw, file)) this.fromPackage(raw, file, app);
+  private open(raw: ts.Expression, file: Parsed, app: App, where: Maybe<Where>) {
+    if (this.isOpened(raw, file, app, where)) return;
+    if (!this.isOwn(raw, file)) this.fromPackage(raw, file, app, where);
     else {
       this.note(file, raw, "We could not follow what is imported here. If it has routes, they are missing.");
-      app.missing.push(this.maybe(raw, file));
+      this.miss(app, raw, file);
     }
   }
   /** False when it could not be followed. */
-  private isOpened(raw: ts.Expression, file: Parsed, app: App): boolean {
+  private isOpened(raw: ts.Expression, file: Parsed, app: App, where: Maybe<Where>): boolean {
     const v = this.value(raw, file);
     if (!v) return false;
+    const there = this.whereIs(v, raw, file, where);
+    if (ts.isCallExpression(v.node) && this.isMade(v.node, v.file, app, there)) return true;
     const c = this.classOf(raw, file);
     const either = ts.isExpression(v.node) && eitherOf(v.node); // isMongo ? OrdersMongo : OrdersSql
-    if (c) this.module(c, app);
-    else if (ts.isObjectLiteralExpression(v.node)) this.contents(v, app);
-    else if (either) for (const e of either) this.open(e, v.file, app);
-    else return ts.isCallExpression(v.node) && this.isMade(v.node, v.file, app);
+    if (c) this.module(c, app, this.ledTo(c.node, raw, file, where));
+    else if (ts.isObjectLiteralExpression(v.node)) {
+      this.once(v.node, () => this.contents(v, app, { where: there }));
+    } else if (either) for (const e of either) this.open(e, v.file, app, there);
+    else return false;
     return true;
   }
-  private isMade(call: ts.CallExpression, file: Parsed, app: App): boolean {
+  private isMade(call: ts.CallExpression, file: Parsed, app: App, where: Maybe<Where>): boolean {
     const { expression: callee } = call;
     const [first] = call.arguments;
     const on = ts.isPropertyAccessExpression(callee) ? callee.expression : undefined;
@@ -345,22 +417,27 @@ class Reader extends NestInputs {
       return true;
     }
     if (first && known === "ConditionalModule") {
-      this.open(first, file, app); // registerWhen(OrdersModule, "ORDERS"): it may be there, so it is
+      // registerWhen(OrdersModule, "ORDERS"): it may be there, so it is
+      this.open(first, file, app, where);
       return true;
     }
     const of = on && this.classOf(on, file);
-    if (of) this.module(of, app);
-    const fn = this.value(callee, file);
+    if (of) this.module(of, app, this.ledTo(of.node, call, file, where));
+    const name = calledMember(call)?.text ?? "";
+    const [fn] = of
+      ? this.withBases(of).flatMap((b) => this.member(b, name) ?? [])
+      : [this.value(callee, file)];
     if (!fn || !isFunction(fn.node)) return of !== undefined; // one that Nest makes has only settings
     const made = returned(fn.node);
+    const there = this.ledTo(fn.node, call, file, where);
     this.bound(fn.node, fn.file, [...call.arguments], file, () => {
-      for (const e of made) this.open(e, fn.file, app);
+      for (const e of made) this.open(e, fn.file, app, there);
     });
-    return of !== undefined || made.length > 0;
+    return made.length > 0;
   }
   /** A package's module is only of interest when it may put a check in front of the routes. */
-  private fromPackage(raw: ts.Expression, file: Parsed, app: App) {
-    if (this.mayBeCheck(raw, file)) app.packages.push({ file, call: raw, args: [], isAlone: true });
+  private fromPackage(raw: ts.Expression, file: Parsed, app: App, where: Maybe<Where>) {
+    if (this.mayBeCheck(raw, file)) app.packages.push(this.stepAt(where, raw, file));
   }
   /** Whether something that runs before a route may be a check: the app's own, or a package that says so. */
   private mayBeCheck(raw: ts.Expression, file: Parsed): boolean {
@@ -369,53 +446,70 @@ class Reader extends NestInputs {
       of = plain(of.expression);
     const from = this.origin(of, file)?.from ?? "";
     if (/^@nestjs\//.test(from)) return false; // Nest's own only do what they are told to do elsewhere
-    return this.isOwn(raw, file) || isFunction(plain(raw)) || MAY_BE_CHECK.test(`${from} ${of.getText()}`);
+    return this.isOwn(raw, file) || MAY_BE_CHECK.test(`${from} ${of.getText()}`);
   }
-  /** Only decides what comes first when not all of it fits. What redirects a browser is hardly a check. */
+  /**
+   * Only decides what comes first when not all of it fits. What redirects a browser is hardly a check.
+   * Of a class only what it does for a request counts: nearly every class names a user somewhere.
+   */
   private isAboutPerson(raw: ts.Expression, file: Parsed): boolean {
     if (!this.isOwn(raw, file)) return true; // its name says so, or it would not be here
     const c = this.classOf(raw, file)?.node;
     const code = c?.members.find((m) => m.name?.getText() === "use") ?? c ?? this.value(raw, file)?.node;
     return ABOUT_PERSON.test((code ?? raw).getText());
   }
-  private module(c: Class, app: App) {
+  private module(c: Class, app: App, where: Maybe<Where>) {
     if (app.modules.has(c.node)) return;
     app.modules.add(c.node);
-    for (const b of this.withBases(c)) {
-      let isModule = false;
+    const bases = this.withBases(c);
+    const known = new Set<string>();
+    for (const b of bases) {
       this.eachDecorator(b.node, b.file, (d) => {
-        if (d.name !== "Module" || isModule || !d.from?.startsWith("@nestjs/")) return;
-        isModule = true;
         const [first] = d.args;
-        const o = first && this.value(first, d.file);
-        if (o) this.contents(o, app, c);
+        if (d.nest !== "Module" || !first) return;
+        const o = this.value(first, d.file);
+        if (o && ts.isObjectLiteralExpression(o.node)) {
+          this.contents(o, app, { of: c.node, known, where: this.whereIs(o, first, d.file, where) });
+        } else this.open(first, d.file, app, where);
       });
-      this.middlewareIn(b, app);
-      if (isModule) break;
+    }
+    for (const { node, file } of bases) {
+      const m = node.members.find((x) => x.name?.getText(file.sf) === "configure");
+      if (!m) continue;
+      this.middlewareIn(m, file, app, c.node);
+      if (!/\bsuper\.configure\(/.test(m.getText(file.sf))) break;
     }
   }
-  /** What is in `@Module({ ... })`, or in the object that `X.forRoot(...)` gives. */
-  private contents(o: Found, app: App, of?: Class) {
-    if (!ts.isObjectLiteralExpression(o.node)) return;
-    const module = this.raw(o, "module");
-    const c = of ?? (module && this.classOf(module.raw, module.file));
-    if (!of && c) this.module(c, app);
-    const listOf = (name: string) => {
-      const l = this.raw(o, name);
-      if (l) return this.items(l.raw, l.file);
-      // One that `...another` may have, which could not be followed.
-      const at = o.node as ts.ObjectLiteralExpression;
-      return { list: [], unread: this.has(o, name) || !this.parts(o) ? [{ raw: at, file: o.file }] : [] };
+  /**
+   * What is in `@Module({ ... })` of a class, or in the object that `X.forRoot(...)` gives. `known` are
+   * the lists that a class nearer by has: Nest only takes from one above what it does not have itself.
+   */
+  private contents(
+    o: Found,
+    app: App,
+    { of, known = new Set<string>(), where }: { of?: ts.Node; known?: Set<string>; where?: Where },
+  ) {
+    const module = of ? undefined : this.raw(o, "module", where);
+    const c = module && this.classOf(module.raw, module.file);
+    // static forRoot() { return { module: AuthModule, ... } }: the class it is in is not opened by that.
+    const isInside = c !== undefined && contains(c.node, o.node);
+    if (module) this.open(module.raw, module.file, app, isInside ? undefined : module.where);
+    const owner = of ?? c?.node;
+    const listOf = (name: string): Items => {
+      const l = known.has(name) ? undefined : this.raw(o, name, where);
+      if (!l) return { list: [], unread: [] };
+      known.add(name);
+      return this.items(l.raw, l.file, l.where);
     };
     // Nest adds what a module has itself before what it imports.
     const { list, unread } = listOf("controllers");
-    for (const { raw, file } of list) {
-      const one = this.classOf(raw, file);
+    for (const item of list) {
+      const one = this.classOf(item.raw, item.file);
       if (one) {
         const known = app.controllers.get(one.node) ?? { c: one, modules: new Set() };
         app.controllers.set(one.node, known);
-        if (c) known.modules.add(c.node);
-      } else unread.push({ raw, file });
+        if (owner) known.modules.add(owner);
+      } else unread.push(item);
     }
     for (const { raw, file } of unread) {
       if (this.isOwn(raw, file)) {
@@ -424,30 +518,42 @@ class Reader extends NestInputs {
     }
     this.providers(listOf("providers"), app);
     const imports = listOf("imports");
-    for (const { raw, file } of [...imports.list, ...imports.unread]) this.open(raw, file, app);
+    for (const { raw, file, where } of [...imports.list, ...imports.unread]) this.open(raw, file, app, where);
   }
-  private providers({ list, unread }: ReturnType<Reader["items"]>, app: App) {
-    for (const { raw, file } of list) {
-      const v = this.value(raw, file);
-      const made = v && ts.isCallExpression(v.node) ? this.value(v.node.expression, v.file) : undefined;
-      const objects = made && isFunction(made.node) ? returned(made.node) : v ? [v.node] : [];
-      if (made && isFunction(made.node)) this.hand(made.node, { file, call: (v as Found).node, args: [] });
-      for (const o of objects) {
-        const file = made?.file ?? (v as Found).file;
-        const of = { file, node: ts.isExpression(o) ? plain(o) : o };
-        const token = this.raw(of, "provide");
-        const kind = token && this.nest(token.raw, token.file);
-        if (!kind || !FOR_ALL.test(kind)) continue;
-        const uses = ["useClass", "useExisting", "useFactory", "useValue"].map((n) => this.raw(of, n));
-        const args = uses.flatMap((u) => (u ? [u.raw] : []));
-        if (kind === "APP_GUARD") app.guards.add(of.node);
-        if (kind === "APP_PIPE") app.pipes.push({ file, args });
-        if (kind !== "APP_GUARD" && !args.some((x) => this.mayBeCheck(x, file))) continue;
-        app.forAll.push({ file, call: of.node, args: [], isAlone: true });
-      }
+  private providers({ list, unread }: Items, app: App) {
+    for (const { raw, file, where } of list) this.provider(raw, file, app, where);
+    for (const { raw, file } of unread) this.unreadProvider(raw, file, app);
+  }
+  /** One that is written out, has a name, is one of two, or is given by a function. */
+  private provider(raw: ts.Expression, from: Parsed, app: App, place: Maybe<Where>) {
+    const v = this.value(raw, from);
+    if (!v) return this.unreadProvider(raw, from, app);
+    const { node, file } = v;
+    if (!ts.isExpression(node)) return; // a class, which is put in where it is asked for
+    const where = this.whereIs(v, raw, from, place);
+    const either = eitherOf(node);
+    if (either) for (const e of either) this.provider(e, file, app, where);
+    if (ts.isCallExpression(node)) {
+      const made = this.value(node.expression, file);
+      if (!made || !isFunction(made.node)) return this.unreadProvider(raw, from, app);
+      const fn = made.node;
+      const there = this.ledTo(fn, node, file, where);
+      this.once(fn, () => {
+        for (const e of returned(fn)) this.provider(e, made.file, app, there);
+      });
     }
-    const [first] = unread;
-    if (first && this.isOwn(first.raw, first.file)) app.unread ??= { file: first.file, at: first.raw };
+    const token = this.raw(v, "provide");
+    const kind = token && this.nest(token.raw, token.file);
+    if (!kind || !FOR_ALL.test(kind)) return;
+    const uses = ["useClass", "useExisting", "useFactory", "useValue"].map((n) => this.raw(v, n));
+    const args = uses.flatMap((u) => (u ? [u.raw] : []));
+    if (kind === "APP_GUARD") app.guards.add(node);
+    if (kind === "APP_PIPE") app.pipes.push({ file, args });
+    if (kind !== "APP_GUARD" && !args.some((x) => this.mayBeCheck(x, file))) return;
+    app.forAll.push(this.stepAt(where, node, file));
+  }
+  private unreadProvider(node: ts.Expression, file: Parsed, app: App) {
+    if (this.isOwn(node, file)) app.unread ??= { file, node };
   }
   /** `RouterModule.register([{ path: "admin", module: AdminModule, children: [...] }])` */
   private place(raw: ts.Expression, file: Parsed, app: App, above: string) {
@@ -464,18 +570,18 @@ class Reader extends NestInputs {
       const whole = own === undefined ? undefined : nestAddress({ ...PLAIN, pieces: [above, own] }).path;
       const of = module && this.classOf(module.raw, module.file);
       if (of) app.places.set(of.node, whole);
-      if (children) this.place(children.raw, children.file, app, whole ?? UNKNOWN);
+      if (children) this.once(o.node, () => this.place(children.raw, children.file, app, whole ?? UNKNOWN));
     }
   }
   /** `consumer.apply(CheckLogin).exclude("health").forRoutes("orders")` in a module. */
-  private middlewareIn({ node, file }: Class, app: App) {
-    const m = node.members.find((x) => ts.isMethodDeclaration(x) && x.name.getText(file.sf) === "configure");
-    if (!m) return;
+  private middlewareIn(m: ts.ClassElement, file: Parsed, app: App, owner: ts.Node) {
+    const step = (call: ts.Node, more: Partial<Step> = {}) =>
+      this.stepOn(owner, { file, call, args: [], isAlone: true, ...more });
     const before = app.middleware.length;
     const visit = (n: ts.Node) => {
       if (ts.isCallExpression(n) && calledMember(n)?.text === "forRoutes") {
         const not: ts.Expression[] = [];
-        let applied: readonly ts.Expression[] = [];
+        let applied: readonly ts.Expression[] | undefined;
         for (
           let e: ts.Expression = n;
           ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression);
@@ -487,12 +593,12 @@ class Reader extends NestInputs {
           if (e.expression.name.text === "exclude") not.push(...e.arguments);
           e = e.expression.expression;
         }
-        const call = ts.findAncestor(n, ts.isExpressionStatement) ?? n;
-        const isPlain = applied.length > 0 && !applied.some((a) => this.mayBeCheck(a, file));
-        const isLast = applied.length > 0 && !applied.some((a) => this.isAboutPerson(a, file));
+        // Of `set.forRoutes("*")` we cannot tell what it puts there, so it is shown.
+        const isPlain = applied && !applied.some((a) => this.mayBeCheck(a, file));
+        const isLast = applied && !applied.some((a) => this.isAboutPerson(a, file));
         if (!isPlain)
           app.middleware.push({
-            step: { file, call, args: [], isAlone: true, ...(isLast && { isLast }) },
+            step: step(n, isLast ? { isLast } : {}),
             to: [...n.arguments],
             not,
             file,
@@ -502,7 +608,7 @@ class Reader extends NestInputs {
     };
     visit(m);
     if (app.middleware.length > before || /\.forRoutes\(/.test(m.getText(file.sf))) return;
-    app.middleware.push({ step: { file, call: m, args: [], isAlone: true }, to: [], not: [], file });
+    app.middleware.push({ step: step(m), to: [], not: [], file });
   }
 
   // --- controllers --------------------------------------------------------------------------
@@ -531,7 +637,7 @@ class Reader extends NestInputs {
     }
     const others = handlers.map((h) => h.method);
     const around: Around = {
-      head: { file: c.file, call: c.node, args: [], leaveOut: others },
+      head: { file: c.file, call: c.node, args: [] },
       others,
       pipes: bases.flatMap((b) => this.pipesOn(b.node, b.file)),
     };
@@ -549,7 +655,7 @@ class Reader extends NestInputs {
   private pipesOn(on: ts.Node, file: Parsed): Decorator[] {
     const out: Decorator[] = [];
     this.eachDecorator(on, file, (d) => {
-      if (d.name === "UsePipes" && d.from === "@nestjs/common") out.push(d);
+      if (d.nest === "UsePipes") out.push(d);
     });
     return out;
   }
@@ -567,7 +673,7 @@ class Reader extends NestInputs {
       const { node, file } = b;
       const look = () =>
         this.eachDecorator(node, file, (d, at) => {
-          if (about || d.name !== "Controller" || d.from !== "@nestjs/common") return;
+          if (d.nest !== "Controller") return;
           const [first] = d.args;
           const o = first && this.value(first, d.file);
           if (!o || !ts.isObjectLiteralExpression(o.node)) {
@@ -576,9 +682,9 @@ class Reader extends NestInputs {
           }
           const [path, version] = [this.raw(o, "path"), this.raw(o, "version")];
           about = {
-            paths: path ? this.texts(path.raw, path.file) : [this.has(o, "path") ? undefined : ""],
+            paths: path ? this.texts(path.raw, path.file) : [""],
             ...(version && { versions: this.versionsIn(version.raw, version.file) }),
-            isForHost: this.has(o, "host"),
+            isForHost: this.raw(o, "host") !== undefined,
             file,
             at,
           };
@@ -610,8 +716,10 @@ class Reader extends NestInputs {
     let h: Handler | undefined;
     let versions: Handler["versions"];
     this.eachDecorator(method, file, (d, at) => {
-      if (d.from !== "@nestjs/common") {
-        if (d.from && !d.from.startsWith("@nestjs/") && MAKES_ROUTES.test(d.name)) {
+      if (!d.nest) {
+        // Of a package that is not Nest's, or of the app's own when its code is not there.
+        const isUnknown = d.from ? !d.from.startsWith("@nestjs/") : !(d.isFollowed || d.isInner);
+        if (isUnknown && MAKES_ROUTES.test(d.name)) {
           this.note(
             file,
             at,
@@ -621,16 +729,16 @@ class Reader extends NestInputs {
         return;
       }
       const [first] = d.args;
-      if (d.name === "Version") versions = first && this.versionsIn(first, d.file);
+      if (d.nest === "Version") versions = first && this.versionsIn(first, d.file);
       if (h) return;
       const raw = first?.getText(d.file.sf) ?? "";
       const made = { raw, file, at, method, pipes: this.pipesOn(method, file) };
-      if (d.name === "All") this.note(file, at, "This answers every method, so it is not listed as a route.");
-      if (d.name === "Sse")
+      if (d.nest === "All") this.note(file, at, "This answers every method, so it is not listed as a route.");
+      if (d.nest === "Sse")
         this.note(file, at, "This keeps the connection open, so it is not listed as a route.");
-      const verb = VERB[d.name];
+      const verb = VERB[d.nest];
       if (verb) h = { ...made, verb, paths: first ? this.texts(first, d.file) : [""] };
-      if (d.name === "RequestMapping") h = this.mapped(d, made);
+      if (d.nest === "RequestMapping") h = this.mapped(d, made);
     });
     return h && versions ? { ...h, versions } : h;
   }
@@ -661,7 +769,8 @@ class Reader extends NestInputs {
     versions: Maybe<Version>[] | undefined,
     around: Around,
   ) {
-    const { start } = app;
+    const { start, unsure } = app;
+    if (unsure) return this.note(unsure.file, unsure.at, NO_START);
     if (start && (start.text === undefined || start.leftOut.some((l) => !l || !asPattern(l.path)))) {
       return this.note(start.file, start.at, NO_START);
     }
@@ -700,7 +809,7 @@ class Reader extends NestInputs {
     }
     if (same) {
       // One app that is made twice, or two that share a controller: what runs before it in either.
-      for (const b of before) if (!same.before.some((x) => x.call === b.call)) same.before.push(b);
+      same.before.push(...before);
       same.missing.push(...app.missing);
       return;
     }
@@ -732,7 +841,8 @@ class Reader extends NestInputs {
         to.length === 0 ||
         to.some((e) => {
           const of = ts.isSpreadElement(e) ? undefined : this.classOf(e, file);
-          if (of) return this.withBases(c).some((b) => b.node === of.node);
+          // It goes by the addresses of that class, and one that extends it has others.
+          if (of) return of.node === c.node;
           return listed(e).some(
             (l) => !l || ((!l.method || l.method === h.verb) && addresses.some((a) => mayRunFor(l.path, a))),
           );
@@ -743,14 +853,13 @@ class Reader extends NestInputs {
     const isGuard = ({ call }: Step) =>
       /\bAPP_GUARD\b|^[\w.]+\.useGlobalGuards\b|\.use\(/.test(call.getText());
     const all = [...app.forAll, ...onApp.map((b) => b.step)];
-    const steps = [
+    return [
       head,
       ...app.middleware.filter(runs).map((m) => m.step),
       ...all.filter(isGuard),
       ...app.packages,
       ...all.filter((s) => !isGuard(s)).map((s): Step => ({ ...s, isLast: true })),
     ];
-    return steps.filter((s, i) => steps.findIndex((x) => x.call === s.call) === i);
   }
 
   /** Controllers that no app has, so nobody can call them. They may be in use in a way we cannot see. */
@@ -784,19 +893,6 @@ const NOT_USED = "We could not see which module uses this controller, so its rou
 const NOT_STARTED =
   "We could not see where this app is started (NestFactory.create), so its routes are missing.";
 
-/** Whether a setting is always there: not in an `if` that is about something else than its own value. */
-function isCertain(call: ts.Node, value: ts.Expression): boolean {
-  const within = ts.findAncestor(
-    call,
-    (n) => ts.isIfStatement(n) || ts.isConditionalExpression(n) || ts.isFunctionLike(n),
-  );
-  if (!within || ts.isFunctionLike(within)) return true;
-  const condition = ts.isIfStatement(within)
-    ? within.expression
-    : (within as ts.ConditionalExpression).condition;
-  return condition.getText() === value.getText();
-}
-
 const NOTHING: NestApp = {
   routes: [],
   notes: [],
@@ -807,7 +903,7 @@ const read = new WeakMap<readonly EvidenceFile[], NestApp>();
 export function nestApp(files: readonly EvidenceFile[]): NestApp {
   let app = read.get(files);
   if (!app) {
-    const isNest = files.some((f) => IS_CODE.test(f.path) && f.text && USES_NEST.test(f.text));
+    const isNest = files.some((f) => USES_NEST.test(f.text ?? ""));
     app = isNest ? new Reader(files).read() : NOTHING;
     read.set(files, app);
   }

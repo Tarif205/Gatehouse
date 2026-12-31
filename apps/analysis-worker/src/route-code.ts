@@ -21,9 +21,9 @@ import { type FastifyRoute, fastifyApp } from "./fastify.js";
 import { declared, type Parsed, parse, unwrap } from "./modules.js";
 import { type NestRoute, nestApp } from "./nest.js";
 import { CALLED_BY_NEST, KNOWN_TO_ALL } from "./nest-links.js";
-import { contains, lineOf, type NotShown, Picker, type Range, startOf } from "./picker.js";
+import { lineOf, type NotShown, Picker, type Range, startOf } from "./picker.js";
 import { pathsIn } from "./reader.js";
-import type { AppRoute, Links } from "./values.js";
+import { type AppRoute, contains, type Links } from "./values.js";
 import type { Candidate } from "./work-list.js";
 
 /**

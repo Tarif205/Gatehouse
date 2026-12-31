@@ -149,7 +149,7 @@ export class Modules {
       .filter((e: unknown): e is string => typeof e === "string" && e.startsWith("."))
       .map((e: string) => posix.join(dir, e))
       .map((p: string) => this.byPath.get(p) ?? this.byPath.get(`${p}.json`))
-      .filter((f?: EvidenceFile): f is EvidenceFile => f?.text !== undefined && !seen.has(f))
+      .filter((f?: EvidenceFile): f is EvidenceFile => f !== undefined && !seen.has(f))
       .map((f: EvidenceFile) => this.shortcutsIn(f, seen));
     const from = others.findLast((o: Shortcuts) => o.hasBase);
     const hasBase = typeof options.baseUrl === "string";

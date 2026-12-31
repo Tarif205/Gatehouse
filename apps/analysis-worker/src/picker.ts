@@ -12,6 +12,7 @@
  */
 import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
+import { type Way, waysTo } from "./conditions.js";
 import { routeCall } from "./express.js";
 import type { Decorator } from "./fastify.js";
 import {
@@ -25,21 +26,38 @@ import {
   parse,
   unwrap,
 } from "./modules.js";
-import { givenByName, type Handed, isRun, type Links, loopOf, nameOf, partOf, type Step } from "./values.js";
+import {
+  changedBy,
+  contains,
+  givenByName,
+  type Handed,
+  isRun,
+  type Links,
+  loopOf,
+  nameOf,
+  partOf,
+  type Step,
+} from "./values.js";
 
 /** Why a helper is not shown, when there is nothing wrong with it. */
 export const DID_NOT_FIT = "it did not fit";
 export type NotShown = { name: string; why: string; file: string; line: number };
 export type Range = [from: number, to: number];
-/** `isMinor`: for what data looks like. It comes after everything else, and goes without a word. */
-type Use = { name: string; member?: string; at: ts.Node; isMinor?: boolean };
+/**
+ * `worth`: "less" than what the route calls, so it comes after everything else. What is only for "data" does
+ * as well, and goes without a word when it does not fit.
+ * `isHanded`: a check or a route is made of it, as in `app.use(auth)`, or it decides about one. So it matters
+ * what it gets later.
+ */
+type Use = { name: string; member?: string; at: ts.Node; worth?: Worth; isHanded?: boolean };
+type Worth = "less" | "data";
+type How = { worth?: Worth; isPart?: boolean; isHanded?: boolean };
 /** Who asked for a helper: that is where it is said that it is missing. */
 type Asker = Use & { file: Parsed };
 /** A class or an object of functions. Only the members something asks for are picked from it. */
-type Container = { file: Parsed; members: readonly ts.Node[]; of: ts.Node; isMinor?: boolean };
+type Container = { file: Parsed; members: readonly ts.Node[]; of: ts.Node };
 
 export const lineOf = (sf: ts.SourceFile, at: number) => sf.getLineAndCharacterOfPosition(at).line + 1;
-export const contains = (outer: ts.Node, inner: ts.Node) => outer.pos <= inner.pos && inner.end <= outer.end;
 /** Where a piece of code starts, with the comments right above it: they are evidence too. */
 export function startOf(sf: ts.SourceFile, n: ts.Node): number {
   let start = n.getStart(sf);
@@ -77,17 +95,13 @@ const decoratorsOn = (n: ts.Node): string[] =>
 
 /** A table of the database. What it is related to is the rest of the database, and not followed. */
 const isTable = (n: ts.Node) =>
-  decoratorsOn(n).some((d) => /^((View|Child)?Entity|Schema|Table|ObjectType)$/.test(d)) ||
-  (ts.isClassLike(n) &&
-    n.members.some((m) =>
-      decoratorsOn(m).some((d) => /Column$|^(PrimaryKey|Prop|Property|Field)$|To(One|Many)$/.test(d)),
-    ));
-/** A class that has fields and does nothing, such as what a route takes. */
-const isData = (n: ts.Node) =>
   ts.isClassLike(n) &&
-  !decoratorsOn(n).includes("Injectable") &&
-  n.members.some((m) => ts.isPropertyDeclaration(m)) &&
-  n.members.every((m) => ts.isConstructorDeclaration(m) || (ts.isPropertyDeclaration(m) && !isFunction(m)));
+  n.members.some((m) =>
+    decoratorsOn(m).some((d) => /Column$|^(PrimaryKey|Prop|Property|Field)$|To(One|Many)$/.test(d)),
+  );
+/** A class with fields, such as what a route takes. Asked of one that has no functions. */
+const isData = (n: ts.Node) =>
+  ts.isClassLike(n) && !decoratorsOn(n).includes("Injectable") && n.members.some(ts.isPropertyDeclaration);
 /** Only says what data looks like. */
 const isShape = (n: ts.Node) =>
   ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n) || ts.isEnumDeclaration(n) || isTable(n);
@@ -165,7 +179,7 @@ export class Picker {
   /** What belongs to code that was picked, and is not named in it. */
   private belongs: { step: Step; depth: number }[] = [];
   /** Further away than any helper, such as what callers hand in: it waits until those are done. */
-  private readonly later: { name?: string; step: Step; value?: ts.Node }[] = [];
+  private readonly later: { name?: string; step: Step; value?: ts.Node; isHanded?: boolean }[] = [];
   /** After those, what only says how data looks, and what writes a log. */
   private readonly last: { file: Parsed; use: Use }[] = [];
   private readonly shapes: { file: Parsed; node: ts.Node; by: Asker }[] = [];
@@ -206,7 +220,7 @@ export class Picker {
     this.follow(file, n);
   }
   /** `isPart`: it only says where something is, as the type of `this.orders` does. That is no call. */
-  follow(file: Parsed, n: ts.Node, { isMinor = false, isPart = false } = {}) {
+  follow(file: Parsed, n: ts.Node, { worth, isPart, isHanded }: How = {}) {
     const { steps, missing, of, docs } = this.links(file, n);
     const { names, members } = usesIn(n, (x) => docs?.has(x) ?? false);
     const depth = this.depth + (isPart ? 0 : 1);
@@ -214,8 +228,9 @@ export class Picker {
     for (const { name, at } of members) {
       for (const c of of?.get(at) ?? (["any"] as const)) this.asks(name, c, depth);
     }
-    const uses = names.map((use) => ({ file, use: { ...use, isMinor } }));
-    const isLast = ({ use }: { use: Use }) => isMinor || LOGS.test(use.name);
+    const handed = isHanded ? handedIn(n) : [];
+    const uses = names.map((use) => ({ file, use: { ...use, worth, isHanded: handed.includes(use.at) } }));
+    const isLast = ({ use }: { use: Use }) => worth !== undefined || LOGS.test(use.name);
     this.last.push(...uses.filter(isLast));
     const next = uses.filter((u) => !isLast(u));
     const rest = this.queue[depth] ?? [];
@@ -227,7 +242,7 @@ export class Picker {
   asks(name: string, of: ts.Node | "any" = "any", depth = this.depth) {
     const names = this.asked.get(of) ?? new Map<string, number>();
     this.asked.set(of, names);
-    if ((names.get(name) ?? Number.POSITIVE_INFINITY) <= depth) return;
+    if (names.has(name)) return;
     names.set(name, depth);
     this.isNew = true;
   }
@@ -253,70 +268,85 @@ export class Picker {
   takeCheck(step: Step, name = nameFor(step)) {
     const { file, call } = step;
     if (this.taken.has(call)) return;
-    const end = (ts.isClassLike(call) && partsOf(call)?.pos) || call.end;
-    if (this.fits(file, [startOf(file.sf, call), end])) this.takeStep(step);
+    if (this.fits(file, ...piecesOf(step))) this.takeStep(step);
     else this.miss(name, DID_NOT_FIT, file, call);
   }
   /** One that runs before the route, and hardly ever is a check: after everything the route calls. */
   takeLater(step: Step) {
     this.later.push({ step });
   }
-  /** One call on a router, without the rest of its chain, and what it runs. Anything else as a whole. */
-  takeStep({ file, call, args, leaveOut, isAlone, asks }: Step) {
+  takeStep(step: Step) {
+    const { call, asks } = step;
     for (const name of asks ?? []) this.asks(name, call);
     if (this.taken.has(call)) return;
-    const { sf } = file;
+    this.takeCode(step);
+    // When it is not always done: what decides about that, here and where something leads here.
+    const ways = waysTo(step);
+    for (const way of ways) this.takeWay(way);
+    // In what function or list that is written comes last: it only helps to read it.
+    for (const { step: at, heads } of ways) {
+      for (const head of heads) {
+        if (!this.isTaken(at.file, ...head) && this.fits(at.file, head)) this.take(at.file, ...head);
+      }
+    }
+  }
+  /** What leads to a check. What it stands for is not followed, because that is how we came here. */
+  private takeLead(step: Step) {
+    const { file, call, args } = step;
+    if (this.taken.has(call)) return;
+    this.taken.add(call);
+    if (!this.fits(file, ...piecesOf(step))) {
+      return this.miss(call.getText(file.sf).slice(0, 60), DID_NOT_FIT, file, call);
+    }
+    for (const piece of piecesOf(step)) this.take(file, ...piece);
+    for (const a of args) this.follow(file, a, { worth: "less" });
+  }
+  /** What leads there and what decides about it. */
+  private takeWay({ step, conditions }: Way) {
+    const { file } = step;
+    this.takeLead(step);
+    for (const { on, pieces } of conditions) {
+      const rest = pieces.filter(([from, to]) => !this.isTaken(file, from, to));
+      if (!this.fits(file, ...rest)) this.miss(on.getText(file.sf).slice(0, 60), DID_NOT_FIT, file, on);
+      else for (const piece of rest) this.take(file, ...piece);
+      this.follow(file, on, { worth: "less", isHanded: true });
+    }
+  }
+  private takeCode(step: Step) {
+    const { file, call, args, leaveOut, isAlone } = step;
     const parts = ts.isClassLike(call) ? partsOf(call) : undefined;
     if (!isRun(call)) for (const n of leaveOut ?? []) this.otherRoutes.add(n);
     if (parts) return this.takeHead(file, call, parts);
     this.taken.add(call);
-    if (isAlone || !isRun(call)) {
-      // { method: "GET", url: "/x", handler }, which something else turns into a route
-      this.take(file, startOf(sf, call), call.end);
-      this.follow(file, call);
-      if (isAlone) return;
-      if (ts.isObjectLiteralExpression(call)) this.within(file, call.properties, call);
-      return this.around(file, call);
-    }
-    let first: ts.Expression = call; // what the chain is called on: `router`, or `router.route("/x")`
-    const head = ts.isCallExpression(call) ? routeCall(call) : undefined;
-    while (first !== head && ts.isCallExpression(first) && ts.isPropertyAccessExpression(first.expression)) {
-      first = first.expression.expression;
-    }
-    let top: ts.Node = call;
-    while (ts.isPropertyAccessExpression(top.parent) || ts.isCallExpression(top.parent)) top = top.parent;
-    const from = ts.isExpressionStatement(top.parent) ? startOf(sf, top.parent) : first.getStart(sf);
-    this.take(file, from, first.end);
-    let at = ts.isPropertyAccessExpression(call.expression) ? call.expression.expression.end : from;
-    for (const n of leaveOut ?? []) {
-      this.take(file, at, n.getStart(sf) + 1);
-      at = n.end - 1;
-    }
-    this.take(file, at, call.end);
-    for (const a of args) this.follow(file, a);
+    for (const piece of piecesOf(step)) this.take(file, ...piece);
+    if (!isAlone && isRun(call)) for (const a of args) this.follow(file, a, { isHanded: true });
+    else this.follow(file, call);
+    if (isAlone) return;
+    // { method: "GET", url: "/x", handler }, which something else turns into a route
+    if (ts.isObjectLiteralExpression(call)) this.within(file, call.properties, call);
     this.around(file, call);
   }
   /** Of a class or an object of functions only this. Its parts come when something asks for them. */
-  private takeHead(file: Parsed, n: ts.Node, parts: ts.NodeArray<ts.Node>, isMinor = false) {
+  private takeHead(file: Parsed, n: ts.Node, parts: ts.NodeArray<ts.Node>, worth?: Worth) {
     this.taken.add(n);
     this.take(file, startOf(file.sf, n), parts.pos);
-    this.holds({ file, members: parts, of: n, isMinor });
+    this.holds({ file, members: parts, of: n });
     if (!ts.isClassLike(n) || isTable(n)) return;
-    for (const d of ts.getDecorators(n) ?? []) this.follow(file, d, { isMinor, isPart: true });
-    for (const h of n.heritageClauses ?? []) this.follow(file, h, { isMinor, isPart: true });
+    const said = [...(ts.getDecorators(n) ?? []), ...(n.heritageClauses ?? [])];
+    for (const x of said) this.follow(file, x, { worth, isPart: true });
   }
   /** Its body, and of what it is given only what is used there. The rest something else may ask for. */
   private takeConstructor(file: Parsed, c: Made, by: Asker) {
     this.taken.add(c);
     if (this.fits(file, ...aroundGiven(file, c))) {
       for (const [from, to] of aroundGiven(file, c)) this.take(file, from, to);
-      this.follow(file, c.body, { isMinor: by.isMinor });
+      this.follow(file, c.body);
       const used = new Set(usesIn(c.body).names.map((u) => u.name));
       for (const p of c.parameters) {
-        const isUsed = !p.modifiers?.length || boundNames(p.name).some((n) => used.has(n));
+        const isUsed = boundNames(p.name).some((n) => used.has(n));
         if (isUsed) this.helper(file, p, { ...by, name: p.name.getText(file.sf), at: p });
       }
-    } else if (!by.isMinor) this.miss(by.name, DID_NOT_FIT, by.file, by.at);
+    } else this.miss(by.name, DID_NOT_FIT, by.file, by.at);
   }
   /** this.list, or handlers.list in the object this is written in */
   private around(file: Parsed, call: ts.Node) {
@@ -363,7 +393,7 @@ export class Picker {
     const next = this.later.shift();
     if (next) {
       this.takeCheck(next.step, next.name);
-      if (next.value) this.follow(next.step.file, next.value);
+      if (next.value) this.follow(next.step.file, next.value, { isHanded: next.isHanded });
       return true;
     }
     const last = this.last.shift();
@@ -373,21 +403,22 @@ export class Picker {
     return last !== undefined || shape !== undefined;
   }
 
-  miss(name: string, why: string, file: Parsed, at: ts.Node) {
+  miss(written: string, why: string, file: Parsed, at: ts.Node) {
+    const name = written.replace(/\s+/g, " "); // it is shown in a list, on one line
     const line = lineOf(file.sf, at.getStart(file.sf));
     const isSaid = (n: NotShown) => n.why === why || (n.file === file.path && n.line === line);
     if (this.notShown.some((n) => n.name === name && isSaid(n))) return;
     this.notShown.push({ name, why, file: file.path, line });
   }
 
-  private takeAsked({ file, members, of, isMinor }: Container) {
+  private takeAsked({ file, members, of }: Container) {
     for (const m of members) {
       if (this.taken.has(m) || this.waiting.has(m) || !this.isAsked(m, of)) continue;
       const name = (m as ts.NamedDeclaration).name?.getText(file.sf) ?? unnamed(m);
-      const by = { name, at: m, file, isMinor };
+      const by = { name, at: m, file };
       if (isMade(m)) {
         // It runs when the app starts, and not for a request. What it is given is known at once.
-        this.holds({ file, members: m.parameters.filter((p) => p.modifiers?.length), of, isMinor });
+        this.holds({ file, members: m.parameters.filter((p) => p.modifiers?.length), of });
         if (m.body.statements.length > 0) this.putAfter(file, m, by, this.depth + 1);
         else this.waiting.add(m);
       } else if (isTable(of) && !isFunction(m)) this.wait(file, m, by);
@@ -404,8 +435,7 @@ export class Picker {
     // Another route has nothing to do with this one, unless this one calls it: `this.close(id)`.
     if (this.otherRoutes.has(m)) return false;
     // A field can also be for the class that this one extends, and we may not have the code of that.
-    const isAlways =
-      !isFunction(m) && !ts.isParameter(m) && !(this.isExact && ts.isClassLike(of) && !extendsOne(of));
+    const isAlways = !isFunction(m) && !ts.isParameter(m) && (!this.isExact || extendsOne(of));
     return isAlways || this.isWanted(name.text, "any");
   }
   private putAfter(file: Parsed, node: ts.Node, by: Asker, depth = this.depth) {
@@ -422,12 +452,12 @@ export class Picker {
     if (this.taken.has(node) || !this.fits(file, [from, node.end])) return;
     this.taken.add(node);
     this.take(file, from, node.end);
-    if (!isTable(node) && !isTable(node.parent)) this.follow(file, node, { isMinor: true });
+    if (!isTable(node) && !isTable(node.parent)) this.follow(file, node, { worth: "data" });
   }
 
   /** Takes a helper if it still fits. Whoever asked for it is where a miss is reported. */
   private helper(file: Parsed, n: ts.Node, by: Asker, isItsTurn = false) {
-    if (this.taken.has(n) || isApp(n) || (this.waiting.has(n) && !isItsTurn)) return;
+    if (this.taken.has(n) || isApp(n)) return;
     if (isMade(n)) return this.takeConstructor(file, n, by);
     if (this.takeChoice(file, n, by)) return;
     const parts = partsOf(n);
@@ -441,10 +471,10 @@ export class Picker {
     if (this.isTaken(file, from, to)) return void this.taken.add(n);
     if (!isItsTurn && sizeOf(file, from, to) > this.most / 3) return this.putAfter(file, n, by);
     if (!this.fits(file, [from, to])) {
-      if (!by.isMinor) this.miss(by.name, DID_NOT_FIT, by.file, by.at);
+      if (by.worth !== "data") this.miss(by.name, DID_NOT_FIT, by.file, by.at);
       return;
     }
-    if (parts) return this.takeHead(file, n, parts, by.isMinor);
+    if (parts) return this.takeHead(file, n, parts, by.worth);
     this.taken.add(n);
     this.take(file, from, to);
     const { parent } = n;
@@ -455,7 +485,7 @@ export class Picker {
     }
     // `private orders: OrdersService` says what `this.orders` is.
     const isPart = ts.isParameter(n) || (ts.isPropertyDeclaration(n) && !isFunction(n)) || isMark(by.at);
-    this.follow(file, n, { isMinor: by.isMinor || isData(n), isPart });
+    this.follow(file, n, { worth: isData(n) ? "data" : by.worth, isPart });
   }
   /** `Status.Open` and `rights.seeOrders`: of a long list of values only the one that is used. */
   private takeChoice(file: Parsed, list: ts.Node, by: Asker): boolean {
@@ -474,9 +504,20 @@ export class Picker {
     ];
     if (this.fits(file, ...pieces)) {
       for (const [from, to] of pieces) this.take(file, from, to);
-      this.follow(file, one);
-    } else if (!by.isMinor) this.miss(`${by.name}.${by.member}`, DID_NOT_FIT, by.file, by.at);
+      this.follow(file, one, { worth: by.worth });
+    } else if (by.worth !== "data" && !isShape(list)) {
+      this.miss(`${by.name}.${by.member}`, DID_NOT_FIT, by.file, by.at);
+    }
     return true;
+  }
+
+  /** `let auth = open; if (LIVE) auth = check;` and `checks.push(check)`, each with what decides about it. */
+  private takeChanges(file: Parsed, made: ts.Node, { name, member }: Use) {
+    for (const call of changesOf(member ? [name, `${name}.${member}`] : [name], made.parent)) {
+      if (this.isTaken(file, call.getStart(file.sf), call.end)) continue;
+      this.belongs.push({ step: { file, call, args: [], isAlone: true, of: made }, depth: this.depth });
+      this.isNew = true;
+    }
   }
 
   /** Finds what a name stands for: near the use, at the top of the file, or in another file. */
@@ -486,6 +527,7 @@ export class Picker {
       if (!ts.isBlock(n) && !ts.isSourceFile(n) && !ts.isModuleBlock(n)) continue;
       for (const st of n.statements) {
         const imported = importedAs(st, use.name);
+        if (use.isHanded && (imported || declared(st).includes(use.name))) this.takeChanges(file, st, use);
         if (imported) {
           if (!this.taken.has(st) && !this.isKnown(imported.from) && !this.saysNothing(file, use, imported)) {
             this.taken.add(st);
@@ -519,7 +561,7 @@ export class Picker {
         if (this.fits(file, head)) this.take(file, ...head);
         else this.miss(use.name, DID_NOT_FIT, file, use.at);
       }
-      this.follow(file, loop.over);
+      this.follow(file, loop.over, { isHanded: use.isHanded });
     }
     const p = ts.isFunctionLike(n) && n.parameters.find((x) => boundNames(x.name).includes(use.name));
     if (!p || !ts.isParameter(p)) return;
@@ -528,7 +570,7 @@ export class Picker {
       const part = partOf(value, use.member);
       if (this.taken.has(part)) continue;
       this.taken.add(part);
-      this.later.push({ name: use.name, step, value: part });
+      this.later.push({ name: use.name, step, value: part, isHanded: use.isHanded });
     }
   }
 
@@ -566,13 +608,60 @@ export class Picker {
       if (!passedOn) return this.miss(use.name, `it was not found in ${target.path}`, file, use.at);
       found = [passedOn];
     }
-    for (const f of found) this.helper(f.file, f.node, { ...use, file });
+    for (const f of found) {
+      if (use.isHanded) this.takeChanges(f.file, f.node, { ...use, name: f.name ?? use.name });
+      this.helper(f.file, f.node, { ...use, file });
+    }
   }
 }
 
+/** The names that are used as they are: `auth`, `[auth]`, `{ preHandler: auth }`, `!isOpen`. Not inside of a call. */
+function handedIn(n: ts.Node): ts.Node[] {
+  if (ts.isIdentifier(n) || ts.isPropertyAccessExpression(n)) return [n];
+  if (isRun(n) || ts.isFunctionLike(n)) return [];
+  const out: ts.Node[] = [];
+  n.forEachChild((c) => {
+    out.push(...handedIn(c));
+  });
+  return out;
+}
+/** Each place in there where one of these names gets something new. */
+function changesOf(names: string[], scope: ts.Node): ts.Node[] {
+  const out: ts.Node[] = [];
+  const visit = (n: ts.Node) => {
+    const to = changedBy(n)?.getText();
+    if (to !== undefined && names.includes(to)) out.push(n);
+    n.forEachChild(visit);
+  };
+  visit(scope);
+  return out;
+}
+
+/** What is shown of a step: of a call on a router without the rest of its chain, of a class only its head. */
+function piecesOf({ file: { sf }, call, leaveOut, isAlone }: Step): Range[] {
+  if (isAlone || !isRun(call)) {
+    return [[startOf(sf, call), (ts.isClassLike(call) && partsOf(call)?.pos) || call.end]];
+  }
+  let first: ts.Expression = call; // what the chain is called on: `router`, or `router.route("/x")`
+  const head = ts.isCallExpression(call) ? routeCall(call) : undefined;
+  while (first !== head && ts.isCallExpression(first) && ts.isPropertyAccessExpression(first.expression)) {
+    first = first.expression.expression;
+  }
+  let top: ts.Node = call;
+  while (ts.isPropertyAccessExpression(top.parent) || ts.isCallExpression(top.parent)) top = top.parent;
+  const from = ts.isExpressionStatement(top.parent) ? startOf(sf, top.parent) : first.getStart(sf);
+  const on = ts.isPropertyAccessExpression(call.expression) ? call.expression.expression : undefined;
+  const pieces: Range[] = on ? [[from, first.end]] : [];
+  let at = on?.end ?? from;
+  for (const n of leaveOut ?? []) {
+    pieces.push([at, n.getStart(sf) + 1]);
+    at = n.end - 1;
+  }
+  return [...pieces, [at, call.end]];
+}
 /** What to call a check that has no name of its own. */
 function nameFor({ call, args, file, isAlone }: Step): string {
-  const first = args[0] ?? (isRun(call) && !isAlone ? call.arguments?.[0] : undefined);
+  const first = isAlone ? undefined : (args[0] ?? (isRun(call) ? call.arguments?.[0] : undefined));
   const own = (call as ts.NamedDeclaration).name ?? (isAlone ? call : undefined);
   return (first ?? own)?.getText(file.sf).slice(0, 60) ?? "a check";
 }
@@ -587,8 +676,8 @@ const aroundGiven = ({ sf }: Parsed, c: Made): Range[] => [
 ];
 const unnamed = (m: ts.Node) =>
   ts.isConstructorDeclaration(m) ? `constructor of ${m.parent.name?.text ?? "a class"}` : "a member";
-const extendsOne = (c: ts.ClassLikeDeclaration) =>
-  c.heritageClauses?.some((h) => h.token === ts.SyntaxKind.ExtendsKeyword) ?? false;
+const extendsOne = (n: ts.Node) =>
+  ts.isClassLike(n) && !!n.heritageClauses?.some((h) => h.token === ts.SyntaxKind.ExtendsKeyword);
 /** `this.guard = guard;` */
 const setsMember = (st: ts.Statement) =>
   ts.isExpressionStatement(st) &&

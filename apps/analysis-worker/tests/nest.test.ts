@@ -16,7 +16,7 @@ import { unreadFrameworks, whyNoRoutes } from "../src/frameworks.js";
 import { inputsRead } from "../src/inputs-read.js";
 import { nestApp } from "../src/nest.js";
 import { asPattern, type Listed, mayRunFor, nestAddress } from "../src/nest-address.js";
-import { codeHash, routeCode } from "../src/route-code.js";
+import { codeHash, MAX_CODE, routeCode } from "../src/route-code.js";
 import type { Candidate } from "../src/work-list.js";
 
 const asFiles = (files: Record<string, string>): EvidenceFile[] =>
@@ -126,26 +126,66 @@ describe("an address, as Nest puts it together", () => {
 });
 
 describe("the app that is started", () => {
+  const set = `app.setGlobalPrefix("api");`;
   it.each([
-    ["at the top of a file", `const app = await NestFactory.create(AppModule); await app.listen(3000);`],
+    [
+      "at the top of a file",
+      `const app = await NestFactory.create(AppModule); ${set} await app.listen(3000);`,
+    ],
     [
       "with options and a type",
-      `const app = await NestFactory.create<X>(AppModule, { cors: true }); app.listen(1);`,
+      `const app = await NestFactory.create<X>(AppModule, { cors: true }); ${set} app.listen(1);`,
     ],
-    ["with then", `NestFactory.create(AppModule).then((app) => app.listen(3000));`],
-    ["one after the other", `(await NestFactory.create(AppModule)).setGlobalPrefix("").listen(1);`],
+    ["with then", `NestFactory.create(AppModule).then((app) => { ${set} app.listen(3000); });`],
+    [
+      "with then, and a function that has a name",
+      `NestFactory.create(AppModule).then(start);\nfunction start(app) { ${set} }`,
+    ],
+    [
+      "with then twice",
+      `NestFactory.create(AppModule).then(async (a) => await a.init()).then((app) => { ${set} });`,
+    ],
+    [
+      "one after the other",
+      `(await NestFactory.create(AppModule)).enableShutdownHooks().setGlobalPrefix("api").listen(1);`,
+    ],
+    [
+      "with what is given back under another name",
+      `const app = await NestFactory.create(AppModule);\nlet kept;\nkept = ${set}`,
+    ],
     [
       "by a function",
-      `async function make() { const a = await NestFactory.create(AppModule); return a; }\nmake().then((a) => a.listen(1));`,
+      `async function make() { const a = await NestFactory.create(AppModule); return a; }\nmake().then((app) => { ${set} });`,
     ],
     [
-      "only made ready, for a function in a cloud",
-      `const app = await NestFactory.create(AppModule); await app.init();`,
+      "only made ready, and once, for a function in a cloud",
+      `let kept;\nasync function run() { if (!kept) { const app = await NestFactory.create(AppModule); ${set} kept = await app.init(); } return kept; }`,
+    ],
+    [
+      "under a name from before, and once",
+      `let app;\nasync function run() { if (!app) { app = await NestFactory.create(AppModule); ${set} } return app; }`,
+    ],
+    [
+      "made elsewhere, and once",
+      `const make = () => NestFactory.create(AppModule);\nlet kept;\nasync function run() { if (!kept) { const app = await make(); app.disable("x").setGlobalPrefix("api"); kept = app; } return kept; }`,
+    ],
+    [
+      "in a field",
+      `class Server { app; async start() { this.app = await NestFactory.create(AppModule); this.${set} } }`,
     ],
   ])("%s", (_name, start) => {
     expect(read(`${FROM_NEST}${A}\n@Module({ controllers: [A] }) class AppModule {}\n${start}`)).toEqual(
-      only("GET /a"),
+      only("GET /api/a"),
     );
+  });
+  it("then, by a function of the app's own that is not there, may have changed the addresses", () => {
+    const by = (from: string) =>
+      `${FROM_NEST.trimEnd()} import { start } from "${from}";\n${A}\n@Module({ controllers: [A] }) class AppModule {}\nNestFactory.create(AppModule).then(start).then(() => {});`;
+    expect(read(by("./gone"))).toEqual({ routes: ["GET /a"], notes: ["app.ts:4"] });
+    expect(codeOf(by("./gone")).notShown).toEqual(["start"]);
+    expect(read(by("a-package"))).toEqual(only("GET /a"));
+    const other = by("./gone").replace("create(AppModule).then", "create(AppModule); load().then");
+    expect(read(other)).toEqual(only("GET /a"));
   });
   it("over several files, with the names of its folders", () => {
     const got = read({
@@ -158,24 +198,31 @@ describe("the app that is started", () => {
     });
     expect(got).toEqual(only("GET /orders"));
   });
-  it("one that only looks something up is not the app that answers", () => {
+  it.each([
+    ["listens", "close()", "listen(1)"],
+    ["is made ready", "close()", "init()"],
+    ["listens, and not one that is only made ready", "init()", "listen(1)"],
+  ])("only the one that %s is the app that answers", (_name, first, second) => {
     const got = read(
       `${FROM_NEST}${A}\n@Controller("b") class B { @Get() b() {} }\n@Module({ controllers: [A] }) class One {}\n@Module({ controllers: [B] }) class Two {}
-async function docs() { const app = await NestFactory.create(Two); await app.close(); }
-async function start() { const app = await NestFactory.create(One); await app.listen(1); }`,
+async function docs() { const app = await NestFactory.create(Two); await app.${first}; }
+async function start() { const app = await NestFactory.create(One); await app.${second}; }`,
     );
     expect(got).toEqual({ routes: ["GET /a"], notes: ["app.ts:3"] });
   });
   it("without a start that can be seen, one line is reported and not each controller", () => {
-    const files = `${FROM_NEST}${A}\n@Controller("b") class B { @Get() b() {} }\n@Module({ controllers: [A, B] }) class AppModule {}`;
+    const files = `import { Controller, Get, Module } from "@nestjs/common";\n${A}\n@Controller("b") class B { @Get() b() {} }\n@Module({ controllers: [A, B] }) class AppModule {}`;
     expect(read(files)).toEqual({ routes: [], notes: ["app.ts:2"] });
     expect(said(files)).toEqual([expect.stringContaining("NestFactory.create")]);
+    expect(read({ "a.ts": files, "b.ts": files }).notes).toEqual(["a.ts:2"]);
   });
-  it("another create is not Nest's", () => {
-    for (const from of ["", `import { NestFactory as Shop } from "a-shop";`]) {
-      const files = `import { Get } from "@nestjs/core"; ${from}\n${A}\n@Module({ controllers: [A] }) class AppModule {}\nconst app = Shop.create(AppModule); app.listen(1);`;
-      expect(read(files)).toEqual(only());
-    }
+  it.each([
+    ["of the app's own", "Shop.create(AppModule)", ""],
+    ["of a package", "Shop.create(AppModule)", `import { NestFactory as Shop } from "a-shop";`],
+    ["that makes no website", "NestFactory.createApplicationContext(AppModule)", ""],
+  ])("a create %s is not where the app starts", (_name, made, head) => {
+    const files = `${FROM_NEST.trimEnd()} ${head}\n${A}\n@Module({ controllers: [A] }) class AppModule {}\nconst app = ${made}; app.listen(1);`;
+    expect(read(files)).toEqual({ routes: [], notes: ["app.ts:2"] });
   });
 });
 
@@ -201,8 +248,43 @@ describe("what is set on the app", () => {
   });
   it.each([
     ["the start", `app.setGlobalPrefix(process.env.PREFIX);`],
+    ["the start, that changes later", `let p = "api"; if (process.env.V2) p = "v2"; app.setGlobalPrefix(p);`],
+    ["the start, that gets longer", `let p = "api"; p += "/v2"; app.setGlobalPrefix(p);`],
+    [
+      "the start, that is only set when something goes wrong",
+      `try { load(); } catch { app.setGlobalPrefix("api"); }`,
+    ],
+    [
+      "the start, when a condition decides inside of a try",
+      `try { if (process.env.LIVE) app.setGlobalPrefix("api"); } catch (e) { stop(e); }`,
+    ],
     ["the start, when a condition decides", `if (process.env.LIVE) app.setGlobalPrefix("api");`],
+    ["the start, when a condition decides against it", `if (x) {} else app.setGlobalPrefix("api");`],
+    ["the start, when a short condition decides", `process.env.LIVE && app.setGlobalPrefix("api");`],
+    ["the start, when one of two is set", `x ? app.setGlobalPrefix("api") : app.setGlobalPrefix("b");`],
+    ["the start, when it is one of many", `switch (x) { case 1: app.setGlobalPrefix("api"); }`],
+    [
+      "the start, in a function that only a condition runs",
+      `if (process.env.LIVE) later(() => app.setGlobalPrefix("api"));`,
+    ],
+    [
+      "the start, when a condition decides about the one that asks for it",
+      `const P = "api"; if (process.env.LIVE) { if (P) app.setGlobalPrefix(P); }`,
+    ],
+    ["whether versions count", `if (process.env.LIVE) app.enableVersioning(); app.setGlobalPrefix("api");`],
+    [
+      "what is left out, in an object",
+      `app.setGlobalPrefix("api", { exclude: [{ path: process.env.OPEN, method: RequestMethod.GET }] });`,
+    ],
+    [
+      "the method that is left out",
+      `app.setGlobalPrefix("api", { exclude: [{ path: "a", method: process.env.OPEN }] });`,
+    ],
     ["what is left out", `app.setGlobalPrefix("api", { exclude: [process.env.OPEN] });`],
+    [
+      "what is left out, that changes later",
+      `const open = ["b"]; if (process.env.X) open.push("a"); app.setGlobalPrefix("api", { exclude: open });`,
+    ],
     ["what is left out, in a pattern", `app.setGlobalPrefix("api", { exclude: ["a/:id(\\\\d+)"] });`],
     ["what is left out, from a function", `app.setGlobalPrefix("api", { exclude: open() });`],
     ["a part of what is left out", `app.setGlobalPrefix("api", { exclude: ["b", ...open()] });`],
@@ -215,15 +297,24 @@ describe("what is set on the app", () => {
   });
   it.each([
     ["a list in another", `[...some, "b"]`],
+    ["a list of objects in another", `[...objects]`],
     ["a list that is worked out", "[...some, ...some].map((x) => `/${x}`)"],
   ])("what is left out may be %s", (_name, list) => {
-    const code = `const some = ["a"];\n${A}`;
+    const code = `const some = ["a"], objects = [{ path: "a", method: RequestMethod.GET }];\n${A}`;
     expect(with_(`app.setGlobalPrefix("api", { exclude: ${list} });`, code)).toEqual(only("GET /a"));
   });
   it("a condition about the start itself does not matter", () => {
     expect(with_(`if (PREFIX) app.setGlobalPrefix(PREFIX);`, `const PREFIX = "api";\n${A}`)).toEqual(
       only("GET /api/a"),
     );
+  });
+  it("nor does it that something may go wrong when it is set, for then there is no app", () => {
+    const setup = `try { await load(); app.setGlobalPrefix("api"); app.enableVersioning(); } catch (e) { stop(e); }`;
+    const code = `@Controller({ path: "a", version: "1" }) class A { @Get() list() {} }`;
+    expect(with_(setup, code)).toEqual(only("GET /api/v1/a"));
+  });
+  it("a start that is only filled in later is read", () => {
+    expect(with_(`let p; p = "api"; app.setGlobalPrefix(p);`)).toEqual(only("GET /api/a"));
   });
   it("in a function that is given the app, also from another file", () => {
     const got = read({
@@ -233,6 +324,50 @@ describe("what is set on the app", () => {
     });
     expect(got.routes).toEqual(["GET /api/a"]);
     expect(got.notes).toEqual([]);
+  });
+  it("in a function that is given it by another one, wherever that is written", () => {
+    const code = `function second(b) { b.setGlobalPrefix("api"); }\nfunction first(a) { second(a); }\n${A}`;
+    expect(with_("first(app);", code)).toEqual(only("GET /api/a"));
+  });
+  it("in a function that is given two apps, one of them by a longer way", () => {
+    const got = read(
+      `${FROM_NEST}${A}\n@Controller("b") class B { @Get() b() {} }\n@Module({ controllers: [A] }) class One {}\n@Module({ controllers: [B] }) class Two {}
+function third(app) { app.setGlobalPrefix("api"); }
+function second(app) { third(app); }
+function first(app) { second(app); }
+function before(app) { first(app); }
+function longBefore(app) { before(app); }
+async function one() { const app = await NestFactory.create(One); first(app); await app.listen(1); }
+async function two() { const app = await NestFactory.create(Two); longBefore(app); await app.listen(2); }`,
+    );
+    expect(got).toEqual(only("GET /api/a", "GET /api/b"));
+  });
+  it.each([
+    `set("x", 1)`,
+    "enableShutdownHooks()",
+    `disable("x")`,
+    "useGlobalPipes(new ValidationPipe())",
+    "register(x)",
+    `addHook("x", (a) => a)`,
+    "init()",
+    "then((a) => a)",
+    "catch(() => {})",
+    "finally(() => {})",
+    "getHttpAdapter()",
+    "getInstance()",
+  ])("app.%s is still the app", (what) => {
+    expect(with_(`app.${what}.setGlobalPrefix("api");`)).toEqual(only("GET /api/a"));
+  });
+  it("in a function that is only given the app when a condition says so: not made up", () => {
+    const code = `function second(b) { b.setGlobalPrefix("api"); }\nfunction first(a) { second(a); }\n${A}`;
+    expect(with_("if (process.env.LIVE) first(app);", code)).toEqual({ routes: [], notes: ["app.ts:2"] });
+  });
+  it("what something else is told is not told to the app", () => {
+    expect(with_(`app.get(Settings).setGlobalPrefix("api");`)).toEqual(only("GET /a"));
+  });
+  it("a class of the app's own that is given it by one that extends it is reported", () => {
+    const code = `class Base { constructor(b) { b.setGlobalPrefix("api"); } }\nclass Own extends Base { constructor(a) { super(a); } }\n${A}`;
+    expect(with_("new Own(app);", code)).toEqual({ routes: ["GET /a"], notes: ["app.ts:3"] });
   });
   it("a function of the app's own that is not there may have changed the addresses", () => {
     const files = app(A, { setup: "setup(app);", head: `import { setup } from "./gone";` });
@@ -262,6 +397,7 @@ describe("what is set on the app", () => {
     ["its class", V(""), one(`, version: "1"`), ["GET /v1/a"]],
     ["its method, over the class", V(""), one(`, version: "1"`, `@Version("2")`), ["GET /v2/a"]],
     ["several", V(""), one(`, version: ["1", "2"]`), ["GET /v1/a", "GET /v2/a"]],
+    ["one or none", V(""), one(`, version: ["1", VERSION_NEUTRAL]`), ["GET /v1/a", "GET /a"]],
     ["none at all", V(""), one(""), ["GET /a"]],
     [
       "none on purpose",
@@ -281,11 +417,19 @@ describe("what is set on the app", () => {
   ])("the version from %s", (_name, setup, code, routes) => {
     expect(with_(setup, code)).toEqual(only(...routes));
   });
+  it("a list of versions or of addresses that gets more later is reported", () => {
+    const list = `const all = ["1"];\nif (process.env.X) all.push("2");\n`;
+    expect(with_(V(""), list + one(", version: all"))).toEqual({ routes: [], notes: ["app.ts:4"] });
+    const at = `${list}@Controller(all) class A { @Get() a() {} }`;
+    expect(read(app(at))).toEqual({ routes: [], notes: ["app.ts:4"] });
+  });
   it("a version that is not in the address is reported", () => {
     const setup = V(`{ type: VersioningType.HEADER, header: "v" }`);
     expect(with_(setup, one(`, version: "1"`))).toEqual({ routes: [], notes: ["app.ts:6"] });
     expect(with_(setup, one(""))).toEqual(only("GET /a"));
     expect(with_(V(""), one(", version: process.env.V")).routes).toEqual([]);
+    const sign = V("{ type: VersioningType.URI, prefix: process.env.V }");
+    expect(with_(sign, one(`, version: "1"`))).toEqual({ routes: [], notes: ["app.ts:2"] });
   });
 });
 
@@ -314,7 +458,54 @@ describe("modules", () => {
       `${B}@Module({}) class BModule { static forRoot() { return { module: BModule, controllers: [B] }; } }`,
       "imports: [BModule.forRoot({ x: 1 })]",
     ],
+    [
+      "with settings, that names itself in another way",
+      `${B}@Module({}) class BModule { static forRoot() { return { module: this, controllers: [B] }; } }`,
+      "imports: [BModule.forRoot()]",
+    ],
+    [
+      "with settings that it is given",
+      `${B}@Module({}) class BModule { static forRoot(controllers) { return { module: BModule, controllers }; } }`,
+      "imports: [BModule.forRoot([B])]",
+    ],
+    [
+      "with settings, by the class above",
+      `${B}class Base { static forRoot() { return { module: BModule, controllers: [B] }; } }\n@Module({}) class BModule extends Base {}`,
+      "imports: [BModule.forRoot()]",
+    ],
+    [
+      "with settings that Nest makes",
+      `${B}const { Made } = new ConfigurableModuleBuilder().build();\n@Module({ controllers: [B] }) class BModule extends Made {}`,
+      "imports: [BModule.register({ x: 1 })]",
+    ],
     ["written as an object", `${B}class BModule {}`, "imports: [{ module: BModule, controllers: [B] }]"],
+    ["written as an object, with what it has itself", inB, "imports: [{ module: BModule }]"],
+    ["one of two, in a name", `${inB}const Shop = process.env.B ? BModule : Other;`, "imports: [Shop]"],
+    [
+      "two that import each other",
+      `${B}@Module({ imports: [forwardRef(() => C)], controllers: [B] }) class BModule {}\n@Module({ imports: [BModule] }) class C {}`,
+      "imports: [C]",
+    ],
+    [
+      "one for all others",
+      `${B}@Global() @Module({ controllers: [B] }) class BModule {}`,
+      "imports: [BModule]",
+    ],
+    [
+      "that is over another",
+      `${B}const common = { controllers: [B] };\n@Module({ controllers: [], ...common }) class BModule {}`,
+      "imports: [BModule]",
+    ],
+    [
+      "after something of a package",
+      `${B}@Module({ ...theirs, controllers: [B] }) class BModule {}`,
+      "imports: [BModule]",
+    ],
+    [
+      "what the class above has, when it does not say it itself",
+      `${B}@Module({ controllers: [B] }) class Base {}\n@Module({ providers: [] }) class BModule extends Base {}`,
+      "imports: [BModule]",
+    ],
     ["by a function", `${inB}function pick() { return BModule; }`, "imports: [pick()]"],
     [
       "on a class it extends",
@@ -322,8 +513,19 @@ describe("modules", () => {
       "imports: [C]",
     ],
   ])("%s", (_name, code, module) => {
-    const head = `import { ConditionalModule } from "@nestjs/config";`;
+    const head = `import { ConditionalModule } from "@nestjs/config"; import { ConfigurableModuleBuilder, Global } from "@nestjs/common"; import { theirs } from "a-package";`;
     expect(read(app(code, { module, head }))).toEqual(only("GET /b"));
+  });
+  it("not what another decorator says, or what something else is over", () => {
+    const code = `${A}\n${B}const common = { controllers: [B] };\n@Mark({ controllers: [B] }) @Module({ ...common, controllers: [] }) class C {}`;
+    expect(read(app(code, { module: "controllers: [A], imports: [C]" }))).toEqual({
+      routes: ["GET /a"],
+      notes: ["app.ts:3"],
+    });
+  });
+  it("not what the class above has, when it says it itself", () => {
+    const code = `${A}\n${B}@Module({ controllers: [B] }) class Base {}\n@Module({ controllers: [A] }) class C extends Base {}`;
+    expect(read(app(code, { module: "imports: [C]" }))).toEqual({ routes: ["GET /a"], notes: ["app.ts:3"] });
   });
   it("not what is put into another list there", () => {
     const code = `${A}\n${B}const all = [], other = [];\nlet more;\nall.push(A); other.push(B); more = [B];`;
@@ -341,6 +543,10 @@ describe("modules", () => {
   it("a controller that no module names has no routes, and is reported", () => {
     expect(read(app(`${A}\n${B}`))).toEqual({ routes: ["GET /a"], notes: ["app.ts:3"] });
   });
+  it("one without a route is not, whether a module names it or not", () => {
+    const code = `${A}\nclass Empty {}\n@Controller("none") class None {}`;
+    expect(read(app(code, { module: "controllers: [A, Empty]" }))).toEqual(only("GET /a"));
+  });
   it("a module of the app's own that is not there is reported, and may hold a check", () => {
     const files = app(A, {
       module: "controllers: [A], imports: [Gone, Known.forRoot()]",
@@ -348,6 +554,52 @@ describe("modules", () => {
     });
     expect(read(files)).toEqual({ routes: ["GET /a"], notes: ["app.ts:3"] });
     expect(codeOf(files).notShown).toEqual(["Gone"]);
+  });
+  it.each<[string, string, Around, string[], string[]]>([
+    ["a list of modules", A, { module: "controllers: [A], imports: gone" }, ["GET /a"], ["gone"]],
+    [
+      "a module from a function",
+      A,
+      { module: "controllers: [A], imports: [gone()]" },
+      ["GET /a"],
+      ["gone()"],
+    ],
+    [
+      "an object that is a module",
+      A,
+      { module: "imports: [{ module: gone, controllers: [A] }]" },
+      ["GET /a"],
+      ["gone"],
+    ],
+    [
+      "a function that gives nothing",
+      `${A} function none() { throw 1; }`,
+      { module: "controllers: [A], imports: [none()]" },
+      ["GET /a"],
+      ["none()"],
+    ],
+    ["what may be over it", A, { module: "controllers: [A], ...gone" }, [], []],
+    ["what a function puts over it", A, { module: "controllers: [A], ...gone()" }, [], []],
+    [
+      "all of a module",
+      `${A} @Module(gone) class C {}`,
+      { module: "controllers: [A], imports: [C]" },
+      ["GET /a"],
+      ["gone"],
+    ],
+    [
+      "one with a long name",
+      A,
+      { module: `controllers: [A], imports: [gone("${"x".repeat(99)}")]` },
+      ["GET /a"],
+      [`gone("${"x".repeat(54)}`],
+    ],
+  ])("%s of the app's own that cannot be read is reported", (_name, code, around, routes, notShown) => {
+    const files = app(code, { ...around, head: `import { gone } from "./gone";` });
+    const got = read(files);
+    expect(got.routes).toEqual(routes);
+    expect(got.notes.length).toBeGreaterThan(0);
+    if (routes.length > 0) expect(codeOf(files).notShown).toEqual(notShown);
   });
   it("a list of controllers that cannot be read is reported", () => {
     expect(read(app(A, { module: "controllers: [A, ...found()]" }))).toEqual({
@@ -380,10 +632,13 @@ describe("modules", () => {
     const head = `import { RouterModule as Theirs } from "a-package";`;
     expect(read(app(inB, { module, head }))).toEqual(only("GET /b"));
   });
-  it("and an address there that cannot be read is reported", () => {
-    const module = `imports: [BModule, RouterModule.register([{ path: process.env.X, children: [{ path: "y", module: BModule }] }])]`;
-    expect(read(app(inB, { module }))).toEqual({ routes: [], notes: ["app.ts:2"] });
-  });
+  it.each(["module: BModule", `children: [{ path: "y", module: BModule }]`])(
+    "and an address there that cannot be read is reported, for %s",
+    (what) => {
+      const module = `imports: [BModule, RouterModule.register([{ path: process.env.X, ${what} }])]`;
+      expect(read(app(inB, { module }))).toEqual({ routes: [], notes: ["app.ts:2"] });
+    },
+  );
 });
 
 describe("a controller", () => {
@@ -412,13 +667,13 @@ describe("a controller", () => {
     ],
     [
       "names",
-      `const P = { one: "a/one" } as const;\nenum E { Two = "two" }\n@Controller(P.one) class A { @Get(E.Two) a() {} }`,
+      `const P = { one: "a/one" } as const;\nenum E { One = "one", Two = "two" }\n@Controller(P.one) class A { @Get(E.Two) a() {} }`,
       ["GET /a/one/two"],
     ],
     [
       "text put together",
-      "const V = 'v1';\n@Controller(`${V}/a`) class A { @Get('/x'.slice(1)) a() {} }",
-      ["GET /v1/a/x"],
+      "const V = 'v1';\n@Controller(`${V}/a`) class A { @Get('/x'.slice(1)) a() {} @Get('/y'.substring(1)) b() {} }",
+      ["GET /v1/a/x", "GET /v1/a/y"],
     ],
     [
       "another way to say it",
@@ -429,6 +684,21 @@ describe("a controller", () => {
       "the same, for a GET",
       `@Controller("a") class A { @RequestMapping({ path: "x" }) a() {} }`,
       ["GET /a/x"],
+    ],
+    [
+      "the same, without an address",
+      `@Controller("a") class A { @RequestMapping({ method: RequestMethod.POST }) a() {} }`,
+      ["POST /a"],
+    ],
+    [
+      "two on one method: the first",
+      `@Controller("a") class A { @Get("x") @Post("y") a() {} }`,
+      ["GET /a/x"],
+    ],
+    [
+      "its own address, and not the one above",
+      `@Controller("x") class Base { @Get() a() {} }\n@Controller("a") class A extends Base {}`,
+      ["GET /a"],
     ],
     [
       "from a class that it extends",
@@ -463,6 +733,11 @@ describe("a controller", () => {
     [
       "a decorator of the app's own",
       `function Read(path) { return applyDecorators(Get(path), UseGuards(G)); }\nclass G { canActivate() {} }\n@Controller("a") class A { @Read("x") a() {} }`,
+      ["GET /a/x"],
+    ],
+    [
+      "one of those that sounds like a route",
+      `const OrderHandler = (path) => applyDecorators(Get(path), Mark("route"));\n@Controller("a") class A { @OrderHandler("x") a() {} }`,
       ["GET /a/x"],
     ],
     [
@@ -512,12 +787,21 @@ describe("a controller", () => {
       `@RequestMapping({ path: "x", method: RequestMethod.SEARCH }) a() {}`,
       "a method that Gatehouse cannot call",
     ],
+    [
+      "a method from a setting",
+      `@RequestMapping({ path: "x", method: process.env.M }) a() {}`,
+      "a method that Gatehouse cannot call",
+    ],
     ["a pattern", `@Get("files/*path") a() {}`, "a pattern"],
     ["an address from a setting", `@Get(process.env.X) a() {}`, "worked out while the program runs"],
+    ["a piece out of a text", `@Get("xyz".slice(1, 2)) a() {}`, "worked out while the program runs"],
+    ["a piece from where we cannot tell", `@Get("xyz".slice(n)) a() {}`, "worked out while the program runs"],
+    ["a text that is changed", `@Get("ab".repeat(1)) a() {}`, "worked out while the program runs"],
     ["a decorator of a package that may make a route", `@TsRestHandler(contract) a() {}`, "may make a route"],
+    ["one of the app's own that is not there", `@OrderRoute("x") a() {}`, "may make a route"],
   ])("%s is reported, and no address is made up", (_name, method, text) => {
     const files = app(`@Controller("a") class A {\n${method}\n@Get("ok") ok() {} }`, {
-      head: `import { TsRestHandler } from "@ts-rest/nest";`,
+      head: `import { TsRestHandler } from "@ts-rest/nest"; import { OrderRoute } from "./gone";`,
     });
     expect(read(files)).toEqual({ routes: ["GET /a/ok"], notes: ["app.ts:3"] });
     expect(said(files)).toEqual([expect.stringContaining(text)]);
@@ -526,9 +810,21 @@ describe("a controller", () => {
     const code = `@Controller({ path: "a", host: "admin.example.com" }) class A { @Get() a() {} }`;
     expect(read(app(code))).toEqual({ routes: [], notes: ["app.ts:2"] });
   });
-  it("Swagger's decorators are no routes", () => {
-    const code = `@Controller("a") class A { @Get() @ApiHeader({ name: "x" }) @EventPattern("x") a() {} }`;
-    const head = `import { ApiHeader } from "@nestjs/swagger"; import { EventPattern } from "@nestjs/microservices";`;
+  it("one whose own decorator is not there is reported", () => {
+    const head = `import { ApiController } from "./gone";`;
+    const code = `@ApiController("a") class A { @Get() a() {} }`;
+    expect(read(app(code, { head }))).toEqual({ routes: [], notes: ["app.ts:2"] });
+    expect(said(app(code, { head }))).toEqual([expect.stringContaining("address of this controller")]);
+  });
+  it("Swagger's decorators are no routes, nor are those of a package that says nothing about routes", () => {
+    const code = `@Controller("a") class A { @Get() @ApiHeader({ name: "x" }) @EventPattern("x") @ApiExcludeEndpoint() @Audited() a() {} }`;
+    const head = `import { ApiExcludeEndpoint, ApiHeader } from "@nestjs/swagger"; import { EventPattern } from "@nestjs/microservices"; import { Audited } from "audits";`;
+    expect(read(app(code, { head }))).toEqual(only("GET /a"));
+  });
+  it("nor is what one of the app's own decorators calls to work something out", () => {
+    const own = `import { routeName } from "./gone";\nconst Named = () => applyDecorators(ApiHeader({ name: routeName() }));`;
+    const head = `import { ApiHeader } from "@nestjs/swagger"; ${own}`;
+    const code = `@Controller("a") class A { @Get() @Named() a() {} }`;
     expect(read(app(code, { head }))).toEqual(only("GET /a"));
   });
 });
@@ -596,6 +892,27 @@ describe("what runs before a route", () => {
     expect(runs(app(code, around))).toEqual(both);
   });
 
+  it("what a guard changes about the check of its package", () => {
+    const own = ["canActivate", "getAuthenticateOptions", "getRequest", "handleRequest"];
+    const members = [...own, "other"].map((m) => `${m}() { return "RUNS_${m}"; }`).join(" ");
+    const code = `class Own extends AuthGuard("jwt") { ${members} }\n@Controller("a") class A { @UseGuards(Own) @Get() a() {} }`;
+    const { sent } = codeOf(app(code, { head: `import { AuthGuard } from "@nestjs/passport";` }));
+    expect([...sent.matchAll(/RUNS_(\w+)/g)].map((m) => m[1]).sort()).toEqual(own);
+  });
+  it("of two apps that have one controller the checks of both, and only there", () => {
+    const start = (name: string, of: string, setup = "") =>
+      `async function ${name}() { const app = await NestFactory.create(${of}); ${setup} await app.listen(1); }`;
+    const files = `${FROM_NEST.trimEnd()} import { Gone } from "./gone";\n${G}${guard("Other")}${A}\n@Controller("b") class B { @Get() b() {} }
+@Module({ controllers: [A, B] }) class One {}\n@Module({ controllers: [A], imports: [Gone] }) class Two {}
+${start("one", "One", "app.useGlobalGuards(new Signed());")}\n${start("two", "Two", "app.useGlobalGuards(new Other());")}`;
+    const a = codeOf(files);
+    expect(a.sent).toMatch(/RUNS_Signed[\s\S]*RUNS_Other/);
+    expect(a.notShown).toEqual(["Gone"]);
+    const b = codeOf(files, "/b");
+    expect(b.sent).toContain("RUNS_Signed");
+    expect(b.sent).not.toContain("RUNS_Other");
+    expect(b.notShown).toEqual([]);
+  });
   it("not the guard of another method, another class or another app", () => {
     const code = `${G}${guard("Other")}@Controller("a") class A { @Get() a() {} @UseGuards(Signed) @Post() b() {} }\n@UseGuards(Other) @Controller("b") class B { @Get() b() {} }`;
     const files = app(code, { module: "controllers: [A, B]" });
@@ -649,6 +966,32 @@ describe("what runs before a route", () => {
     });
     expect(got).toEqual(routes);
   });
+  it("middleware for a class is not for one that extends it", () => {
+    const code = `class Base { @Get() a() {} }\n@Controller("a") class A extends Base {}\n@Controller("b") class B extends Base {}`;
+    const files = inModule("consumer.apply(Signed).forRoutes(Base, B);", code).replace("[A]", "[A, B]");
+    expect(runs(files)).toEqual([]);
+    expect(runs(files, "/b")).toEqual(both);
+  });
+  it("middleware goes by the address without the start that all share", () => {
+    const files = inModule(`consumer.apply(Signed).forRoutes("a");`).replace(
+      "await app.listen",
+      `app.setGlobalPrefix("api"); await app.listen`,
+    );
+    expect(runs(files, "/api/a")).toEqual(both);
+  });
+  it("middleware that is set in one line with other middleware", () => {
+    const code = `${guard("Other").replace("canActivate(context)", "use(context)")}@Controller("a") class A { @Get() a() {} @Get("b") b() {} }`;
+    const files = inModule(
+      `consumer.apply(Signed).exclude("a/b").forRoutes("a").apply(Other).forRoutes("a/b");`,
+      code,
+    );
+    expect(runs(files, "/a")).toEqual(both);
+    expect(runs(files, "/a/b")).toContain("RUNS_Other");
+  });
+  it("middleware that is chosen in one line, and gets its addresses in another", () => {
+    const { sent } = codeOf(inModule(`const set = consumer.apply(Signed); set.forRoutes("*");`));
+    expect(sent).toContain(`set.forRoutes("*")`);
+  });
   it("middleware of the app, everywhere or below one address", () => {
     const fn = `function signed(req, res, next) { return "RUNS_Signed" && user(req); }\nfunction user() { return "HELPS_Signed"; }\n`;
     expect(runs(app(fn + A, { setup: "app.use(signed);" }))).toEqual(both);
@@ -657,6 +1000,39 @@ describe("what runs before a route", () => {
     expect(
       runs(app(fn + A, { setup: `app.setGlobalPrefix("api"); app.use("/api", signed);` }), "/api/a"),
     ).toEqual(both);
+  });
+  it.each<[string, string, string, string[]]>([
+    ["the server under the app", "", "app.getHttpAdapter().getInstance().use(signed);", both],
+    [
+      "that server, as Fastify calls it",
+      "",
+      `app.getHttpAdapter().getInstance().addHook("x", signed);`,
+      both,
+    ],
+    ["the app itself, as Fastify calls it", "", "await app.register(signed);", both],
+    ["something else that the app has", "", "app.get(Other).use(signed);", []],
+    ["a server of its own", "const server = express(); server.use(signed);", "", both],
+    ["another server", "const server = express(), other = express(); other.use(signed);", "", []],
+  ])("what is put on %s", (_name, before, setup, are) => {
+    const code = `import express from "express"; import { ExpressAdapter } from "@nestjs/platform-express";\nfunction signed(req) { return "RUNS_Signed" && user(req); }\nfunction user() { return "HELPS_Signed"; }\n${before}\n${A}`;
+    const files = app(code, { setup });
+    const on = before
+      ? files.replace("create(AppModule)", "create(AppModule, new ExpressAdapter(server))")
+      : files;
+    expect(on).toContain(before ? "ExpressAdapter(server)" : "create(AppModule);");
+    expect(runs(on)).toEqual(are);
+  });
+  it("middleware of a class that the module extends, unless it has its own", () => {
+    const of = (own: string) =>
+      runs(
+        app(
+          `${M}class Base { configure(consumer) { consumer.apply(Signed).forRoutes("*"); } }\n@Module({ controllers: [A] }) class C extends Base { ${own} }\n${A}`,
+          { module: "imports: [C]" },
+        ),
+      );
+    expect(of("")).toEqual(both);
+    expect(of("configure(consumer) {}")).toEqual([]);
+    expect(of("configure(consumer) { super.configure(consumer); }")).toEqual(both);
   });
   it("middleware that is set in a way that cannot be followed is shown as it is", () => {
     const { sent } = codeOf(inModule(`for (const m of all) build(consumer, m);`));
@@ -668,6 +1044,11 @@ describe("what runs before a route", () => {
     expect(runs(app(own + A, { setup: "app.useGlobalInterceptors(new Fill());" }))).toHaveLength(2);
     const module = "controllers: [A], providers: [{ provide: APP_INTERCEPTOR, useClass: Fill }]";
     expect(runs(app(own + A, { module }))).toHaveLength(2);
+    for (const by of ["useExisting: Fill", "useValue: new Fill()", "useFactory: () => new Fill()"]) {
+      const other = module.replace("useClass: Fill", by);
+      expect(other).toContain(by);
+      expect(runs(app(own + A, { module: other }))).toHaveLength(2);
+    }
     const pipe = guard("Check").replace("canActivate(context)", "transform(context)");
     expect(
       runs(app(`${pipe}@Controller("a") class A { @Get(":id") a(@Param("id", Check) id) {} }`), "/a/{id}"),
@@ -678,30 +1059,98 @@ describe("what runs before a route", () => {
   });
 
   it("of packages only what may be a check is shown, and nothing is said to be missing", () => {
-    const head = `import helmet from "helmet"; import passport from "passport"; import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler"; import { AuthModule } from "@acme/auth"; import { Loggers } from "nest-loggers";`;
+    const head = `import helmet from "helmet"; import passport from "passport"; import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler"; import { Realms } from "@acme/auth"; import { SessionModule } from "@acme/kit"; import { Loggers } from "nest-loggers";`;
     const { sent, notShown } = codeOf(
-      app(A, {
+      app(`${A}\nclass OwnReflector {}`, {
         head,
         setup: "app.use(helmet()); app.use(passport.initialize()); app.useGlobalPipes(new ValidationPipe());",
         module:
-          "controllers: [A], imports: [ThrottlerModule.forRoot({ limit: 10 }), AuthModule.forRoot({ realm: 'x' }), Loggers], providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }]",
-      }),
+          "controllers: [A], imports: [ThrottlerModule.forRoot({ limit: 10 }), Realms.forRoot({ realm: 'x' }), SessionModule, Loggers], providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_INTERCEPTOR, useClass: ClassSerializerInterceptor }, { provide: Reflector, useClass: OwnReflector }]",
+      })
+        .replace("Version, ", "Version, ClassSerializerInterceptor, ")
+        .replace("NestFactory, ", "NestFactory, Reflector, ")
+        .replace(
+          "class AppModule {}",
+          `class AppModule { configure(c) { c.apply(helmet()).forRoutes("*"); } }`,
+        ),
     );
     expect(sent).toMatch(/passport\.initialize\(\)/);
-    expect(sent).toMatch(/AuthModule\.forRoot\(\{ realm/);
+    expect(sent).toMatch(/Realms\.forRoot\(\{ realm[^\n]*SessionModule/);
     expect(sent).toMatch(/provide: APP_GUARD, useClass: ThrottlerGuard/);
-    expect(sent).not.toMatch(/use\(helmet|useGlobalPipes|limit: 10|Loggers\]/);
+    expect(sent).not.toMatch(/helmet\(|useGlobalPipes|limit: 10|Loggers\]|Serializer|Reflector/);
     expect(notShown).toEqual([]);
   });
-  it("a list of providers that cannot be read may hold a check, when one is found that no module names", () => {
-    const head = `import { more } from "./more";`;
-    const module = "controllers: [A], providers: more()";
-    expect(codeOf(app(A, { head, module })).notShown).toEqual([]);
+  it("a provider of the app's own that cannot be read may be a guard, so it is named", () => {
+    const head = `import { more } from "./more";\nimport { theirs } from "a-package";`;
+    const named = (providers: string, code = A) =>
+      codeOf(app(code, { head, module: `controllers: [A], providers: ${providers}` })).notShown;
+    expect(named("more()")).toEqual(["more()"]);
+    expect(named("[more()]")).toEqual(["more()"]);
+    expect(named("[more]")).toEqual(["more"]);
+    expect(named("[...more]")).toEqual(["more"]);
+    expect(named("[theirs, theirs()]")).toEqual([]);
+    // Also when another guard is known, for every route needs all of them.
+    const guard = `{ provide: APP_GUARD, useClass: G }`;
+    expect(named(`[${guard}, more]`, `class G { canActivate() {} }\n${A}`)).toEqual(["more"]);
+    // It is where we have to look, so a guard that is found elsewhere is not named as well.
     const files = {
-      "app.ts": app(A, { head, module }),
-      "b.ts": `import { APP_GUARD } from "@nestjs/core"; export const x = { provide: APP_GUARD, useClass: Y };`,
+      "app.ts": app(A, { head, module: "controllers: [A], providers: [more]" }),
+      "b.ts": `import { APP_GUARD } from "@nestjs/core"; export const x = ${guard};`,
     };
-    expect(codeOf(files).notShown).toEqual(["more()"]);
+    expect(codeOf(files).notShown).toEqual(["more"]);
+  });
+  it("a guard for all routes that no app was seen to use is named, and one of another app is not", () => {
+    const guard = "{ provide: APP_GUARD, useClass: G }";
+    const lost = `import { APP_GUARD } from "@nestjs/core"; export const own = ${guard}; class G {}`;
+    const files = { "app.ts": app(A), "guard.ts": lost };
+    expect(codeOf(files).notShown).toEqual([guard]);
+    const other = `import { Module } from "@nestjs/common"; import { NestFactory } from "@nestjs/core"; import { own } from "./guard"; @Module({ providers: [own] }) class Other {}\nNestFactory.create(Other).then((x) => x.listen(1));`;
+    expect(codeOf({ ...files, "other.ts": other }).notShown).toEqual([]);
+  });
+  it("code that is made of itself does not stop the reading, and what it has is found", () => {
+    const G = `class G { canActivate() { return "OWN"; } }`;
+    const g = "{ provide: APP_GUARD, useClass: G }";
+    const M = `@Module({}) class M {}`;
+    const cases: [string, string][] = [
+      [`function all(n) { return n ? all(n - 1) : [${g}]; }`, "providers: all(2)"],
+      [`let all = [];\nall = [...all, ${g}];\nall = all.concat(all);\nall.push(...all);`, "providers: all"],
+      [`const x = [], y = [];\nx.push(...y, ${g});\ny.push(...x);`, "providers: [...x, ...y]"],
+      [
+        `${M}\nfunction make(n) { return n ? make(n - 1) : { module: M, providers: [${g}] }; }`,
+        "imports: [make(1)]",
+      ],
+      [`${M}\nconst o = { module: M, imports: [], providers: [${g}] };\no.imports.push(o);`, "imports: [o]"],
+      [`function one(n) { return n ? one(n - 1) : ${g}; }`, "providers: [one(1)]"],
+      [`const o = { ...o, providers: [${g}] };\n@Module(o) class N {}`, "imports: [N]"],
+      [`@Module({ imports: [forwardRef(() => N)], providers: [${g}] }) class N {}`, "imports: [N]"],
+    ];
+    for (const [code, module] of cases) {
+      const files = app(`${G}\n${code}\n${A}`, { module: `controllers: [A], ${module}` });
+      expect([code, codeOf(files).sent.includes("OWN")]).toEqual([code, true]);
+    }
+    // Nothing can be found in these.
+    const places = `const all = [{ path: "x", module: AppModule, children: all }];`;
+    const router = {
+      head: `import { RouterModule } from "@nestjs/core";`,
+      module: "controllers: [A], imports: [RouterModule.register(all)]",
+    };
+    expect(read(app(`${places}\n${A}`, router)).routes).toEqual(["GET /x/a"]);
+    const twice = `function a() { return b(); }\nfunction b() { return a(); }`;
+    expect(
+      read(app(`${twice}\n${A}`, { module: "controllers: [A], providers: a(), imports: [a()]" })).routes,
+    ).toEqual(["GET /a"]);
+    const paths = `const paths = ["a", ...paths];\n@Controller(paths) class A { @Get() a() {} }`;
+    expect(read(app(paths)).routes).toEqual(["GET /a"]);
+    const open = `const open = ["a", ...open]; app.setGlobalPrefix("api", { exclude: open });`;
+    expect(read(app(A, { setup: open }))).toEqual({ routes: [], notes: ["app.ts:6"] });
+  });
+  it("of a class that is too long to be sent it is still shown how it starts", () => {
+    const other = `other() { return "${"x".repeat(MAX_CODE)}"; }`;
+    const code = `@UseGuards(Own) @Controller("a") class A { @Get() a() {} ${other} }\nclass Own { canActivate() { return "OWN"; } }`;
+    const { sent, notShown } = codeOf(app(code));
+    expect(sent).toContain(`@UseGuards(Own) @Controller("a") class A {`);
+    expect(sent).toContain(`"OWN"`);
+    expect(notShown).toEqual([]);
   });
   it("one that is in the way of every route comes after what the route itself calls", () => {
     // Together they are too long for one question. What is left out is the check that is furthest away.
@@ -715,15 +1164,47 @@ describe("what runs before a route", () => {
     expect(notShown).toEqual(["deep"]);
   });
   it("what does not ask who somebody is comes last", () => {
-    const long = (name: string, word: string) =>
-      `function ${name}(req, res, next) {\n${`  step(req, '${word}');\n`.repeat(200)}\n}\n`;
+    const body = (word: string) => `(req, res, next) {\n${`  step(req, '${word}');\n`.repeat(200)}\n}`;
+    const signed = `function signed${body("session")}\n`;
     const setup = "app.use(redirect); app.use(signed);";
-    const { sent, notShown } = codeOf(
-      app(`${long("redirect", "language")}${long("signed", "session")}${A}`, { setup }),
-    );
+    const { sent, notShown } = codeOf(app(`function redirect${body("language")}\n${signed}${A}`, { setup }));
     expect(sent).toContain("'session'");
     expect(sent).not.toContain("'language'");
     expect(notShown).toEqual(["redirect"]);
+    // A class that only names somebody in another place does not ask either.
+    const Page = `class Page { constructor(users: Users) {} use${body("language")} }\n`;
+    const page = codeOf(
+      app(`${Page}${signed}${A}`, { setup })
+        .replace(
+          "class AppModule {}",
+          `class AppModule { configure(consumer) { consumer.apply(Page).forRoutes("*"); } }`,
+        )
+        .replace("app.use(redirect);", ""),
+    );
+    expect(page.sent).toContain("'session'");
+    expect(page.sent).not.toContain("'language'");
+  });
+  it("a guard of the app does not, whatever is in it, nor does a line about a package's check", () => {
+    // Many small pieces, so that nothing is left for what comes last.
+    const many = Array.from({ length: 500 }, (_, i) => `const s${i} = () => ${i};`).join("\n");
+    const calls = Array.from({ length: 500 }, (_, i) => `s${i}()`).join();
+    const code = `${many}\nfunction all() { return [${calls}]; }\nclass Hours { canActivate() { return "OPEN"; } }\nclass Days { canActivate() { return "DAYS"; } }\nclass Times { intercept() { return "TIMES"; } }\n@Controller("a") class A { @Get() a() { return all(); } }`;
+    const setup =
+      "app.useGlobalGuards(new Hours()); app.use(passport.initialize()); app.use(other); app.useGlobalInterceptors(new Times());";
+    const head = `import passport from "passport"; const other = () => "OTHER";`;
+    const module =
+      "controllers: [A], providers: [{ provide: APP_GUARD, useClass: Days }, { provide: APP_INTERCEPTOR, useClass: Times }]";
+    const files = app(code, { setup, head, module }).replace(
+      "class AppModule {}",
+      `class AppModule { configure(consumer) { const set = consumer.apply(other); set.forRoutes("*"); } }`,
+    );
+    const { sent, notShown } = codeOf(files);
+    expect(sent).toMatch(/"OPEN"[\s\S]*"DAYS"/);
+    expect(sent).toContain("passport.initialize()");
+    expect(sent).toContain(`set.forRoutes("*")`);
+    expect(sent).not.toMatch(/"OTHER"|"TIMES"/);
+    const last = ["other", "{ provide: APP_INTERCEPTOR, useClass: Times }", "new Times()"];
+    expect(notShown.filter((n) => !/^s\d+$/.test(n))).toEqual(last);
   });
 });
 
@@ -786,6 +1267,13 @@ describe("what Nest puts in the place of a name", () => {
     const { sent } = codeOf(app(code, { module, head: `import { Theirs } from "a-package";` }));
     expect(sent).toContain("IN_SQL");
     expect(sent.includes("BY_NAME")).toBe(by.endsWith("pick()"));
+  });
+  it("what a module is given and passes on to its guard, such as where that does not count", () => {
+    const code = `@Injectable() class G { constructor(@Inject("OPEN") private open) {} canActivate(c) { return this.open.includes(c.path); } }\n@Module({}) class AuthModule { static with(open) { return { module: AuthModule, providers: [{ provide: "OPEN", useValue: open }, { provide: APP_GUARD, useClass: G }] }; } }\n${A}`;
+    const module = `controllers: [A], imports: [AuthModule.with(["/a"])]`;
+    const { sent, notShown } = codeOf(app(code, { module }));
+    expect(sent).toContain(`AuthModule.with(["/a"])`);
+    expect(notShown).toEqual([]);
   });
   it("a word that no module gives a meaning, by its type", () => {
     const code = `@Injectable() class Orders { find() { return "FOUND"; } }\n@Controller("a") class A { constructor(@Inject("GONE") private orders: Orders) {} @Get() a() { return this.orders.find(); } }`;
@@ -887,6 +1375,15 @@ describe("what Nest puts in the place of a name", () => {
     const { sent, notShown } = codeOf(app(code, { head: passport }));
     expect([...sent.matchAll(/BY_(\w+)/g)].map((m) => m[1])).toEqual(are);
     expect(notShown).toEqual(isMissing ? [on] : []);
+  });
+  it("and one that is only put in its list later counts as well", () => {
+    // As a public app from GitHub has it: with `public` nobody has to sign in.
+    const Way = `const Way = (options) => {\n  const ways = ["jwt"];\n  if (options?.public) ways.push("public");\n  return AuthGuard(ways);\n};\n`;
+    const code = `${strategy("Jwt", `Strategy, "jwt"`)}${strategy("Public", `Strategy, "public"`)}${Way}@Controller("a") class A { @UseGuards(Way()) @Get() a() {} }`;
+    const { sent, notShown } = codeOf(app(code, { head: passport }));
+    expect(sent).toContain("BY_Jwt");
+    expect(sent).toContain("BY_Public");
+    expect(notShown).toEqual([]);
   });
   it.each<[string, string]>([
     ["its own name", `Strategy, process.env.NAME`],
@@ -998,9 +1495,16 @@ describe("what a route asks for", () => {
   const CHECKED = "app.useGlobalPipes(new ValidationPipe());";
   const LIBS = `import { IsInt, IsOptional, IsString, ValidateIf } from "class-validator"; import { IntersectionType, OmitType, PartialType, PickType } from "@nestjs/mapped-types"; import { createZodDto, ZodValidationPipe } from "nestjs-zod"; import { z } from "zod";`;
   const NEW = `class New { @IsInt() product: number; @IsString() @IsOptional() note?: string; @IsInt() count = 1; bare: string; static x = 1; }\n`;
-  const inputs = (args: string, { code = NEW, body = "", setup = CHECKED, method = "Post" } = {}) => {
+  const inputs = (
+    args: string,
+    { code = NEW, body = "", setup = CHECKED, method = "Post", on = "", more = "", module = "" } = {},
+  ) => {
     const got = codeOf(
-      app(`${code}@Controller("a") class A { @${method}() a(${args}) { ${body} } }`, { setup, head: LIBS }),
+      app(`${code}@Controller("a") class A ${more} { ${on} @${method}() a(${args}) { ${body} } }`, {
+        setup,
+        head: LIBS,
+        module: `controllers: [A], providers: [${module}]`,
+      }),
       "/a",
       method.toUpperCase(),
     ).inputs;
@@ -1012,6 +1516,27 @@ describe("what a route asks for", () => {
     ["a class it extends", "@Body() x: More", { code: `${NEW}class More extends New {}\n` }],
     ["a pipe on the class", "@Body() x: New", { setup: "", code: `${NEW}@UsePipes(new ValidationPipe())\n` }],
     ["a pipe on the parameter", "@Body(new ValidationPipe()) x: New", { setup: "" }],
+    [
+      "a pipe on the class above",
+      "@Body() x: New",
+      { setup: "", code: `${NEW}@UsePipes(ValidationPipe) class Base {}\n`, more: "extends Base" },
+    ],
+    ["a pipe on the method", "@Body() x: New", { setup: "", on: "@UsePipes(new ValidationPipe())" }],
+    [
+      "a pipe of the module",
+      "@Body() x: New",
+      { setup: "", module: "{ provide: APP_PIPE, useClass: ValidationPipe }" },
+    ],
+    [
+      "what is no pipe, though it is given one",
+      "@Body() x: New",
+      {
+        setup: "",
+        on: "@Mark(new ValidationPipe())",
+        module: "{ provide: APP_INTERCEPTOR, useClass: ValidationPipe }",
+      },
+      "product expected, note optional, count optional, bare expected",
+    ],
     [
       "a pipe of the app's own",
       "@Body(Check) x: New",
@@ -1168,6 +1693,7 @@ describe("what a route asks for", () => {
       "reason needed",
     ],
     ["one that may be missing", `@Body("reason") x?: string`, {}, "reason optional"],
+    ["one with a usual value", `@Body("reason") x = "none"`, {}, "reason optional"],
     ["a type that a package makes", "@Body() x: Prisma.OrderCreateInput", {}, " unclear"],
     ["part of a type that cannot be read", "@Body() x: New & Gone", {}, " unclear"],
     [
@@ -1226,7 +1752,7 @@ describe("what a route asks for", () => {
     );
   });
   it("follows the body into the service, and does not mix up two methods with one name", () => {
-    const code = `@Injectable() class Orders { create(who, order) { if (!order.items) throw 1; return this.repo.create(order.note); } repo; }\n@Controller("a") class A { constructor(private orders: Orders) {} @Post() create(@Body() body: any, @Query() q: any, @Who() user) { this.orders.list(q); return this.orders.create(user.name, body); } }`;
+    const code = `@Injectable() class Log { create(who, entry) { return entry.level; } }\n@Injectable() class Orders { create(who, order) { if (!order.items) throw 1; return this.repo.create(order.note); } repo; }\n@Controller("a") class A { constructor(private orders: Orders, private log: Log) {} @Post() create(@Body() body: any, @Query() q: any, @Who() user) { this.log.create(1, { level: 2 }); this.orders.list(q); return this.orders.create(user.name, body); } }`;
     const listed = code.replace("repo; }", "repo; list(filter) { return filter.status; } }");
     const { inputs: got, unclear } = codeOf(app(listed), "/a", "POST").inputs;
     expect(got.map((i) => `${i.name} ${i.need}`)).toEqual([

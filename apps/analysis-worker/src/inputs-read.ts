@@ -18,9 +18,9 @@ import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
 import { type Parsed, unwrap } from "./modules.js";
 import type { Given } from "./nest-inputs.js";
-import { contains } from "./picker.js";
 import { appRoute, type RouteCode, routeCode, stops } from "./route-code.js";
 import type { Named, Schema } from "./shapes.js";
+import { contains } from "./values.js";
 import type { Candidate } from "./work-list.js";
 
 export type InputRead = Named;
@@ -229,7 +229,7 @@ class Reader {
     const e = call.expression;
     const of = this.code.links(file, e).of?.get(e);
     // The `create` of `this.orders.create(body)` is not the `create` this is written in.
-    const isOther = ts.isPropertyAccessExpression(e) && e.expression.kind !== ts.SyntaxKind.ThisKeyword;
+    const isOther = ts.isPropertyAccessExpression(e);
     const out: ts.SignatureDeclaration[] = [];
     this.each((n) => {
       const fn =

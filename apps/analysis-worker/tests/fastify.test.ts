@@ -152,10 +152,18 @@ describe("a route", () => {
     expect(sent).toContain("ONE");
     expect(sent).not.toContain("TWO");
     expect(fastifyApp(filesOf(files)).routes[1]).toMatchObject({ file: "routes.js", line: 3 });
+    const more = `routes.push({ method: "GET", url: "/c", handler: () => "MORE" });`;
+    const longer = {
+      ...files,
+      "app.js": files["app.js"].replace("routes.forEach", `${more}\nroutes.forEach`),
+    };
+    expect(read(longer)).toEqual(only("GET /a", "POST /b", "GET /c"));
+    expect(codeOf(longer, "/c").sent).toContain("MORE");
   });
   it.each([
     ["a pattern", `app.get("/a/*", h);`],
     ["an address that is worked out", `app.get(process.env.P, h);`],
+    ["an address that changes later", `let p = "/a"; if (process.env.P) p = "/b"; app.get(p, h);`],
     ["a method that is worked out", `app[m]("/a", h);`],
     ["every method", `app.all("/a", h);`],
     ["an object that is worked out", `app.route(make());`],
@@ -431,6 +439,18 @@ describe("an app that is started with `fastify start`", () => {
 });
 
 describe("what runs before a route", () => {
+  it("is found as well when the code is made of itself", () => {
+    const route = `const all = { ...all, method: "GET", url: "/b", handler: async () => 1 };\napp.route(all);`;
+    const hook = `const checks = { ...checks, first: async () => "CHECK" };\napp.addHook("onRequest", checks.first);`;
+    const code = `${APP}${route}\n${hook}\napp.addHook("onRequest", checks.second);\n`;
+    expect(read(code).routes).toEqual(["GET /b"]);
+    expect(codeOf(code, "/b").sent).toContain("CHECK");
+  });
+  it("is sent without what the address is made of, because the address is known", () => {
+    const { sent } = codeOf(`${APP}const PATH = "/a";\napp.get(PATH, async () => []);\n`, "/a");
+    expect(sent).toContain("app.get(PATH");
+    expect(sent).not.toContain("const PATH");
+  });
   const has = (files: Files, path = "/a") => codeOf(files, path).sent;
   it("a hook of the app, wherever it is written", () => {
     const code = `${APP}app.register(async (f) => { f.get("/a", h); });\napp.addHook("onRequest", check);\nfunction check() { return "CHECK"; }`;
@@ -743,6 +763,16 @@ app.post("/a", { schema: ${schema} }, ${handler});`,
       `{ body: z.object({ orderId: z.number(), why: z.string().default("") }).strict() }`,
     ],
     ["Zod, by name", `{ body: z.object({ orderId: z.number(), why: text.max(9) }) }`],
+    ["Zod, and nothing else is allowed", `{ body: z.strictObject({ orderId: z.number(), why: text }) }`],
+    ["Zod, and more is allowed", `{ body: z.looseObject({ orderId: z.number(), why: text }) }`],
+    [
+      "Zod, with a name for its description",
+      `{ body: z.object({ orderId: z.number(), why: text }).openapi("Close") }`,
+    ],
+    [
+      "Zod, where a part is said again: the last one counts",
+      `{ body: z.object({ orderId: z.string().optional(), why: z.string(), ...{ orderId: z.number(), why: text } }) }`,
+    ],
     ["put together", `{ ...rest, body: { required: ["orderId"], properties: { orderId: {}, ...more } } }`],
     [
       "the short way",
@@ -764,6 +794,7 @@ app.post("/a", { schema: ${schema} }, ${handler});`,
     ["what is required is worked out", `{ body: { properties: { a: {} }, required: names() } }`],
     ["a part of what is required is", `{ body: { properties: { a: {} }, required: ["a", ...names()] } }`],
     ["nothing about the parts", `{ body: { type: "object" } }`],
+    ["a part has a name that is worked out", `{ body: z.object({ [KEY]: z.number() }) }`],
     ["changed after it was made", `{ body: z.object({ a: z.number() }).partial() }`],
   ])("%s is unclear, and said", (_name, schema) => {
     expect(inputs(schema, "async () => 1").unclear).toBe(true);
@@ -837,15 +868,18 @@ describe("what is said about Fastify itself", () => {
 });
 
 describe("in one repository with Express", () => {
-  it("each route is read by its own rules, and nothing that was read is reported", async () => {
+  const readAll = async (files: Record<string, string>) => {
     const dir = await mkdtemp(join(tmpdir(), "gatehouse-two-"));
-    const files = {
-      "web.js": `import express from "express"; const web = express(); more(web);\nfunction more(app) {\n  app.get("/web", (req) => req.flash());\n}`,
-      "api.js": `import Fastify from "fastify"; const api = Fastify();\napi.get("/api", async (request) => request.owns());`,
-    };
     for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
     const got = await readSource(dir, "x");
     await rm(dir, { recursive: true });
+    return got;
+  };
+  it("each route is read by its own rules, and nothing that was read is reported", async () => {
+    const got = await readAll({
+      "web.js": `import express from "express"; const web = express(); more(web);\nfunction more(app) {\n  app.get("/web", (req) => req.flash());\n}`,
+      "api.js": `import Fastify from "fastify"; const api = Fastify();\napi.get("/api", async (request) => request.owns());`,
+    });
     expect(got.notes).toEqual([]);
     const missing = got.workList.candidates.map((c) => {
       const code = routeCode(c, got.files);
@@ -855,6 +889,19 @@ describe("in one repository with Express", () => {
       ["/api", ["request.owns"]],
       ["/web", []],
     ]);
+  });
+  it("what none of them could read is reported, also right beside a route that was read", async () => {
+    const got = await readAll({
+      "web.js": `import express from "express"; const web = express();
+import Fastify from "fastify"; const api = Fastify();
+web.get("/web", list); web.get(process.env.MORE, list);
+api.get("/api/*", list);`,
+      "more.js": `import Fastify from "fastify";
+const more = Fastify();
+more.get("/more/*", list);`,
+    });
+    expect(got.workList.candidates.map((c) => c.path)).toEqual(["/web"]);
+    expect(got.notes.map((n) => `${n.file} ${n.line}`).sort()).toEqual(["more.js 3", "web.js 3", "web.js 4"]);
   });
 });
 

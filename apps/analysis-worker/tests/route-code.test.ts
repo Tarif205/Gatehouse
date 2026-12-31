@@ -64,6 +64,13 @@ describe("what is left out", () => {
     expect([...(shown.get("app.ts") ?? [])]).toEqual([3, 4, 6]);
   });
 
+  it("the rest of the program stays behind, also when the route names what it is kept in", () => {
+    const text = app("", "send(server.address());").replace("createServer(", "const server = createServer(");
+    const { all } = pick({ "app.ts": text });
+    expect(all).toContain("send(server.address())");
+    expect(all).not.toMatch(/OTHER_SECRET_LOGIC|\/other/);
+  });
+
   it("of a line that holds more, what is left out does not become a row of spaces", () => {
     const line = `  serve([${"1, ".repeat(MAX_CODE / 3)}], (path, method) => { if (path === "/mine" && method === "GET") { a(); } else { other(); } done(); });`;
     const { all } = pick({ "app.ts": `function start() {\n${line}\n}` });

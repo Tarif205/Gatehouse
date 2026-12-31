@@ -377,8 +377,9 @@ it("a helper that could not be read is named to the AI, and to the developer wha
   ]);
 });
 
+/** A helper that takes more than half of what one question may hold. */
+const long = (name: string) => `const ${name} = () => [\n${'  "a line of this helper",\n'.repeat(240)}];\n`;
 it("helpers that did not fit are one warning that names them all, beside the one that was not found", async () => {
-  const long = (name: string) => `const ${name} = () => [\n${'  "a line of this helper",\n'.repeat(240)}];\n`;
   await commit({
     "src/app.ts": `if (req.method === "GET" && path === "/things") list(isOwner(), first(), second(), third());
 import { isOwner } from "./gone.js";
@@ -395,6 +396,28 @@ import { first, second, third } from "./long.js";
       /"second", "third", which this uses: together they are too long .*whether they keep customers/,
     ),
   ]);
+});
+
+it("one helper that did not fit has a warning too", async () => {
+  await commit({
+    "src/app.ts": `if (req.method === "GET" && path === "/things") list(first(), second());
+import { first, second } from "./long.js";
+`,
+    "src/long.ts": `export ${long("first")}export ${long("second")}`,
+  });
+  await analyse();
+  const found = await sql`select f.message from finding f where f.message like 'The AI was not shown %'`;
+  expect(found.map((f) => f.message)).toEqual([
+    expect.stringMatching(/"second", which this uses: it did not fit\. .*whether it keeps customers/),
+  ]);
+});
+
+it("when no helper is missing, nothing is said about it", async () => {
+  await commit({ "src/app.ts": 'if (req.method === "GET" && path === "/things") list();\n' });
+  const { sent } = await analyse();
+  expect(sent.join()).toContain("/things");
+  expect(sent.join()).not.toContain("<not-shown content");
+  expect(await sql`select 1 from finding f where f.message like 'The AI was not shown %'`).toEqual([]);
 });
 
 it("the AI is told of the nearest thirty helpers it cannot see, and the developer of all", async () => {
