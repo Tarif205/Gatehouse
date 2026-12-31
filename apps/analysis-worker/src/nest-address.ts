@@ -34,21 +34,20 @@ export const isListed = ({ path, method }: Listed, address: string, of: string):
   (!method || method === of) && (asPattern(path)?.test(address) ?? false);
 
 /**
- * Nest's patterns, in the old writing and the new one: `:id`, `(.*)`, `*rest`, `{/*rest}`. Undefined for
- * one that says more than that, as `:id(\\d+)` does.
+ * Nest's patterns, in the old writing and the new one: `:id`, `:id?`, `(.*)`, `*rest`, `{/*rest}`. Undefined
+ * for one that says more than that, as `:id(\\d+)` does.
  */
 export function asPattern(path: string): RegExp | undefined {
   const text = withSlash(path.length > 1 ? path.replace(/\/+$/, "") : path) || "/";
   let out = "";
   let open = 0; // text that may be anything: more than a few of them would make a slow pattern
   let at = 0;
-  for (const m of text.matchAll(/\(\.\*\)|\*\w*|:\w+\??|[{}]|[^(){}*:?+[\]\\]+/g)) {
-    if (m.index !== at) return undefined;
-    const [t] = m;
+  for (const [t] of text.matchAll(/\/:\w+\?|\(\.\*\)|\*\w*|:\w+|[{}]|((?!\/:\w+\?)[^(){}*:?+[\]\\])+/g)) {
     at += t.length;
     if (t === "{") out += "(?:";
     else if (t === "}") out += ")?";
-    else if (t.startsWith(":")) out += t.endsWith("?") ? "[^/]*" : "[^/]+";
+    else if (t.startsWith("/:")) out += "(?:\\/[^/]+)?";
+    else if (t.startsWith(":")) out += "[^/]+";
     else if (t === "(.*)" || t.startsWith("*")) {
       out += t.length > 1 && t !== "(.*)" ? ".+" : ".*";
       open++;
@@ -56,7 +55,7 @@ export function asPattern(path: string): RegExp | undefined {
   }
   if (at !== text.length || open > 3) return undefined;
   try {
-    return new RegExp(`^${out}$`, "i");
+    return new RegExp(`^${out}\\/?$`, "i");
   } catch {
     return undefined; // brackets that do not match
   }

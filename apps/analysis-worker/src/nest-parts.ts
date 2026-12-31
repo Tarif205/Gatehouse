@@ -143,17 +143,13 @@ export class Parts extends Shapes {
     const name = plain(raw);
     if (ts.isIdentifier(name)) this.once(name, () => this.addedTo(name, file, out));
     const v = this.value(raw, file);
-    if (!v || !ts.isExpression(v.node)) {
-      out.unread.push({ raw, file });
-      return out;
-    }
-    const n = v.node;
-    const more = (e: ts.Expression) => this.items(e, v.file, out);
-    const either = eitherOf(n);
-    if (ts.isArrayLiteralExpression(n)) for (const e of n.elements) this.item(e, v.file, out);
-    else if (either) either.forEach(more);
-    else if (ts.isCallExpression(n)) this.itemsOfCall(n, v.file, out);
-    else if (!isNothing(n)) out.unread.push({ raw, file });
+    const n = v && ts.isExpression(v.node) ? v.node : undefined;
+    const from = v?.file ?? file;
+    const either = n && eitherOf(n);
+    if (n && ts.isArrayLiteralExpression(n)) for (const e of n.elements) this.item(e, from, out);
+    else if (either) for (const e of either) this.items(e, from, out);
+    else if (n && ts.isCallExpression(n)) this.itemsOfCall(n, from, out);
+    else if (!n || !isNothing(n)) out.unread.push({ raw, file });
     return out;
   }
   /** What a list gets after it was made: `modules = [...]` and `modules.push(...)`. */

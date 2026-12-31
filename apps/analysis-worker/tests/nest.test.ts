@@ -89,6 +89,11 @@ describe("an address, as Nest puts it together", () => {
     ["everything below", ["", "auth", "in/now"], { path: "auth/*rest" }, "/auth/in/now"],
     ["the same in the old writing", ["", "auth", "in/now"], { path: "auth/(.*)" }, "/auth/in/now"],
     ["a part that may be there", ["", "auth", ""], { path: "auth{/*rest}" }, "/auth"],
+    ["everything, but not the address without anything", ["", "", ""], { path: "*rest" }, "/api"],
+    ["really everything", ["", "", ""], { path: "{/*rest}" }, "/"],
+    ["and below it", ["", "x", "y"], { path: "{/*rest}" }, "/x/y"],
+    ["a part to fill in that may be there", ["", "x", "7"], { path: "x/:id?" }, "/x/7"],
+    ["and that is not there", ["", "x", ""], { path: "x/:id?" }, "/x"],
     ["one method", ["", "health", ""], { path: "health", method: "GET" }, "/health"],
     ["another method", ["", "health", ""], { path: "health", method: "POST" }, "/api/health"],
     ["a dot is a dot", ["", "axb", ""], { path: "a.b" }, "/api/axb"],
@@ -101,7 +106,7 @@ describe("an address, as Nest puts it together", () => {
     );
   });
   it("does not guess what a pattern means that says more", () => {
-    for (const p of [":id(\\d+)", "a+b", "{a", "/a*/*/*/*"]) expect(asPattern(p)).toBeUndefined();
+    for (const p of [":id(\\d+)", "a+b", "{a", "/a*/*/*/*", "a-:id?"]) expect(asPattern(p)).toBeUndefined();
   });
   it.each([
     ["a", "/a", true],
@@ -167,9 +172,10 @@ async function start() { const app = await NestFactory.create(One); await app.li
     expect(said(files)).toEqual([expect.stringContaining("NestFactory.create")]);
   });
   it("another create is not Nest's", () => {
-    expect(
-      read(`import { Get } from "@nestjs/core";\nconst app = Shop.create(AppModule); app.listen(1);`),
-    ).toEqual(only());
+    for (const from of ["", `import { NestFactory as Shop } from "a-shop";`]) {
+      const files = `import { Get } from "@nestjs/core"; ${from}\n${A}\n@Module({ controllers: [A] }) class AppModule {}\nconst app = Shop.create(AppModule); app.listen(1);`;
+      expect(read(files)).toEqual(only());
+    }
   });
 });
 
@@ -199,8 +205,20 @@ describe("what is set on the app", () => {
     ["what is left out", `app.setGlobalPrefix("api", { exclude: [process.env.OPEN] });`],
     ["what is left out, in a pattern", `app.setGlobalPrefix("api", { exclude: ["a/:id(\\\\d+)"] });`],
     ["what is left out, from a function", `app.setGlobalPrefix("api", { exclude: open() });`],
+    ["a part of what is left out", `app.setGlobalPrefix("api", { exclude: ["b", ...open()] });`],
+    [
+      "a part of it, that is worked out",
+      `app.setGlobalPrefix("api", { exclude: ["b", ...open()].map((x) => x) });`,
+    ],
   ])("no address is made up when %s cannot be read", (_name, setup) => {
     expect(with_(setup)).toEqual({ routes: [], notes: ["app.ts:6"] });
+  });
+  it.each([
+    ["a list in another", `[...some, "b"]`],
+    ["a list that is worked out", "[...some, ...some].map((x) => `/${x}`)"],
+  ])("what is left out may be %s", (_name, list) => {
+    const code = `const some = ["a"];\n${A}`;
+    expect(with_(`app.setGlobalPrefix("api", { exclude: ${list} });`, code)).toEqual(only("GET /a"));
   });
   it("a condition about the start itself does not matter", () => {
     expect(with_(`if (PREFIX) app.setGlobalPrefix(PREFIX);`, `const PREFIX = "api";\n${A}`)).toEqual(
@@ -283,6 +301,13 @@ describe("modules", () => {
     ["a condition in a list", inB, `imports: [...(process.env.B ? [BModule] : [])]`],
     ["filled in later", `${inB}const all = [];\nif (process.env.B) all.push(BModule);`, "imports: all"],
     ["given another value later", `${inB}let all = [];\nif (process.env.B) all = [BModule];`, "imports: all"],
+    ["put together with a list", inB, "imports: [].concat([BModule])"],
+    ["put together with one", inB, "imports: [].concat(BModule)"],
+    ["from a function", `${inB}function all() { return [BModule]; }`, "imports: all()"],
+    ["a condition and nothing else", inB, "imports: [process.env.B && BModule]"],
+    ["one of two", inB, "imports: [globalThis.B ?? BModule]"],
+    ["one or nothing", inB, "imports: [process.env.B ? BModule : null]"],
+    ["a list or nothing", inB, "imports: process.env.B ? [BModule] : null"],
     ["only for a setting", inB, `imports: [ConditionalModule.registerWhen(BModule, "B")]`],
     [
       "with settings",
@@ -299,6 +324,13 @@ describe("modules", () => {
   ])("%s", (_name, code, module) => {
     const head = `import { ConditionalModule } from "@nestjs/config";`;
     expect(read(app(code, { module, head }))).toEqual(only("GET /b"));
+  });
+  it("not what is put into another list there", () => {
+    const code = `${A}\n${B}const all = [], other = [];\nlet more;\nall.push(A); other.push(B); more = [B];`;
+    expect(read(app(code, { module: "controllers: all" }))).toEqual({
+      routes: ["GET /a"],
+      notes: ["app.ts:3"],
+    });
   });
   it("what a module has itself comes before what it imports", () => {
     expect(read(app(`${A}\n${inB}`, { module: "imports: [BModule], controllers: [A]" })).routes).toEqual([
@@ -323,10 +355,12 @@ describe("modules", () => {
       notes: [],
     });
     const own = `import { found } from "./found";`;
-    expect(read(app(A, { module: "controllers: [A, ...found()]", head: own }))).toEqual({
-      routes: ["GET /a"],
-      notes: ["app.ts:3"],
-    });
+    for (const list of ["[A, ...found()]", "[A, ...found]", "[A].concat(found)"]) {
+      expect(read(app(A, { module: `controllers: ${list}`, head: own }))).toEqual({
+        routes: ["GET /a"],
+        notes: ["app.ts:3"],
+      });
+    }
   });
   it.each([
     ["a module", `{ path: "x", module: BModule }`, "GET /x/b"],
@@ -340,6 +374,11 @@ describe("modules", () => {
   ])("the RouterModule moves %s", (_name, route, is) => {
     const module = `imports: [BModule, RouterModule.register([${route}])]`;
     expect(read(app(`class C {}\n${inB}`, { module }))).toEqual(only(is));
+  });
+  it("a RouterModule of another package moves nothing", () => {
+    const module = `imports: [BModule, Theirs.register([{ path: "x", module: BModule }])]`;
+    const head = `import { RouterModule as Theirs } from "a-package";`;
+    expect(read(app(inB, { module, head }))).toEqual(only("GET /b"));
   });
   it("and an address there that cannot be read is reported", () => {
     const module = `imports: [BModule, RouterModule.register([{ path: process.env.X, children: [{ path: "y", module: BModule }] }])]`;
@@ -358,6 +397,11 @@ describe("a controller", () => {
       "several addresses",
       `@Controller(["a", "b"]) class A { @Get(["c", "d"]) a() {} }`,
       ["GET /a/c", "GET /a/d", "GET /b/c", "GET /b/d"],
+    ],
+    [
+      "several addresses in a name",
+      `const MORE = ["b", "c"];\n@Controller(["a", ...MORE]) class A { @Get() a() {} }`,
+      ["GET /a", "GET /b", "GET /c"],
     ],
     ["a part to fill in", `@Controller("a/:shop") class A { @Get(":id") a() {} }`, ["GET /a/{shop}/{id}"]],
     ["an object", `@Controller({ path: "a" }) class A { @Get() a() {} }`, ["GET /a"]],
@@ -407,12 +451,48 @@ describe("a controller", () => {
       ["GET /a/all-a"],
     ],
     [
+      "a class that a function makes of another",
+      `class Shared { @Get("shared") s() {} }\nfunction crud(Base) { class C extends Base { @Get("own") o() {} } return C; }\n@Controller("a") class A extends crud(Shared) {}`,
+      ["GET /a/own", "GET /a/shared"],
+    ],
+    [
+      "a class that only promises to be like another",
+      `class Base { @Get("x") x() {} }\n@Controller("a") class A implements Base { @Get() a() {} }`,
+      ["GET /a"],
+    ],
+    [
       "a decorator of the app's own",
       `function Read(path) { return applyDecorators(Get(path), UseGuards(G)); }\nclass G { canActivate() {} }\n@Controller("a") class A { @Read("x") a() {} }`,
       ["GET /a/x"],
     ],
+    [
+      "a decorator with a usual address",
+      `const Read = (path = "x") => Get(path);\n@Controller("a") class A { @Read() a() {} @Read("y") b() {} }`,
+      ["GET /a/x", "GET /a/y"],
+    ],
   ])("with %s", (_name, code, routes) => {
     expect(read(app(code))).toEqual(only(...routes));
+  });
+  it("a decorator in another file is given names from this one", () => {
+    const code = `const HERE = "x";\n@Controller("a") class A { @Read(HERE) a() {} @Read(THERE) b() {} }`;
+    const got = read({
+      "app.ts": app(code, { head: `import { Read } from "./lib/read"; import { THERE } from "./names";` }),
+      "lib/read.ts": `import { Get } from "@nestjs/common";\nexport const Read = (path) => Get(path);`,
+      "names.ts": `export const THERE = "y";`,
+    });
+    expect(got).toEqual(only("GET /a/x", "GET /a/y"));
+  });
+  it.each([
+    ["it is given more than we can tell apart", "(...path) => Get(path)", `@Read("x", "y")`],
+    ["it is given nothing", "(path) => Get(path)", "@Read()"],
+  ])("a decorator of the app's own is reported when %s", (_name, made, on) => {
+    const code = `const Read = ${made};\n@Controller("a") class A { ${on} a() {}\n@Post() b() {} }`;
+    expect(read(app(code))).toEqual({ routes: ["POST /a"], notes: ["app.ts:3"] });
+  });
+  it("what one decorator is given is not what the next one is given", () => {
+    const code = `const Read = (path) => Get(path);\n@Controller("a") class A { @Read("x") a() {}\n@Read() b() {} }`;
+    expect(read(app(code))).toEqual({ routes: ["GET /a/x"], notes: ["app.ts:4"] });
+    expect(said(app(code))).toEqual([expect.stringContaining("worked out while the program runs")]);
   });
   it("that two modules have keeps its one address, and has another under each place", () => {
     const code = `${A}\n@Module({ controllers: [A] }) class One {}\n@Module({ controllers: [A] }) class Two {}`;
@@ -664,8 +744,9 @@ describe("what Nest puts in the place of a name", () => {
     ["not a static one", "this.orders.make()", ["BASE_MAKE"]],
     ["only a static one, for the class itself", "Orders.make()", ["OWN_MAKE"]],
     ["a static one that is further up", "Later.make()", ["OWN_MAKE"]],
+    ["not one of a class that extends it", "[Orders.make(), Last.x]", ["OWN_MAKE"]],
   ])("of what several classes have, the nearest: %s", (_name, call, are) => {
-    const code = `class Base { static find() { return "BASE_STATIC"; } find() { return "BASE_FIND"; } check() { return "BASE_CHECK"; } up() { return "BASE_UP"; } make() { return "BASE_MAKE"; } }\n@Injectable() class Orders extends Base { find() { return "OWN_FIND"; } up() { return ["OWN_UP", super.up()]; } static make() { return "OWN_MAKE"; } }\nclass Later extends Orders { find() { return "BELOW_FIND"; } }\n@Controller("a") class A { constructor(private orders: Orders) {} @Get() a() { return ${call}; } }`;
+    const code = `class Base { static find() { return "BASE_STATIC"; } find() { return "BASE_FIND"; } check() { return "BASE_CHECK"; } up() { return "BASE_UP"; } make() { return "BASE_MAKE"; } }\n@Injectable() class Orders extends Base { find() { return "OWN_FIND"; } up() { return ["OWN_UP", super.up()]; } static make() { return "OWN_MAKE"; } }\nclass Later extends Orders { find() { return "BELOW_FIND"; } }\nclass Last extends Orders { static make() { return "BELOW_MAKE"; } static x = 1; }\n@Controller("a") class A { constructor(private orders: Orders) {} @Get() a() { return ${call}; } }`;
     const { sent } = codeOf(app(code));
     expect([...sent.matchAll(/"([A-Z]+_[A-Z]+)"/g)].map((m) => m[1]).sort()).toEqual(are.sort());
   });
@@ -695,6 +776,64 @@ describe("what Nest puts in the place of a name", () => {
     expect(sent).not.toContain('@Inject("X")'); // nobody asks for it
     expect(notShown).toEqual([]);
   });
+  it.each<[string, string, string]>([
+    ["with a type of the app's own", "Shop", "useClass: SqlOrders"],
+    ["with a type of a package", "Theirs", "useClass: SqlOrders"],
+    ["with what we cannot tell, so all with that name come along", "Theirs", "useFactory: () => pick()"],
+  ])("a word on a field, %s", (_name, type, by) => {
+    const code = `interface Shop { find(); }\n@Injectable() class SqlOrders { find() { return "IN_SQL"; } }\nfunction pick() { return x ? new SqlOrders() : y; }\n@Controller("a") class A { @Inject("ORDERS") private orders: ${type}; @Get() a() { return this.orders.find(); } find() { return "BY_NAME"; } }`;
+    const module = `controllers: [A], providers: [{ provide: "ORDERS", ${by} }]`;
+    const { sent } = codeOf(app(code, { module, head: `import { Theirs } from "a-package";` }));
+    expect(sent).toContain("IN_SQL");
+    expect(sent.includes("BY_NAME")).toBe(by.endsWith("pick()"));
+  });
+  it("a word that no module gives a meaning, by its type", () => {
+    const code = `@Injectable() class Orders { find() { return "FOUND"; } }\n@Controller("a") class A { constructor(@Inject("GONE") private orders: Orders) {} @Get() a() { return this.orders.find(); } }`;
+    expect(codeOf(app(code)).sent).toContain("FOUND");
+  });
+  it.each<[string, string, boolean]>([
+    ["another class", "useClass: SqlOrders", false],
+    ["one that is made", "useValue: new SqlOrders()", false],
+    ["a function that makes one", "useFactory: () => new SqlOrders()", false],
+    ["what we cannot tell, so all with that name come along", "useFactory: () => pick()", true],
+  ])("in the place of a class: %s", (_name, by, isByName) => {
+    const code = `@Injectable() class Plain { find() { return "PLAIN"; } }\n@Injectable() class SqlOrders { find() { return "IN_SQL"; } }\nfunction pick() { return x ? new SqlOrders() : y; }\n@Controller("a") class A { constructor(private orders: Plain) {} @Get() a() { return this.orders.find(); } find() { return "BY_NAME"; } }`;
+    const { sent } = codeOf(
+      app(code, { module: `controllers: [A], providers: [{ provide: Plain, ${by} }]` }),
+    );
+    expect(sent).toContain("IN_SQL");
+    expect(sent.includes("BY_NAME")).toBe(isByName);
+  });
+  it("what a class leaves to those that extend it", () => {
+    const code = `class Half { run() { return this.find(); } }\n@Injectable() class Orders extends Half { find() { return "FOUND"; } }\n@Controller("a") class A { constructor(private orders: Orders) {} @Get() a() { return this.orders.run(); } }`;
+    expect(codeOf(app(code)).sent).toContain("FOUND");
+  });
+  const get = (body: string, members = "", of = "", args = `@Param("id") id`) =>
+    `@Injectable() class Orders { find(id) { return "FOUND"; } }\n@Controller("a") class A ${of} { ${members} @Get(":id") a(${args}) { ${body} } find() { return "BY_NAME"; } }`;
+  it.each<[string, string]>([
+    ["a field", get("return this.orders.find(id);", "@Inject() private orders: Orders;")],
+    [
+      "what the class above keeps",
+      `class Base { constructor(protected orders: Orders) {} }\n${get("return this.orders.find(id);", "constructor(orders) { super(orders); }", "extends Base")}`,
+    ],
+    ["a variable with a type", get("const o: Orders = make(); return o.find(id);")],
+    ["a variable that is made here", get("const o = new Orders(); return o.find(id);")],
+    ["a parameter", get("return o.find(id);", "", "", `@Param("id") id, o: Orders`)],
+  ])("only its own member, for %s", (_name, code) => {
+    const { sent } = codeOf(app(code), at);
+    expect(sent).toContain("FOUND");
+    expect(sent).not.toContain("BY_NAME");
+  });
+  it.each<[string, string, boolean]>([
+    ["a text", "string", false],
+    ["a class of a package", "Repository<Order>", false],
+    ["a type in a package", "Prisma.OrderDelegate", false],
+    ["a type of the app's own that is not there", "Gone", true],
+  ])("a member of %s", (_name, type, isByName) => {
+    const head = `import { Repository } from "typeorm"; import { Prisma } from "@prisma/client"; import { Gone } from "./gone";`;
+    const { sent } = codeOf(app(get("return id.find();", "", "", `@Param("id") id: ${type}`), { head }), at);
+    expect(sent.includes("BY_NAME")).toBe(isByName);
+  });
   it("what no module gives is named, unless a package has it", () => {
     const code = `abstract class Half { abstract find(); }\ninterface Shop {}\n@Controller("a") class A { constructor(@Inject("GONE") private gone: Shop, private half: Half, @Inject("QUEUE") private queue: ClientProxy, @Inject(config.KEY) private conf: Shop, private repo: Repository<Shop>) {} @Get() a() { return this.gone.x(this.half.find(), this.queue.send(), this.conf.y, this.repo.z()); } }`;
     const head = `import { ClientProxy } from "@nestjs/microservices"; import { Repository } from "typeorm"; import config from "./config";`;
@@ -718,27 +857,46 @@ describe("what Nest puts in the place of a name", () => {
     expect(sent).toContain("CLOSED");
     expect(sent).not.toMatch(/OPENED|NOT_ASKED/);
     expect(notShown).toEqual([]);
-    const without = code.replace("@CommandHandler(Close)", "");
+    const without = code.replace("@CommandHandler(Close)", "@About(Close)");
     expect(codeOf(app(without, { head }), "/a", "POST").notShown).toEqual(["Close"]);
   });
 
   const strategy = (name: string, base: string) =>
     `@Injectable() class ${name} extends PassportStrategy(${base}) { validate(pass) { return "BY_${name}"; } }\n`;
-  const passport = `import { AuthGuard, PassportStrategy } from "@nestjs/passport"; import { Strategy } from "passport-jwt"; import { Strategy as Local } from "passport-local";`;
+  const passport = `import { AuthGuard, PassportStrategy } from "@nestjs/passport"; import { Strategy } from "passport-jwt"; import { Strategy as Local } from "passport-local"; import { Strategy as Http } from "passport-http-bearer";`;
   it.each<[string, string, string]>([
     ["its name", `AuthGuard("jwt")`, "Jwt"],
+    ["another name than its package has", `AuthGuard("again")`, "Again"],
     ["the name its package has", `AuthGuard("local")`, "Local2"],
+    ["a part of the name of its package", `AuthGuard("bearer")`, "Bearer"],
     ["a list", `AuthGuard(["jwt"])`, "Jwt"],
     ["a class of the app's own", `Own`, "Jwt"],
   ])("a sign-in check goes to its strategy, by %s", (_name, on, is) => {
-    const code = `${strategy("Jwt", `Strategy, "jwt"`)}${strategy("Local2", "Local")}class Own extends AuthGuard("jwt") {}\n@Controller("a") class A { @UseGuards(${on}) @Get() a() {} }`;
+    const code = `${strategy("Jwt", `Strategy, "jwt"`)}${strategy("Again", `Strategy, "again"`)}${strategy("Local2", "Local")}${strategy("Bearer", "Http")}class Own extends AuthGuard("jwt") {}\n@Controller("a") class A { @UseGuards(${on}) @Get() a() {} }`;
     const { sent, notShown } = codeOf(app(code, { head: passport }));
     expect([...sent.matchAll(/BY_(\w+)/g)].map((m) => m[1])).toEqual([is]);
     expect(notShown).toEqual([]);
   });
-  it("one without a strategy is named", () => {
-    const code = `${strategy("Jwt", `Strategy, "jwt"`)}@Controller("a") class A { @UseGuards(AuthGuard("saml")) @Get() a() {} }`;
-    expect(codeOf(app(code, { head: passport })).notShown).toEqual([`AuthGuard("saml")`]);
+  it.each<[string, string, string[], boolean]>([
+    ["of those that are there, none", `AuthGuard("saml")`, [], true],
+    ["one of the two it asks for", `AuthGuard(["saml", "jwt"])`, ["Jwt"], true],
+    ["the usual one, so any", `AuthGuard()`, ["Jwt", "Other"], false],
+    ["one that we cannot read, so any", `AuthGuard(process.env.HOW)`, ["Jwt", "Other"], false],
+  ])("a sign-in check that finds %s", (_name, on, are, isMissing) => {
+    const code = `${strategy("Jwt", `Strategy, "jwt"`)}${strategy("Other", `Strategy, "other"`)}@Injectable() class No extends Made(Strategy, "saml") { validate() { return "BY_No"; } }\n@Controller("a") class A { @UseGuards(${on}) @Get() a() {} }`;
+    const { sent, notShown } = codeOf(app(code, { head: passport }));
+    expect([...sent.matchAll(/BY_(\w+)/g)].map((m) => m[1])).toEqual(are);
+    expect(notShown).toEqual(isMissing ? [on] : []);
+  });
+  it.each<[string, string]>([
+    ["its own name", `Strategy, process.env.NAME`],
+    ["the one its package gives it", `Local`],
+  ])("and one where we cannot tell %s, only when no other is it", (_name, base) => {
+    const code = (on: string) =>
+      `${strategy("Jwt", `Strategy, "jwt"`)}${strategy("Unsure", base)}@Controller("a") class A { @UseGuards(AuthGuard("${on}")) @Get() a() {} }`;
+    const by = (on: string) => codeOf(app(code(on), { head: passport })).sent.match(/BY_(\w+)/g);
+    expect(by("basic")).toEqual(["BY_Unsure"]);
+    expect(by("jwt")).toEqual(["BY_Jwt"]);
   });
 });
 
@@ -860,6 +1018,12 @@ describe("what a route asks for", () => {
       { setup: "", code: `${NEW}class Check extends ValidationPipe {}\n` },
     ],
     [
+      "one of those that is made here",
+      "@Body(new Check()) x: New",
+      { setup: "", code: `${NEW}class Check extends ValidationPipe {}\n` },
+    ],
+    ["a class, also when the code hands it on whole", "@Body() x: New", { body: "save({ data: x });" }],
+    [
       "no pipe: nothing refuses a call without it",
       "@Body() x: New",
       { setup: "" },
@@ -882,6 +1046,18 @@ describe("what a route asks for", () => {
       "@Body() x: P",
       { code: `${NEW}class P extends PickType(New, ["product", "note"] as const) {}\n` },
       "product needed, note optional",
+    ],
+    [
+      "some of it, by its type",
+      '@Body() x: Pick<New, "product" | "note">',
+      {},
+      "product needed, note optional",
+    ],
+    [
+      "all but some that we cannot name",
+      "@Body() x: P",
+      { code: `${NEW}class P extends OmitType(New, namesOf(Old)) {}\n` },
+      " unclear",
     ],
     [
       "all but some",
@@ -917,7 +1093,20 @@ describe("what a route asks for", () => {
       },
       "x expected",
     ],
+    [
+      "what is only for a page with documentation",
+      "@Body() x: C",
+      { code: "class C { @ApiProperty() @Type(() => Number) x: number; }\n" },
+      "x expected",
+    ],
     ["a type", "@Body() x: T", { code: "type T = { a: string; b?: number };\n" }, "a expected, b optional"],
+    ["a type with any name", "@Body() x: { [name: string]: string }", {}, " unclear"],
+    [
+      "an interface on one that is not there",
+      "@Body() x: T",
+      { code: "interface T extends Gone { a: string }\n" },
+      " unclear",
+    ],
     [
       "an interface on another",
       "@Body() x: T",
@@ -944,9 +1133,21 @@ describe("what a route asks for", () => {
     ],
     [
       "a pipe with a Zod object",
-      "@Body(new ZodValidationPipe(S)) x: T",
-      { setup: "", code: "const S = z.object({ a: z.string() });\ntype T = z.infer<typeof S>;\n" },
+      "@Body(new ZodValidationPipe(S)) x: any",
+      { setup: "", code: "const S = z.object({ a: z.string() });\n" },
       "a needed",
+    ],
+    [
+      "a schema in the decorator",
+      "@Body({ schema: S }) x: any",
+      { setup: "", code: "const S = z.object({ a: z.string() });\n" },
+      "a needed",
+    ],
+    [
+      "a decorator of another package says nothing",
+      "@Theirs() x: New",
+      { code: `import { Body as Theirs } from "another";\n${NEW}` },
+      "",
     ],
     [
       "the type of a Zod object",

@@ -29,7 +29,6 @@ export const CALLED_BY_NEST = [
 /** Packages that every NestJS app uses. A line that imports from them says nothing about this one. */
 export const KNOWN_TO_ALL =
   /^(@nestjs\/(common|core|config|cqrs|mapped-types|platform-\w+|swagger|typeorm|mongoose)(\/.*)?|rxjs(\/.*)?|class-(transformer|validator)|express|fastify)$/;
-const HANDLES = /^(Command|Query|Events)Handler$/;
 
 /** What a class asks for: another class, or a name that a module gives a meaning. */
 type Token = { raw: ts.Expression; file: Parsed };
@@ -58,7 +57,6 @@ export class NestLinks extends Parts {
     if (known) return known;
     const out: Gathered = { steps: [], missing: [], of: new Map(), docs: new Set() };
     const visit = (n: ts.Node) => {
-      if (out.docs.has(n)) return;
       this.docsOn(n, file, out);
       if ((ts.isParameter(n) && ts.isConstructorDeclaration(n.parent)) || ts.isPropertyDeclaration(n)) {
         this.injected(n, file, out);
@@ -89,17 +87,22 @@ export class NestLinks extends Parts {
 
   // --- what a class asks Nest for -----------------------------------------------------------
 
+  /** `@Inject()`, and `@Inject("ORDERS")` with what it asks for. */
+  private askedAt(at: ts.Node, file: Parsed): { token?: Token } | undefined {
+    let out: { token?: Token } | undefined;
+    this.eachDecorator(at, file, (d) => {
+      const [first] = d.args;
+      if (d.name === "Inject") out = first ? { token: { raw: first, file: d.file } } : {};
+    });
+    return out;
+  }
   private injected(at: ts.ParameterDeclaration | ts.PropertyDeclaration, file: Parsed, out: Gathered) {
-    let token: Token | undefined;
+    const asked = this.askedAt(at, file);
+    const token = asked?.token;
     // Nest only makes a class that has a decorator. Of any other the app calls the constructor itself.
     const own = at.parent.kind === ts.SyntaxKind.Constructor ? at.parent.parent : at.parent;
-    let isAsked = ts.isParameter(at) && ts.canHaveDecorators(own) && ts.getDecorators(own) !== undefined;
-    this.eachDecorator(at, file, (d) => {
-      if (d.name !== "Inject" || !d.from?.startsWith("@nestjs/")) return;
-      isAsked = true;
-      const [first] = d.args;
-      if (first) token = { raw: first, file: d.file };
-    });
+    const isAsked =
+      asked || (ts.isParameter(at) && ts.canHaveDecorators(own) && ts.getDecorators(own) !== undefined);
     const type = at.type && nameIn(at.type);
     const of = token ?? (type && { raw: type, file });
     if (!isAsked || !of) return;
@@ -162,11 +165,11 @@ export class NestLinks extends Parts {
     const message = this.classOf(made.expression, file);
     if (!message) return;
     const handlers = this.classes().filter((c) => {
-      const marks = ts.canHaveDecorators(c.node) ? (ts.getDecorators(c.node) ?? []) : [];
-      if (!marks.some((d) => /Handler\b/.test(d.getText()))) return false;
       let isIt = false;
       this.eachDecorator(c.node, c.file, (d) => {
-        isIt ||= HANDLES.test(d.name) && d.args.some((a) => this.classOf(a, d.file)?.node === message.node);
+        // CommandHandler, QueryHandler and EventsHandler
+        isIt ||=
+          d.name.endsWith("Handler") && d.args.some((a) => this.classOf(a, d.file)?.node === message.node);
       });
       return isIt;
     });
@@ -181,23 +184,26 @@ export class NestLinks extends Parts {
   private strategyOf(call: ts.CallExpression, file: Parsed, out: Gathered) {
     if (!this.isPassport(call.expression, file, "AuthGuard")) return;
     const [first] = call.arguments;
-    const wanted = first ? this.texts(first, file) : [undefined];
-    const found = this.classes().filter(({ node, file: f }) => {
-      const raw = extendedBy(node);
+    const all = this.classes().flatMap((c) => {
+      const raw = extendedBy(c.node);
       const from = raw && plain(raw);
-      if (!from || !ts.isCallExpression(from) || !this.isPassport(from.expression, f, "PassportStrategy")) {
-        return false;
-      }
+      if (!from || !ts.isCallExpression(from)) return [];
+      if (!this.isPassport(from.expression, c.file, "PassportStrategy")) return [];
       const [of, name] = from.arguments;
-      // Without a name of its own it has the one its package gives it: passport-jwt says "jwt".
-      const own = name
-        ? this.text(name, f)
-        : /passport-(\w+)/.exec((of && this.origin(of, f)?.from) ?? "")?.[1];
-      return wanted.some((w) => w === undefined || own === undefined || own.startsWith(w));
+      const own = name && this.text(name, c.file);
+      // Without a name of its own it has the one its package gives it: `passport-http-bearer` says "bearer".
+      return { c, own, from: name ? undefined : of && this.origin(of, c.file)?.from };
     });
     const asks = ["validate"];
-    out.steps.push(...found.map((c): Step => ({ file: c.file, call: c.node, args: [], asks })));
-    if (found.length > 0) return;
+    let isMissing = false;
+    for (const wanted of first ? this.texts(first, file) : [undefined]) {
+      const sure = all.filter((s) => wanted === undefined || s.own === wanted || s.from?.includes(wanted));
+      // An app that works has the one it asks for, so it can be one of which we cannot read the name.
+      const found = sure.length > 0 ? sure : all.filter((s) => s.own === undefined);
+      out.steps.push(...found.map(({ c }): Step => ({ file: c.file, call: c.node, args: [], asks })));
+      isMissing ||= found.length === 0;
+    }
+    if (!isMissing) return;
     out.missing.push({ name: call.getText(file.sf).slice(0, 60), why: NO_STRATEGY, file, at: call });
   }
   private isPassport(raw: ts.Expression, file: Parsed, name: string): boolean {
@@ -215,8 +221,7 @@ export class NestLinks extends Parts {
     if (n.kind === ts.SyntaxKind.SuperKeyword) return around && this.kinOf(around, "above");
     if (ts.isPropertyAccessExpression(n) && n.expression.kind === ts.SyntaxKind.ThisKeyword && around) {
       for (const { node, file: f } of this.withBases({ file, node: around })) {
-        const given = node.members.find(ts.isConstructorDeclaration)?.parameters ?? [];
-        const its = [...node.members.filter(ts.isPropertyDeclaration), ...given];
+        const its = [...node.members.filter(ts.isPropertyDeclaration), ...keptBy(node)];
         const p = its.find((x) => x.name.getText() === n.name.text);
         if (p) return this.classesAt(p, f);
       }
@@ -231,11 +236,18 @@ export class NestLinks extends Parts {
       ? this.classesAt(at, file)
       : undefined;
   }
-  /** By the type that is written there, or by the class it is made of. */
+  /** By what a module puts there, by the type that is written there, or by the class it is made of. */
   private classesAt(
-    { type, initializer }: ts.ParameterDeclaration | ts.PropertyDeclaration | ts.VariableDeclaration,
+    at: ts.ParameterDeclaration | ts.PropertyDeclaration | ts.VariableDeclaration,
     file: Parsed,
   ): Classes | undefined {
+    const { type, initializer } = at;
+    const token = this.askedAt(at, file)?.token;
+    const given = token ? this.providersOf(token).map((p) => this.givenBy(p)) : [];
+    if (given.length > 0) {
+      const all = given.map((c) => c && this.kinOf(c));
+      return all.every((c) => c !== undefined) ? (name) => all.flatMap((c) => c(name)) : undefined;
+    }
     const made = initializer && plain(initializer);
     if (!type) return made && ts.isNewExpression(made) ? this.classesNamed(made.expression, file) : undefined;
     if (ts.isTypeReferenceNode(type)) {
@@ -308,15 +320,15 @@ export class NestLinks extends Parts {
   }
 }
 
-/** Also what its constructor keeps: `constructor(private orders: OrdersService)`. */
+/** What its constructor keeps: `constructor(private orders: OrdersService)`. */
+const keptBy = (c: ts.ClassLikeDeclaration) =>
+  c.members.find(ts.isConstructorDeclaration)?.parameters.filter((p) => p.modifiers?.length) ?? [];
 function hasMember(c: ts.Node, name: string, isStatic: boolean): boolean {
   if (!ts.isClassLike(c)) return false;
-  const kept = isStatic ? [] : (c.members.find(ts.isConstructorDeclaration)?.parameters ?? []);
-  const isIt = (m: ts.NamedDeclaration) => m.name?.getText() === name;
   const isOne = (m: ts.ClassElement) =>
     isStatic ===
     !!(ts.canHaveModifiers(m) && ts.getModifiers(m)?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword));
-  return c.members.some((m) => isIt(m) && isOne(m)) || kept.some((p) => isIt(p) && !!p.modifiers?.length);
+  return [...c.members.filter(isOne), ...(isStatic ? [] : keptBy(c))].some((m) => m.name?.getText() === name);
 }
 /** The name in `orders: OrdersService`, as something that can be looked up. */
 const nameIn = (type: ts.TypeNode): ts.Expression | undefined =>

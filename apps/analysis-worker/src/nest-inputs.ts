@@ -35,11 +35,8 @@ export class NestInputs extends NestLinks {
         const name = first && this.text(first, d.file);
         given.push({ param, from, ...(name !== undefined && { name }) });
         if (name !== undefined) {
-          schema.inputs.push({
-            name,
-            need: this.needOfOne(param, from, rest),
-            ...spot({ file, node: param }),
-          });
+          if (isRefusedWithout(rest))
+            schema.inputs.push({ name, need: "needed", ...spot({ file, node: param }) });
           return;
         }
         const how = { isChecked: isChecked || [d, ...pipes].some((p) => this.isChecking(p)) };
@@ -50,14 +47,6 @@ export class NestInputs extends NestLinks {
       });
     }
     return { given, ...(given.length > 0 && { schema }) };
-  }
-
-  /** `@Query("page", new DefaultValuePipe(1), ParseIntPipe) page: number` */
-  private needOfOne(p: ts.ParameterDeclaration, from: Given["from"], pipes: ts.Expression[]): Named["need"] {
-    const text = pipes.map((x) => x.getText()).join();
-    if (/\bDefaultValuePipe\b/.test(text)) return "optional";
-    if (/\bParse\w*Pipe\b/.test(text) && !/\boptional\s*:\s*true/.test(text)) return "needed";
-    return from === "query" || p.questionToken || p.initializer ? "optional" : "expected";
   }
 
   /** Whether one of these is a pipe that refuses data of the wrong kind: Nest's own, or one like it. */
@@ -89,7 +78,6 @@ export class NestInputs extends NestLinks {
   // --- the names in a type ------------------------------------------------------------------
 
   private ofType(type: ts.TypeNode, file: Parsed, how: Read): Named[] | undefined {
-    if (ts.isParenthesizedTypeNode(type)) return this.ofType(type.type, file, how);
     if (ts.isIntersectionTypeNode(type)) return all(type.types.map((t) => this.ofType(t, file, how)));
     if (ts.isTypeLiteralNode(type)) return this.ofMembers(type.members, file);
     if (!ts.isTypeReferenceNode(type)) return undefined;
@@ -188,6 +176,11 @@ export class NestInputs extends NestLinks {
   }
 }
 
+/** `@Query("page", ParseIntPipe) page: number`, unless a pipe before it gives the usual value. */
+function isRefusedWithout(pipes: ts.Expression[]): boolean {
+  const text = pipes.map((x) => x.getText()).join();
+  return /\bParse\w*Pipe\b/.test(text) && !/\bDefaultValuePipe\b|\boptional\s*:\s*true/.test(text);
+}
 /** Data that nobody looks at before the route: the type says it is there, and nothing refuses without it. */
 const promised = (i: Named): Named => (i.need === "needed" ? { ...i, need: "expected" } : i);
 /** Left out of an address, a filter changes nothing. Only what is refused without it is needed. */
