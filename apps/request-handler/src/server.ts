@@ -55,6 +55,7 @@ import {
   reviewVersion,
   rollback,
 } from "./publishing.js";
+import { keepWording, keepWordingSchema } from "./keep-wording.js";
 import { decide, decisionSchema, readReview } from "./reviewing.js";
 
 const json = (res: import("node:http").ServerResponse, status: number, body: unknown) => {
@@ -187,6 +188,13 @@ export function createAccessApi(sql: Sql, github: FindGithub = githubFromEnv) {
         const parsed = publishTickedSchema.safeParse(await readBody());
         if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
         const result = await publishTicked(sql, projectSlug, Number(parts[3]) || 0, parsed.data);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+      }
+
+      if (req.method === "POST" && parts[2] === "proposals" && parts[3] && parts[4] === "keep-wording") {
+        const parsed = keepWordingSchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await keepWording(sql, projectSlug, parts[3], parsed.data);
         return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
       }
 

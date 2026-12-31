@@ -415,6 +415,41 @@ describe("an analysis", () => {
     });
   });
 
+  it("keeps a mark of each tool's code, that changes only with that code", async () => {
+    const orders = `export const find = (customer) => ORDERS.filter((o) => o.owner === customer.id);`;
+    const app = `import Fastify from "fastify";
+import { find } from "./orders.js";
+const app = Fastify();
+app.get("/orders", async (request) => find(request.customer));
+app.get("/products", async () => PRODUCTS);
+`;
+    const files = (more: Record<string, string>) => ({
+      "package.json": JSON.stringify({ dependencies: { fastify: "5" } }),
+      "app.js": app,
+      "orders.js": orders,
+      ...more,
+    });
+    const marks = async (more: Record<string, string>) => {
+      await github.commit(shop, files(more));
+      await start(yes(shop));
+      await work();
+      const rows = await sql`select api_path, code_hash from proposal where job_id =
+        (select id from job where project_slug = 'gh-shop' order by number desc limit 1)`;
+      return Object.fromEntries(rows.map((r) => [r.api_path, r.code_hash as string]));
+    };
+    await pick(shop);
+    const first = await marks({});
+    expect(first).toEqual({
+      "/orders": expect.stringMatching(/^[0-9a-f]{64}$/),
+      "/products": expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    // Another commit, with other code and other line numbers.
+    expect(await marks({ "app.js": `// new\n\n${app}\napp.listen({ port: 1 });` })).toEqual(first);
+    const second = await marks({ "orders.js": orders.replace("o.owner === customer.id", "true") });
+    expect(second["/products"]).toBe(first["/products"]);
+    expect(second["/orders"]).not.toBe(first["/orders"]);
+  });
+
   it("reads the repository it was started for, not one connected since", async () => {
     await pick(shop);
     await start(yes(shop));

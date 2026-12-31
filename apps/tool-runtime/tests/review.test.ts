@@ -594,6 +594,111 @@ describe("the one Publish button", () => {
     expect(await visible(alice)).toEqual(["create_ticket"]);
   });
 
+  describe("keep the live wording", () => {
+    const REWORDED = {
+      toolName: "show_my_tickets",
+      effect: "Shows them.",
+      description: "Shows the tickets.",
+    };
+    const keep = async (over: object = {}, id = named("show_my_tickets").proposalId, slug = "helpdesk") => {
+      const res = await fetch(
+        `http://localhost:${REQUEST_HANDLER_PORT}/projects/${slug}/proposals/${id}/keep-wording`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ keptBy: "sara", comparedWith: review.live?.id, ...over }),
+        },
+      );
+      const out = { status: res.status, body: (await res.json()) as { error?: string } };
+      await reload();
+      return out;
+    };
+    /** Live from an analysis, with a customer, and then analyzed again with other words. */
+    const again = async (change: object = REWORDED) => {
+      await button(["list_my_tickets", "create_ticket"]);
+      await sara.set("helpdesk", {
+        customerId: "alice",
+        toolName: "list_my_tickets",
+        allowed: true,
+        changedBy: "sara",
+      });
+      await analyse({ "GET /tickets": change });
+    };
+
+    it("28d. puts the words back, so its customers keep their access, and records who did it", async () => {
+      const was = named("list_my_tickets").tool;
+      await again();
+      const t = named("show_my_tickets");
+      expect(t).toMatchObject({ comparison: "new", insteadOf: "list_my_tickets", wordingKept: null });
+      expect(t.liveWording).toEqual({
+        toolName: was.toolName,
+        effect: was.effect,
+        description: was.description,
+      });
+      expect(await keep()).toMatchObject({ status: 200 });
+      const now = named("list_my_tickets");
+      expect(now).toMatchObject({
+        proposalId: t.proposalId,
+        status: "proposed", // nothing was approved by it
+        comparison: "unchanged",
+        differences: [],
+        liveWording: null,
+        wordingKept: { by: "sara" },
+        tool: was,
+      });
+      const [row] = await rt.sql`
+        select k.*, p.tool_name from kept_wording k join proposal p on p.id = k.proposal_id
+        where k.proposal_id = ${t.proposalId}`;
+      expect(row).toMatchObject({
+        kept_by: "sara",
+        live_version_id: review.live?.id,
+        before: REWORDED,
+        after: { toolName: "list_my_tickets" },
+        tool_name: "show_my_tickets", // the AI's own answer stays
+      });
+      expect((await button(["list_my_tickets"], { takenAway: ["create_ticket"] })).status).toBe(200);
+      expect(await visible(alice)).toEqual(["list_my_tickets"]);
+    });
+
+    it("28e. is refused when anything else is different, whatever the page says", async () => {
+      await again({ ...REWORDED, needsConfirmation: true });
+      expect(named("show_my_tickets").liveWording).toBeNull();
+      expect(await keep()).toMatchObject({ status: 409 });
+
+      await analyse({ "GET /tickets": REWORDED });
+      const id = named("show_my_tickets").proposalId;
+      expect(named("show_my_tickets").liveWording).not.toBeNull();
+      await rt.sql`update proposal set code_hash = 'another' where id = ${id}`;
+      await reload();
+      expect(named("show_my_tickets").liveWording).toBeNull();
+      expect(await keep()).toMatchObject({ status: 409 });
+      expect(named("show_my_tickets").tool.effect).toBe("Shows them.");
+      expect(await rt.sql`select 1 from kept_wording where proposal_id = ${id}`).toHaveLength(0);
+    });
+
+    it("28f. it takes a name, this app's tool, an undecided one, and the version that was on the screen", async () => {
+      await again();
+      expect((await keep({ keptBy: " " })).status).toBe(422);
+      expect((await keep({ tool: {} })).status).toBe(422);
+      expect(await keep({ comparedWith: "another" })).toMatchObject({
+        status: 409,
+        body: { error: expect.stringContaining("another version is live now") },
+      });
+      expect((await keep({}, "nothing")).status).toBe(409);
+      expect((await keep({}, undefined, "another-app")).status).toBe(409);
+      await reject("show_my_tickets");
+      expect(named("show_my_tickets").liveWording).toBeNull();
+      expect((await keep()).status).toBe(409);
+      expect((await approve("show_my_tickets")).status).toBe(200);
+      expect(named("show_my_tickets").liveWording).toBeNull();
+      expect((await keep()).status).toBe(409);
+      expect(
+        (await button(["show_my_tickets"], { takenAway: ["list_my_tickets", "create_ticket"] })).status,
+      ).toBe(200);
+      expect((await keep()).status).toBe(409); // published
+    });
+  });
+
   it("29. nothing is decided while identity is not chosen, and nothing is published twice", async () => {
     await rt.sql`update project set identity_mechanism = null where slug = 'helpdesk'`;
     await refused(["list_my_tickets"], "choose first how your app learns who the customer is");

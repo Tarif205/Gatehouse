@@ -47,6 +47,12 @@ function read(files: Record<string, string> | string) {
 const APP = `import express, { Router } from "express";\nconst app = express();\n`;
 const none = { notes: [], says: "" };
 
+it("Express that a file of the app passes on is still Express", () => {
+  const code = `import { web, Router } from "./web.js"; const app = web(); const r = Router(); r.get("/b", h); app.use("/a", r);`;
+  const web = `export { default as web, Router } from "express";`;
+  expect(read({ "app.js": code, "web.js": web })).toEqual({ routes: ["GET /a/b"], ...none });
+});
+
 describe("a loop over a list that is written out", () => {
   const TWO = `${APP}const a = Router(); a.get("/x", h); const b = Router(); b.post("/y", h);
 const list = [{ path: "/a", route: a }, { path: "/b", route: b }];\n`;
@@ -133,6 +139,54 @@ describe("which checks belong to an address", () => {
       }),
     );
     expect(app.routes[0]?.before.map((s) => s.call.getText())).toEqual(["app.use(check)"]);
+  });
+  it.each([
+    ["a function", `function setup(a) { a.use(check); }\nsetup(app); app.get("/x", h);`],
+    [
+      "a function in a function",
+      `const inner = (b) => b.use(check);\nconst setup = (a) => inner(a);\nsetup(app); app.get("/x", h);`,
+    ],
+  ])("one that %s adds to the app is not lost", (_name, code) => {
+    expect(checks(code)?.join()).toContain("use(check)");
+  });
+  it("but not one that is added to the app after the route", () => {
+    expect(checks(`function setup(a) { a.use(check); }\napp.get("/x", h); setup(app);`)).toEqual([]);
+  });
+  it.each([
+    [
+      "to what makes a router",
+      `app.use("/v1", x.go({ checkOwner, other }));`,
+      `export const go = ({ checkOwner }) => { const r = Router(); r.get("/a", (q) => checkOwner(q)); return r; };`,
+    ],
+    [
+      "to a function that is given the app",
+      `x.go(app, checkOwner, other);`,
+      `export function go(a, check) { a.use(check); a.get("/v1/a", h); }`,
+    ],
+    [
+      "to another function than the route's",
+      `x.go(app, { check: checkOwner, other }); app.get("/v1/a", h);`,
+      `export function go(a, { check }) { a.use((q, s, next) => check(q, next)); }`,
+    ],
+    [
+      "to a class",
+      `new x.Go(app, checkOwner, other);`,
+      `export class Go { constructor(a, check) { this.check = check; a.get("/v1/a", this.list); }
+  list = (q) => this.check(q); }`,
+    ],
+    ["by a loop", `for (const c of [checkOwner]) app.use(c); app.get("/v1/a", h);`, ""],
+  ])("what is handed %s comes along, and nothing else does", (_name, use, code) => {
+    const files = {
+      "app.js": `${APP}import * as x from "./x.js"; import { checkOwner, other } from "./checks.js";\n${use}`,
+      "x.js": `import { Router } from "express";\n${code}`,
+      "checks.js": `export const checkOwner = () => "OWNER";\nexport const other = () => "OTHER";`,
+    };
+    const all = asFiles(files);
+    const route = expressApp(all).routes.find((r) => r.path === "/v1/a");
+    const got = routeCode({ method: "GET", path: "/v1/a", evidence: route } as unknown as Candidate, all);
+    const sent = got.ok ? got.files.map((f) => f.text).join("\n") : "";
+    expect(sent).toContain(`"OWNER"`);
+    expect(sent).not.toContain(`"OTHER"`);
   });
   it("of a chain, only the route's own part is sent", () => {
     const all = asFiles({ "app.js": `${APP}app.get("/a", () => "ONE").get("/b", () => "TWO");` });
@@ -732,11 +786,7 @@ describe("when nothing is understood", () => {
   const pkg = (...names: string[]) =>
     JSON.stringify({ dependencies: Object.fromEntries(names.map((n) => [n, "1"])) }, null, 1);
   it.each([
-    [
-      "the framework",
-      { "package.json": pkg("fastify") },
-      "Not supported yet – this looks like a Fastify app.",
-    ],
+    ["the framework", { "package.json": pkg("hono") }, "Not supported yet – this looks like a Hono app."],
     [
       "NestJS, which has Express in it",
       { "package.json": pkg("express", "@nestjs/core") },
@@ -787,9 +837,9 @@ describe("when nothing is understood", () => {
     expect(unreadFrameworks(asFiles({ "package.json": text }))).toEqual([]);
   });
   it("names a framework that is not read beside the routes that are", () => {
-    const files = asFiles({ "package.json": pkg("express", "fastify") });
+    const files = asFiles({ "package.json": pkg("express", "hono") });
     expect(unreadFrameworks(files)).toMatchObject([
-      { file: "package.json", line: 4, message: expect.stringContaining("Fastify") },
+      { file: "package.json", line: 4, message: expect.stringContaining("Hono") },
     ]);
   });
 });
@@ -868,12 +918,12 @@ describe("the sample apps, from the button to the answer", () => {
     });
   });
 
-  it("Fastify: nothing is sent, and the reason is on the analysis", async () => {
-    const { analysis, sent } = await analyse("fastify-shop");
+  it("NestJS: nothing is sent, and the reason is on the analysis", async () => {
+    const { analysis, sent } = await analyse("nest-shop");
     expect(sent).toEqual([]);
     expect(analysis).toMatchObject({ status: "not_supported", proposals: [], modelId: null, found: [] });
-    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a Fastify app.");
+    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a NestJS app.");
     // Kept with it too, so that it is also said when an openapi.json gives some of the routes.
-    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("Fastify") }]);
+    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("NestJS") }]);
   });
 });

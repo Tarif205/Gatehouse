@@ -20,6 +20,10 @@ export type ReviewedTool = {
   insteadOf: string | null;
   /** From the live tool to this one. */
   differences: { what: string; before: string; after: string }[];
+  /** The live tool's words, when nothing else is different, not even the code. */
+  liveWording: { toolName: string; effect: string; description: string } | null;
+  /** Who put those back last. */
+  wordingKept: { by: string; at: string } | null;
   /** The parts of its address that are filled in for each call. */
   addressInputs: string[];
   /** The one of those that says who the customer is. Only the customer's pass can fill it in. */
@@ -66,6 +70,9 @@ export type PublishBody = {
   confirmedChanges: string[];
   takenAway: string[];
 };
+
+/** Puts the words of the live tool back on this one. */
+export type KeepWordingBody = { keptBy: string; comparedWith: string };
 
 export type DecisionBody = { decision: string; decidedBy: string; [field: string]: unknown };
 

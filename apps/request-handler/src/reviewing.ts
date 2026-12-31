@@ -31,8 +31,10 @@ import {
   differences,
   type Fate,
   fateOf,
+  keepable,
   readReading,
-  type Side,
+  type Wording,
+  type WithCode,
 } from "./changes.js";
 import { accessRelevantChange, type ComparedTool } from "./comparing.js";
 import type { Sql } from "./db.js";
@@ -296,6 +298,10 @@ export type ReviewedTool = {
   insteadOf: string | null;
   /** What is different from that live tool, for a person to read. Empty for a tool that is really new. */
   differences: Difference[];
+  /** The live tool's words, when nothing else is different. The developer may put them back (keep-wording.ts). */
+  liveWording: Wording | null;
+  /** Who did that last. Null when nobody did. */
+  wordingKept: { by: string; at: string } | null;
   /** The parts of its address that are filled in for each call. */
   addressInputs: string[];
   /** The one of those that says who the customer is, so that only the pass can fill it in. */
@@ -355,17 +361,21 @@ export async function readReview(
     select p.id as proposal_id, p.api_path, p.needed_inputs, p.inputs_checked, p.input_schema as drafted_inputs,
       p.needs_confirmation = 'unknown' or p.safe_to_repeat = 'unknown' as unsettled, r.*, v.number as version_number, v.status as version_status,
       d.decided_by, d.created_at as decided_at, d.reason,
+      p.code_hash, k.kept_by, k.created_at as kept_at,
       array(select message from finding f where f.proposal_id = p.id and f.level = 'blocking') as blocking
     from proposal p
       join capability_record r on r.id = p.capability_record_id
       join version v on v.id = r.version_id
       left join lateral (select * from review_decision where proposal_id = p.id
         order by created_at desc limit 1) d on true
+      left join lateral (select * from kept_wording where proposal_id = p.id
+        order by created_at desc limit 1) k on true
     where p.job_id = ${job.id} order by p.api_path, p.api_method`;
   const [project] = await sql`select identity_mechanism from project where slug = ${projectSlug}`;
   const live = await sql`
-    select v.id as version_id, v.number, r.* from version v
+    select v.id as version_id, v.number, r.*, p.code_hash from version v
       left join capability_record r on r.version_id = v.id and r.status = 'approved'
+      left join proposal p on p.capability_record_id = r.id
     where v.project_slug = ${projectSlug} and v.status = 'live' order by r.tool_name`;
   const compare = (r: { tool_name?: string }): Comparison => {
     const before = live.find((t) => t.tool_name === r.tool_name);
@@ -374,7 +384,7 @@ export async function readReview(
       ? "changed"
       : "unchanged";
   };
-  const side = (r: Row): Side => ({
+  const side = (r: Row): WithCode => ({
     toolName: r.tool_name,
     method: r.api_method,
     path: r.api_path,
@@ -383,7 +393,10 @@ export async function readReview(
     inputSchema: stored(r.input_schema),
     needsConfirmation: r.needs_confirmation,
     safeToRepeat: r.safe_to_repeat,
+    codeHash: r.code_hash ?? null,
+    connectionType: r.connection_type,
   });
+  const isDraft = rows[0]?.version_status === "draft";
   const liveSides = live.filter((t) => t.tool_name).map(side);
   const proposed = rows.map(side);
   const reading = live[0] && (await readReading(sql, job.id, live[0].version_id));
@@ -393,6 +406,9 @@ export async function readReview(
     return {
       insteadOf: before && before.toolName !== now.toolName ? before.toolName : null,
       differences: before ? differences(before, now) : [],
+      // Not once somebody decided about it: what was approved is on record in its own words.
+      liveWording: before && isDraft && r.status === "proposed" ? keepable(before, now) : null,
+      wordingKept: r.kept_by ? { by: r.kept_by, at: r.kept_at.toISOString() } : null,
     };
   };
   const first = rows[0];

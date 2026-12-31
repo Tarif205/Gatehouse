@@ -18,29 +18,28 @@
  */
 import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
+import type { Parsed } from "./modules.js";
+import { pathFromRegex } from "./reader.js";
 import {
-  boundNames,
-  declared,
-  type Found,
-  importedAs,
-  Modules,
-  type Parsed,
-  parse,
-  unwrap,
-} from "./modules.js";
-import { type CodeRoute, pathFromRegex } from "./reader.js";
+  type AppRoute,
+  calledMember,
+  functionAround,
+  type Handed,
+  IS_CODE,
+  isFunction,
+  isGiven,
+  lineOf,
+  plain,
+  type RouteNote,
+  returned,
+  type Step,
+  Values,
+  VERBS,
+} from "./values.js";
 
-export type RouteNote = { file: string; line: number; message: string };
-/** One call that belongs to a route. `args` is the part of it that is code to follow. */
-export type Step = { file: Parsed; call: ts.CallExpression | ts.NewExpression; args: ts.Expression[] };
-export type ExpressRoute = CodeRoute & { route: Step[]; before: Step[] };
-export type ExpressApp = { routes: ExpressRoute[]; notes: RouteNote[] };
+export type ExpressApp = { routes: AppRoute[]; notes: RouteNote[]; handed: Handed };
 
-const VERBS = new Set(["get", "post", "put", "patch", "delete"]);
 const CHAINS = new Set([...VERBS, "all", "use", "param"]);
-const IS_CODE = /\.(ts|tsx|js|mjs|cjs)$/i;
-/** Apps made in tests are not the app. */
-const IS_TEST = /(^|\/)(__tests__|__mocks__|tests?|specs?|e2e)\/|\.(test|spec)\.\w+$/i;
 const USES_EXPRESS = /["']express(-promise-router)?["']/;
 
 /** `undefined` for an address that cannot be read. */
@@ -53,6 +52,8 @@ type Event = {
   at: Address[];
   raw: string;
   children: ts.Node[];
+  /** `setup(app)`: what that function adds, it adds to this very router. */
+  isSame?: true;
   /** The name in `router.param("id", ...)`. */
   param?: string;
 };
@@ -65,22 +66,6 @@ type Router = {
   maker?: ts.Node;
   made: Set<ts.Node>;
 };
-
-const plain = (n: ts.Expression): ts.Expression => {
-  const u = unwrap(n);
-  return ts.isAwaitExpression(u) || ts.isNonNullExpression(u) ? plain(u.expression) : u;
-};
-type AnyFunction = ts.FunctionLikeDeclaration;
-/** Something a function is given: a whole parameter, or `app` in `({ app }) => ...`. */
-const isGiven = (n: ts.Node): n is ts.ParameterDeclaration | ts.BindingElement =>
-  ts.isParameter(n) || (ts.isBindingElement(n) && ts.isParameter(n.parent.parent));
-const isFunction = (n: ts.Node): n is AnyFunction => ts.isFunctionLike(n) && "body" in n;
-const functionAround = (n: ts.Node) => ts.findAncestor(n.parent, isFunction);
-const lineOf = (f: Parsed, n: ts.Node) => f.sf.getLineAndCharacterOfPosition(n.getStart(f.sf)).line + 1;
-/** The `get` of `router.get(...)`. */
-const calledMember = (c: ts.CallExpression | ts.NewExpression) =>
-  ts.isPropertyAccessExpression(c.expression) ? c.expression.name : undefined;
-
 /** `/tickets/:id` as `/tickets/{id}`. Undefined for a pattern, which stands for many addresses. */
 export function fromExpressPath(raw: string): Address {
   if (raw === "" || raw === "/") return "";
@@ -100,23 +85,10 @@ function covers(prefix: Address, path: string): boolean {
   );
 }
 
-class Reader {
-  private readonly modules: Modules;
-  private readonly files: Parsed[];
+class Reader extends Values {
   private readonly routers = new Map<ts.Node, Router>();
   /** Parameters that are given a router, as `app` is in `register(app)`. */
   private readonly given = new Set<ts.Node>();
-  private readonly following = new Set<ts.Node>();
-  /** What a loop's variable stands for, while one round of that loop is read. */
-  private readonly round = new Map<ts.Node, { file: Parsed; item: ts.Expression }>();
-  private readonly notes: RouteNote[] = [];
-
-  constructor(files: readonly EvidenceFile[]) {
-    this.modules = new Modules(files);
-    this.files = files
-      .filter((f) => f.text !== undefined && IS_CODE.test(f.path) && !IS_TEST.test(f.path))
-      .map(parse);
-  }
 
   read(): ExpressApp {
     // A function that is given the app may give it to another, so go round until nothing is new.
@@ -130,20 +102,22 @@ class Reader {
       };
       visit(file.sf);
     }
+    // A router made in a loop is another one each time. Read as one, their addresses would mix.
+    const isOneEach = (file: Parsed) => (body: ts.Node) => this.makesRouter(body, file);
     for (let before = -1; before !== this.given.size; ) {
       before = this.given.size;
       for (const c of [...calls, ...made]) {
-        this.eachRound(c.file, c.call, () => this.handOver(c.file, c.call));
+        this.eachRound(c.file, c.call, () => this.handOver(c.file, c.call), isOneEach(c.file));
       }
     }
     for (const c of calls) {
       // Routes made in a loop share one line, which is how a route is found again: only `use`.
       if (calledMember(c.call)?.text === "use") {
-        this.eachRound(c.file, c.call, () => this.event(c.file, c.call));
+        this.eachRound(c.file, c.call, () => this.event(c.file, c.call), isOneEach(c.file));
       } else this.event(c.file, c.call);
     }
 
-    const found: ExpressRoute[] = [];
+    const found: AppRoute[] = [];
     const reached = new Set<ts.Node>();
     for (const r of [...this.routers.values()]) {
       const isUsed = [...this.routers.values()].some((o) =>
@@ -161,37 +135,7 @@ class Reader {
         );
       }
     }
-    return { routes: found, notes: this.notes };
-  }
-
-  private note(file: Parsed, at: ts.Node, message: string) {
-    const line = lineOf(file, at);
-    if (this.notes.some((n) => n.file === file.path && n.line === line)) return;
-    this.notes.push({ file: file.path, line, message });
-  }
-  private once<T>(n: ts.Node, follow: () => T): T | undefined {
-    if (this.following.has(n)) return undefined;
-    this.following.add(n);
-    try {
-      return follow();
-    } finally {
-      this.following.delete(n);
-    }
-  }
-
-  /** Once, or once for each item when the call is in a loop over a list that can be read. */
-  private eachRound(file: Parsed, call: ts.Node, read: () => void) {
-    const loop = loopAround(call);
-    const list = loop && this.value(loop.over, file);
-    const items = list && ts.isArrayLiteralExpression(list.node) ? [...list.node.elements] : [];
-    if (!loop || !list || items.length === 0) return read();
-    // A router made in the loop is another one each time. Read as one, their addresses would mix.
-    if (this.makesRouter(loop.body, file)) return read();
-    for (const item of items) {
-      this.round.set(loop.variable, { file: list.file, item });
-      read();
-    }
-    this.round.delete(loop.variable);
+    return { routes: found, notes: this.notes, handed: this.handed };
   }
 
   private makesRouter(n: ts.Node, file: Parsed): boolean {
@@ -204,161 +148,13 @@ class Reader {
     return ts.forEachChild(n, (c) => this.makesRouter(c, file) || undefined) ?? false;
   }
 
-  // --- what a name or an expression stands for ---------------------------------------------
-
-  /** The nearest thing with this name: a parameter, a variable, a function, a class or an import. */
-  private lookup(name: string, from: ts.Node) {
-    for (let n: ts.Node | undefined = from.parent; n; n = n.parent) {
-      if (ts.isFunctionLike(n)) {
-        const p = n.parameters.find((x) => boundNames(x.name).includes(name));
-        if (p) return { node: (givenByName(p, name) ?? p) as ts.Node };
-      }
-      // for (const r of routers): what it holds is not known, but it is not nothing.
-      if ((ts.isForOfStatement(n) || ts.isForStatement(n)) && n.initializer) {
-        const list = ts.isVariableDeclarationList(n.initializer) ? n.initializer.declarations : [];
-        const d = list.find((x) => boundNames(x.name).includes(name));
-        if (d) return { node: d as ts.Node };
-      }
-      if (!ts.isBlock(n) && !ts.isSourceFile(n) && !ts.isModuleBlock(n)) continue;
-      for (const st of n.statements) {
-        const imported = importedAs(st, name);
-        if (imported) return { imported };
-        if (!declared(st).includes(name)) continue;
-        if (!ts.isVariableStatement(st)) return { node: st as ts.Node };
-        const d = st.declarationList.declarations.find((x) => boundNames(x.name).includes(name));
-        if (d) return { node: d as ts.Node };
-      }
-    }
-    return undefined;
-  }
-
-  /** Follows names and members until something is made, written or declared. */
-  private value(raw: ts.Expression, file: Parsed): Found | undefined {
-    const n = plain(raw);
-    return this.once(n, () => {
-      if (ts.isIdentifier(n)) {
-        const d = this.lookup(n.text, n);
-        if (d?.imported) return this.imported(file, d.imported);
-        return d?.node && this.settle({ file, node: d.node, name: n.text });
-      }
-      if (ts.isPropertyAccessExpression(n)) {
-        if (n.expression.kind === ts.SyntaxKind.ThisKeyword) {
-          const around = ts.findAncestor(n, ts.isClassLike);
-          return around && this.member({ file, node: around }, n.name.text);
-        }
-        const whole = this.value(n.expression, file);
-        const found = whole && this.member(whole, n.name.text);
-        // require("./x").default, where `require("./x")` was already taken as what it exports.
-        return found ?? (n.name.text === "default" ? whole : undefined);
-      }
-      if (ts.isCallExpression(n) && /^(require|import)$/.test(n.expression.getText(file.sf))) {
-        const [spec] = n.arguments;
-        return spec && ts.isStringLiteralLike(spec) ? this.imported(file, { from: spec.text }) : undefined;
-      }
-      return { file, node: n };
-    });
-  }
-  private settle(f: Found): Found | undefined {
-    const { file, node, name } = f;
-    const round = this.round.get(node) ?? this.round.get(node.parent?.parent);
-    if (round && (ts.isParameter(node) || ts.isVariableDeclaration(node) || ts.isBindingElement(node))) {
-      const whole = this.value(round.item, round.file);
-      const part = ts.isBindingElement(node) ? node : givenByName(node, name ?? "");
-      if (!part) return ts.isIdentifier(node.name) ? whole : undefined;
-      return whole && this.member(whole, (part.propertyName ?? part.name).getText());
-    }
-    if (ts.isVariableStatement(node)) {
-      const all = node.declarationList.declarations;
-      const d = all.find((x) => name && boundNames(x.name).includes(name)) ?? all[0];
-      return d && this.settle({ file, node: d, name });
-    }
-    if (ts.isVariableDeclaration(node)) {
-      if (ts.isIdentifier(node.name)) {
-        const from = node.initializer ?? assigned(node.getSourceFile(), node.name.text);
-        return from && this.value(from, file);
-      }
-      const e = node.name.elements.find((x) => ts.isBindingElement(x) && x.name.getText() === name);
-      if (!e || !ts.isBindingElement(e) || !node.initializer) return undefined;
-      const whole = this.value(node.initializer, file);
-      return whole && this.member(whole, (e.propertyName ?? e.name).getText());
-    }
-    if (ts.isShorthandPropertyAssignment(node)) {
-      const d = this.lookup(node.name.text, node);
-      if (d?.imported) return this.imported(file, d.imported);
-      return d?.node && this.settle({ file, node: d.node, name: node.name.text });
-    }
-    if (ts.isPropertyAssignment(node) || (ts.isPropertyDeclaration(node) && node.initializer)) {
-      return this.value(node.initializer as ts.Expression, file);
-    }
-    return ts.isExpression(node) ? this.value(node, file) : f;
-  }
-  private imported(file: Parsed, { from, name }: { from: string; name?: string }): Found | undefined {
-    const target = this.modules.locate(file.path, from);
-    if (target?.text === undefined || !IS_CODE.test(target.path)) return undefined;
-    const module = parse(target);
-    const [found] = this.modules.exported(module, name ?? "default");
-    if (found) return this.settle(found);
-    return name === undefined ? { file: module, node: module.sf } : undefined;
-  }
-  private member({ file, node }: Found, name: string): Found | undefined {
-    if (ts.isSourceFile(node)) {
-      const [found] = this.modules.exported(file, name);
-      return found && this.settle(found);
-    }
-    if (ts.isObjectLiteralExpression(node)) {
-      const p = node.properties.find((x) => x.name?.getText(file.sf) === name);
-      return p && this.settle({ file, node: p });
-    }
-    if (ts.isNewExpression(node)) {
-      const made = this.value(node.expression, file);
-      return made && this.member(made, name);
-    }
-    if (!ts.isClassLike(node)) return undefined;
-    const m = node.members.find((x) => x.name?.getText(file.sf) === name);
-    if (m && ts.isGetAccessor(m)) {
-      const [first] = returned(m);
-      return first && this.value(first, file);
-    }
-    if (m && !(ts.isPropertyDeclaration(m) && !m.initializer)) return this.settle({ file, node: m });
-    const from = assigned(node, `this.${name}`);
-    if (from) return this.value(from, file);
-    // constructor(private app: Express)
-    const p = node.members
-      .find(ts.isConstructorDeclaration)
-      ?.parameters.find((x) => x.name.getText() === name);
-    return p && { file, node: p };
-  }
-
   /** Whether this is Express itself, or its `Router`. */
   private fromExpress(raw: ts.Expression, file: Parsed): "express" | "Router" | undefined {
-    const n = plain(raw);
-    const isModule = (from: string, name?: string) => {
-      if (from === "express-promise-router") return "Router" as const;
-      if (from !== "express") return undefined;
-      if (name === undefined || name === "default") return "express" as const;
-      return name === "Router" ? ("Router" as const) : undefined;
-    };
-    return this.once(n, () => {
-      if (ts.isIdentifier(n)) {
-        const d = this.lookup(n.text, n);
-        if (d?.imported) return isModule(d.imported.from, d.imported.name);
-        if (!d?.node || !ts.isVariableDeclaration(d.node) || !d.node.initializer) return undefined;
-        const whole = this.fromExpress(d.node.initializer, file);
-        if (ts.isIdentifier(d.node.name)) return whole;
-        const e = d.node.name.elements.find((x) => ts.isBindingElement(x) && x.name.getText() === n.text);
-        const from = e && ts.isBindingElement(e) && (e.propertyName ?? e.name).getText();
-        return whole === "express" && from === "Router" ? "Router" : undefined;
-      }
-      if (ts.isPropertyAccessExpression(n)) {
-        const whole = this.fromExpress(n.expression, file);
-        return whole === "express" && n.name.text === "Router" ? "Router" : undefined;
-      }
-      if (ts.isCallExpression(n) && n.expression.getText(file.sf) === "require") {
-        const [spec] = n.arguments;
-        return spec && ts.isStringLiteralLike(spec) ? isModule(spec.text) : undefined;
-      }
-      return undefined;
-    });
+    const o = this.origin(raw, file);
+    if (o?.from === "express-promise-router") return "Router";
+    if (o?.from !== "express") return undefined;
+    if (o.name === undefined || o.name === "default") return "express";
+    return o.name === "Router" ? "Router" : undefined;
   }
 
   private router(raw: ts.Expression, file: Parsed): Router | undefined {
@@ -396,6 +192,7 @@ class Reader {
         if (!r) continue;
         r.maker = fn.node;
         r.made.add(call);
+        this.hand(fn.node, { file: v.file, call, args: [] });
         return r;
       }
       return undefined;
@@ -407,30 +204,14 @@ class Reader {
   /** `register(app)`: inside, the parameter stands for this router, from this line on. */
   private handOver(file: Parsed, call: ts.CallExpression | ts.NewExpression) {
     if (!call.arguments?.length || (ts.isCallExpression(call) && this.receiver(file, call))) return;
-    const given = [...call.arguments].flatMap((arg, i) => {
-      if (!ts.isObjectLiteralExpression(arg)) return [{ arg: arg as ts.Expression, i, key: undefined }];
-      return arg.properties.flatMap((p) => {
-        const key = p.name?.getText(file.sf);
-        if (ts.isShorthandPropertyAssignment(p)) return [{ arg: p.name as ts.Expression, i, key }];
-        return ts.isPropertyAssignment(p) ? [{ arg: p.initializer, i, key }] : [];
-      });
-    });
-    given.forEach(({ arg, i, key }) => {
-      if (ts.isStringLiteralLike(arg) || isFunction(arg)) return;
-      const r = this.router(arg, file);
-      if (!r) return;
-      const fn = this.value(call.expression, file);
-      const run =
-        fn && ts.isClassLike(fn.node) ? fn.node.members.find(ts.isConstructorDeclaration) : fn?.node;
-      const whole = run && isFunction(run) ? run.parameters[i] : undefined;
-      const p = whole && key !== undefined ? givenAs(whole, key) : whole;
+    for (const { it: r, as: p } of this.handedOver(file, call, (raw) => this.router(raw, file))) {
       if (!p) {
         if (this.isOwn(call.expression, file)) {
           this.note(file, call, "We could not follow this call. If it adds routes, they are missing.");
         }
-        return;
+        continue;
       }
-      if (this.given.has(p) && r.events.some((e) => e.step.call === call && e.children.includes(p))) return;
+      if (this.given.has(p) && r.events.some((e) => e.step.call === call && e.children.includes(p))) continue;
       this.given.add(p);
       r.events.push({
         kind: "use",
@@ -439,35 +220,9 @@ class Reader {
         at: [""],
         raw: "",
         children: [p],
+        isSame: true,
       });
-    });
-  }
-
-  /** The app's own code, and not a package or something built in. */
-  private isOwn(raw: ts.Expression, file: Parsed): boolean {
-    let n = plain(raw);
-    while (ts.isPropertyAccessExpression(n) || ts.isCallExpression(n)) {
-      if (ts.isCallExpression(n) && n.expression.getText(file.sf) === "require") {
-        const [spec] = n.arguments;
-        return !spec || !ts.isStringLiteralLike(spec) || this.isOwnModule(file, spec.text);
-      }
-      n = plain(n.expression);
     }
-    if (!ts.isIdentifier(n)) return true;
-    const d = this.lookup(n.text, n);
-    if (d?.imported) return this.isOwnModule(file, d.imported.from);
-    if (!d?.node) return false;
-    // const server = http.createServer(app)
-    const from = ts.isVariableDeclaration(d.node) ? d.node.initializer : undefined;
-    return from ? (this.once(n, () => this.isOwn(from, file)) ?? true) : true;
-  }
-
-  private isOwnModule(file: Parsed, from: string): boolean {
-    return (
-      /^(\.|@\/|~|#)/.test(from) ||
-      this.modules.shortcut(file.path, from).length > 0 ||
-      this.modules.locate(file.path, from) !== undefined
-    );
   }
 
   /** The router a call is made on, if it is one. */
@@ -566,29 +321,6 @@ class Reader {
 
   // --- addresses -----------------------------------------------------------------------------
 
-  /** Text that is the same every time the program runs. */
-  private text(raw: ts.Expression, file: Parsed): string | undefined {
-    const n = plain(raw);
-    if (ts.isStringLiteralLike(n)) return n.text;
-    if (ts.isTemplateExpression(n)) {
-      let out = n.head.text;
-      for (const s of n.templateSpans) {
-        const part = this.text(s.expression, file);
-        if (part === undefined) return undefined;
-        out += part + s.literal.text;
-      }
-      return out;
-    }
-    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      const [a, b] = [this.text(n.left, file), this.text(n.right, file)];
-      return a === undefined || b === undefined ? undefined : a + b;
-    }
-    if (!ts.isIdentifier(n) && !ts.isPropertyAccessExpression(n)) return undefined;
-    const v = this.value(n, file);
-    if (!v || v.node === n || !ts.isExpression(v.node)) return undefined;
-    const { node } = v;
-    return this.once(node, () => this.text(node, v.file));
-  }
   private addresses(raw: ts.Expression, file: Parsed): Address[] {
     const n = plain(raw);
     if (ts.isArrayLiteralExpression(n)) return n.elements.flatMap((e) => this.addresses(e, file));
@@ -618,7 +350,7 @@ class Reader {
     r: Router,
     prefix: string,
     above: { router: Router; event: Event; prefix: string }[],
-    found: ExpressRoute[],
+    found: AppRoute[],
     reached: Set<ts.Node>,
   ) {
     reached.add(r.node);
@@ -659,17 +391,26 @@ class Reader {
     }
   }
 
+  /** Something used, and for `setup(app)` also all that this function uses. */
+  private within(e: Event, seen = new Set<Event>()): Event[] {
+    if (!e.isSame || seen.has(e)) return [e];
+    seen.add(e);
+    return e.children.flatMap((c) => this.routers.get(c)?.events ?? []).flatMap((x) => this.within(x, seen));
+  }
+
   private add(
     path: string,
     event: Event,
     way: { router: Router; event: Event; prefix: string }[],
-    found: ExpressRoute[],
+    found: AppRoute[],
   ) {
     const before: Step[] = [];
     // Nearest first: if something has to be left out for its size, it is what is furthest away.
     for (const level of [...way].reverse()) {
       if (level.event !== event) before.push(level.event.step); // it holds a part of the address
-      const own = level.router.events.filter((e) => e !== level.event && runsBefore(e, level.event));
+      const own = level.router.events
+        .filter((e) => e !== level.event && runsBefore(e, level.event))
+        .flatMap((e) => this.within(e));
       for (const e of own.reverse()) {
         if (e.kind === "route" || e.step.args.length === 0) continue;
         if (e.kind === "param" && e.param !== undefined && !path.includes(`{${e.param}}`)) continue;
@@ -701,35 +442,6 @@ const MIXED = "Several routers are made here and we could not tell them apart, s
 const UNREADABLE =
   "This address is a pattern, or is worked out while the program runs, so the routes here are missing.";
 
-/** The part of `{ app, config: c }` that makes this name. */
-function givenByName(p: ts.ParameterDeclaration | ts.VariableDeclaration, name: string) {
-  if (!ts.isObjectBindingPattern(p.name)) return undefined;
-  return p.name.elements.find((e) => ts.isIdentifier(e.name) && e.name.text === name);
-}
-/** The part of `{ app: server }` that takes the caller's `app`. */
-function givenAs(p: ts.ParameterDeclaration, key: string) {
-  if (!ts.isObjectBindingPattern(p.name)) return undefined;
-  return p.name.elements.find((e) => (e.propertyName ?? e.name).getText() === key);
-}
-
-type Loop = { over: ts.Expression; variable: ts.Node; body: ts.Node };
-/** The nearest loop around a call: what it goes over, its variable, and what it does. */
-function loopAround(call: ts.Node): Loop | undefined {
-  for (let n = call.parent; n; n = n.parent) {
-    if (ts.isForOfStatement(n)) {
-      const list = ts.isVariableDeclarationList(n.initializer) ? n.initializer.declarations : [];
-      return list[0] && { over: n.expression, variable: list[0], body: n.statement };
-    }
-    if (!ts.isFunctionLike(n)) continue;
-    const { parent } = n;
-    if (!ts.isCallExpression(parent) || parent.arguments[0] !== (n as ts.Node)) return undefined;
-    const e = parent.expression;
-    if (!ts.isPropertyAccessExpression(e) || !/^(forEach|map)$/.test(e.name.text)) return undefined;
-    return n.parameters[0] && { over: e.expression, variable: n.parameters[0], body: n };
-  }
-  return undefined;
-}
-
 /** In another function or file it is not known which runs first, so then it counts. */
 function runsBefore(e: Event, than: Event): boolean {
   const [a, b] = [e.step, than.step];
@@ -748,42 +460,12 @@ export function routeCall(call: ts.CallExpression): ts.CallExpression | undefine
   return undefined;
 }
 
-/** What `name = ...` gives it, for a name that is declared first and filled in later. */
-function assigned(scope: ts.Node, name: string): ts.Expression | undefined {
-  let out: ts.Expression | undefined;
-  const visit = (n: ts.Node) => {
-    if (
-      !out &&
-      ts.isBinaryExpression(n) &&
-      n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      n.left.getText() === name
-    ) {
-      out = n.right;
-    }
-    n.forEachChild(visit);
-  };
-  visit(scope);
-  return out;
-}
-
-function returned(fn: AnyFunction): ts.Expression[] {
-  if (!fn.body) return [];
-  if (!ts.isBlock(fn.body)) return [fn.body];
-  const out: ts.Expression[] = [];
-  const visit = (n: ts.Node) => {
-    if (ts.isReturnStatement(n) && n.expression) out.push(n.expression);
-    if (!ts.isFunctionLike(n)) n.forEachChild(visit);
-  };
-  fn.body.forEachChild(visit);
-  return out;
-}
-
 const read = new WeakMap<readonly EvidenceFile[], ExpressApp>();
 export function expressApp(files: readonly EvidenceFile[]): ExpressApp {
   let app = read.get(files);
   if (!app) {
     const isExpress = files.some((f) => IS_CODE.test(f.path) && f.text && USES_EXPRESS.test(f.text));
-    app = isExpress ? new Reader(files).read() : { routes: [], notes: [] };
+    app = isExpress ? new Reader(files).read() : { routes: [], notes: [], handed: new Map() };
     read.set(files, app);
   }
   return app;
