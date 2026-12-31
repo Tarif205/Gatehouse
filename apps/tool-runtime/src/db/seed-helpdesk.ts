@@ -155,6 +155,7 @@ export async function seed(url = process.env.DATABASE_URL) {
     name: s.project.name,
     api_base_url: apiBaseUrl,
     app_key_secret_name: s.project.appKeySecretName,
+    owner_contact: "support@example.com",
     source_ref: s.project.sourceRef,
     source_subpath: s.project.sourceSubpath,
     source_policy: s.project.sourcePolicy,

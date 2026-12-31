@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, Send, Sparkles, Wrench } from "lucide-react";
+import { Lock, MessageCircle, Send, Sparkles, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { DEMO_LABEL, inputs } from "./analyses";
 import {
   type AssistantTool,
   assistant,
   type DemoState,
+  isBuiltIn,
   type Question,
   rows,
   type Step,
@@ -32,8 +33,8 @@ export function Customers({ slug }: { slug: string }) {
         <h3>This page needs the local demo</h3>
         <p>
           Here two made-up customers, Alice and Bob, use the published tools side by side. Every call is real,
-          so it works only where the tool runtime runs. Start it with <code>pnpm start:demo</code>, then
-          click “Example data” at the top and choose HelpDesk.
+          so it works only where the tool runtime runs. Start it with <code>pnpm start:demo</code>, then click
+          “Example data” at the top and choose HelpDesk.
         </p>
       </section>
     );
@@ -72,8 +73,9 @@ export function CustomersView({
   changed: () => void;
 }) {
   // One list for both, so that a tool only Alice may use can still be tried as Bob.
-  const all = [...new Map(state.customers.flatMap((c) => c.tools.map((t) => [t.name, t]))).values()].sort(
-    (a, b) => a.name.localeCompare(b.name),
+  const real = state.customers.flatMap((c) => c.tools.filter((t) => !isBuiltIn(t)));
+  const all = [...new Map(real.map((t) => [t.name, t])).values()].sort((a, b) =>
+    a.name.localeCompare(b.name),
   );
   return (
     <>
@@ -87,7 +89,7 @@ export function CustomersView({
           and the records are the real ones.
         </small>
       </div>
-      {all.length === 0 ? (
+      {all.length === 0 && (
         <section className="card">
           <h3>No tool to use yet</h3>
           <p>
@@ -95,13 +97,15 @@ export function CustomersView({
             control.
           </p>
         </section>
-      ) : (
+      )}
+      {(all.length > 0 || state.customers.some((c) => c.tools.length > 0)) && (
         <div className="customers">
           {state.customers.map((c) => (
             <Customer
               key={c.id}
               id={c.id}
               all={all}
+              builtIn={c.tools.find(isBuiltIn)}
               allowed={new Set(c.tools.map((t) => t.name))}
               model={state.model}
               slug={slug}
@@ -126,6 +130,7 @@ type Line =
 function Customer({
   id,
   all,
+  builtIn,
   allowed,
   model,
   slug,
@@ -133,6 +138,8 @@ function Customer({
 }: {
   id: string;
   all: AssistantTool[];
+  /** Listed for a customer who may use nothing. */
+  builtIn?: AssistantTool;
   allowed: Set<string>;
   model: string | null;
   slug: string;
@@ -209,7 +216,8 @@ function Customer({
           {who}
         </h3>
         <small>
-          may use {allowed.size} of {all.length} {all.length === 1 ? "tool" : "tools"}
+          may use {all.filter((t) => allowed.has(t.name)).length} of {all.length}{" "}
+          {all.length === 1 ? "tool" : "tools"}
         </small>
       </div>
       <div className="log" ref={log} role="log" aria-label={`What happened for ${who}`}>
@@ -226,7 +234,19 @@ function Customer({
         ))}
         {busy && <p>Working…</p>}
       </div>
+      {builtIn && (
+        <p>
+          {who} may use nothing yet, so an assistant sees only <code>{builtIn.name}</code>. It is Gatehouse’s
+          own and tells {who} whom to ask for access.
+        </p>
+      )}
       <div className="picks">
+        {builtIn && (
+          <button className="secondary" disabled={busy} onClick={() => void call(builtIn.name, {})}>
+            <MessageCircle size={14} />
+            {builtIn.name}
+          </button>
+        )}
         {all.map((t) => (
           <button
             key={t.name}

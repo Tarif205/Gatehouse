@@ -25,6 +25,8 @@ export const projects = pgTable("project", {
   apiBaseUrl: text("api_base_url").notNull(),
   /** The NAME of the vault secret, never the secret itself (blueprint section 11). */
   appKeySecretName: text("app_key_secret_name").notNull(),
+  /** Whom a customer asks for access: an email address or a link. Missing on older projects. */
+  ownerContact: text("owner_contact"),
   /** How long data is kept (retention.ts). The database refuses anything above the default. */
   answerRetentionHours: integer("answer_retention_hours").notNull().default(24),
   recordRetentionDays: integer("record_retention_days").notNull().default(365),

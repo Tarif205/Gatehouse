@@ -393,7 +393,7 @@ describe("slice 5 - publishing a version", () => {
     expect(shown(nowRefused.payload)).toMatch(/do not have permission/i);
   });
 
-  it("8. OURS: rollback restores the previous version AND its own access", async () => {
+  it("8. OURS: rollback restores the previous version and its own access, but nobody denied since", async () => {
     const v2 = await makeDraft(2, V1_TOOLS);
     await sara.prepare("helpdesk", v2, "sara");
     await sara.setDraftAccess("helpdesk", v2, {
@@ -418,16 +418,21 @@ describe("slice 5 - publishing a version", () => {
     expect(back.status).toBe(200);
     expect(await back.json()).toMatchObject({ nowLive: "ver_helpdesk_1", wasLive: v2 });
 
-    // Version 1's own access is back exactly as it was - nothing was merged or restored
-    // separately, because access belongs to the version.
-    const allowed = await callTool(rt.fetchHandler, {
+    // Version 1's own access is back, because access belongs to the version. Until 31 Dec that let
+    // Alice in again. The owner decided that who is denied now stays denied.
+    const { access } = (await sara.list("helpdesk")) as {
+      access: { customer_id: string; tool_name: string; allowed: boolean }[];
+    };
+    const now = Object.fromEntries(access.map((a) => [`${a.customer_id} ${a.tool_name}`, a.allowed]));
+    expect(now).toMatchObject({ "alice create_ticket": false, "alice list_my_tickets": true });
+    const still = await callTool(rt.fetchHandler, {
       app: "helpdesk",
       pass: alicePass,
       tool: "create_ticket",
       args: { title: "after rollback", description: "x" },
       requestId: "V2-8b",
     });
-    expect(isError(allowed.payload)).toBe(false);
+    expect(isError(still.payload)).toBe(true);
   });
 
   it("9. OURS: only one version of an app is ever live", async () => {

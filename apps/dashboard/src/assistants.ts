@@ -1,5 +1,12 @@
 /** The shapes the demo assistants return (fixtures/assistant). They exist only locally. */
-export type AssistantTool = { name: string; description?: string; inputSchema: unknown };
+export type AssistantTool = {
+  name: string;
+  description?: string;
+  inputSchema: unknown;
+  _meta?: Record<string, unknown>;
+};
+/** Gatehouse's own tool, for a customer who may use nothing yet. */
+export const isBuiltIn = (t: AssistantTool) => t._meta?.["com.gatehouse/built-in"] === true;
 export type Question = {
   key: string;
   message: string;

@@ -201,7 +201,7 @@ developer makes them here with **New** and lists the customer IDs in each one.
 
 Tools are released in versions: draft, live or old. On a connected project, the developer can look at each one and roll
 back to the previous version. A draft has a button to its tools, because publishing happens on the Proposed tools page.
-If what a tool does has changed, its old permissions are not carried over: nobody has access until it is given again. A customer who was denied stays denied. Rolling back brings back the permissions of that version, as they were then.
+If what a tool does has changed, its old permissions are not carried over: nobody has access until it is given again. A customer who was denied stays denied. Rolling back brings back the permissions of that version, as they were then, but whoever is denied now stays denied.
 
 ### Activity (`/activity`)
 
@@ -293,6 +293,9 @@ for a yes first, and only the person can give it.
 
 The assistants are simulated, and nobody signed in: Alice and Bob are made up. The tools, the permission checks, the
 confirmation and the records are the real ones. This page needs the local programs: `pnpm start:demo`.
+
+A customer who may not use any tool gets one built-in tool, `check_my_access`. It says that they have no access yet and
+whom to contact: the "Owner contact" of Project settings. It never contacts the app.
 
 ### Guide (`/guide`)
 
