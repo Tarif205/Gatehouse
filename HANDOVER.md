@@ -2304,6 +2304,8 @@ is the reason (see the known limits). The five Fastify projects of section 43 gi
   analysis with "Maximum call stack", also in Fastify. It is read once now.
 - Whether something is inside of something else was decided by its position, also for two different files. By chance a
   `return` in front of a check could be missed. Now the code itself decides.
+- Three test files never removed the folders they make: about 6,000 of them, 357 MB, were in the system temp folder. They
+  remove them now, and the old ones are deleted.
 
 **Verified:** 2111 tests pass (513 runtime, 1487 worker, 111 dashboard), typecheck clean. 901 rules of the new code were
 broken on purpose, one at a time. More than 100 of them no test noticed at first. Now each has a test, or it did nothing and
@@ -2325,6 +2327,9 @@ page said who kept them. A warning with forty names can be read on a phone. No e
 - A condition is not shown when it is about a call in another file, to a function that takes the app from around itself.
 - A list that a function fills which is given that list, `add(providers)`, is read without what the function adds. A guard for
   all routes in there is named, and not shown.
+- **When the worker is stopped in the middle of an analysis, its temporary copy of the code stays behind** in the system temp
+  folder (`gatehouse-code-…`). Older than this slice, and found while tidying up: three copies, all of our own samples. For a
+  real project it would be a developer's code. The worker could remove what is left when it starts. For the owner to decide.
 - **No real analysis was run on the AI for this slice.** How well the free model reads NestJS code is not known yet.
 
 **Next:** slice 17, Next.js, when the owner says so.

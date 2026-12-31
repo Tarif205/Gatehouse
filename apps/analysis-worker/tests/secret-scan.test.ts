@@ -10,13 +10,13 @@
  *     removed from what is sent
  */
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Analysis } from "../../request-handler/src/analyses.js";
 import { startAnalysis } from "../../request-handler/src/analysis-jobs.js";
 import { makeSql } from "../../request-handler/src/db.js";
@@ -187,6 +187,7 @@ beforeEach(async () => {
   repo = await mkdtemp(join(tmpdir(), "gatehouse-secret-"));
   await run("git", ["-C", repo, "init", "-q"]);
 });
+afterEach(() => rm(repo, { recursive: true, force: true, maxRetries: 3 }));
 afterAll(async () => {
   await seed();
   await new Promise((r) => api.close(r));
