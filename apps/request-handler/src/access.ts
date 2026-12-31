@@ -13,7 +13,9 @@
  * Nothing here knows what any tool does. Tool names arrive as data.
  */
 import { randomUUID } from "node:crypto";
+import type { TransactionSql } from "postgres";
 import { z } from "zod";
+import { lockAccess } from "./access-choices.js";
 import type { Sql } from "./db.js";
 
 export const accessChangeRequestSchema = z.object({
@@ -30,7 +32,10 @@ export type AccessChangeResult =
   { ok: true; changed: boolean; previous: boolean | null; versionId: string } | { ok: false; reason: string };
 
 /** The project's live version. Access is set against a version, never a project. */
-async function liveVersionId(sql: Sql, projectSlug: string): Promise<string | undefined> {
+async function liveVersionId(
+  sql: Sql | TransactionSql<{ utc: Date }>,
+  projectSlug: string,
+): Promise<string | undefined> {
   const rows = await sql<{ id: string }[]>`
     select id from version where project_slug = ${projectSlug} and status = 'live' limit 1`;
   return rows[0]?.id;
@@ -43,18 +48,18 @@ export async function setAccess(
   /** A draft's id, when the developer is editing pre-filled access before publishing. */
   onVersionId?: string,
 ): Promise<AccessChangeResult> {
-  const versionId = onVersionId ?? (await liveVersionId(sql, projectSlug));
-  if (!versionId) return { ok: false, reason: "that app has no live version" };
-
-  // Access may only be set for a tool the live version actually has, so a typo cannot
-  // silently create a setting that never matches anything.
-  const tool = await sql<{ tool_name: string }[]>`
-    select tool_name from capability_record
-    where version_id = ${versionId} and tool_name = ${req.toolName} limit 1`;
-  if (tool.length === 0) return { ok: false, reason: "that version has no such tool" };
-
   // One transaction: the setting and the record of the change land together or not at all.
   return await sql.begin(async (tx) => {
+    await lockAccess(tx, projectSlug);
+    const versionId = onVersionId ?? (await liveVersionId(tx, projectSlug));
+    if (!versionId) return { ok: false as const, reason: "that app has no live version" };
+
+    // Access may only be set for a tool the live version actually has, so a typo cannot
+    // silently create a setting that never matches anything.
+    const tool = await tx<{ tool_name: string }[]>`
+    select tool_name from capability_record
+    where version_id = ${versionId} and tool_name = ${req.toolName} limit 1`;
+    if (tool.length === 0) return { ok: false as const, reason: "that version has no such tool" };
     const before = await tx<{ allowed: boolean }[]>`
       select allowed from access_setting
       where version_id = ${versionId} and customer_id = ${req.customerId}
@@ -67,7 +72,21 @@ export async function setAccess(
       return { ok: true as const, changed: false, previous, versionId };
     }
 
-    await tx`
+    // Beside "groups" and "everyone", one customer can only be denied. Taking that back leaves the
+    // customer to the rule again, and an extra "allowed" would say something that does not hold.
+    const [rule] = await tx`
+      select choice from access_rule where version_id = ${versionId} and tool_name = ${req.toolName}`;
+    if (rule && req.allowed) {
+      if (previous !== false) {
+        return {
+          ok: false as const,
+          reason: "that tool is not for named customers. Choose who may use it on the Access control page",
+        };
+      }
+      await tx`delete from access_setting where version_id = ${versionId}
+        and customer_id = ${req.customerId} and tool_name = ${req.toolName}`;
+    } else
+      await tx`
       insert into access_setting (id, version_id, customer_id, tool_name, allowed)
       values (${randomUUID()}, ${versionId}, ${req.customerId}, ${req.toolName}, ${req.allowed})
       on conflict (version_id, customer_id, tool_name)

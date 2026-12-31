@@ -184,14 +184,24 @@ safe to repeat.
 
 ### Access control (`/access`)
 
-Who may use what: one row per customer and tool, "Allowed" or "Denied". A customer without a permission is denied.
-**Set access** changes one, and **History** shows who changed what, when and why.
+One row for each live tool: what it does, its risk, and who may use it. **Choose** opens the four choices:
+
+- **Nobody yet:** no customer can use this tool. Every new tool starts here.
+- **Only these named customers:** only the customers you list can use it.
+- **Only these groups, plans or roles:** customers in the ones you pick can use it.
+- **All signed-in customers:** anyone with a valid pass for your app can use it.
+
+Below them is a list of customers who may never use it. "Denied" always wins, whatever is chosen. A change counts from the
+customer's next call. **History** shows who changed what, when and why.
+
+**Groups, plans and roles** belong to the developer's app and will come from its own sign-in later. Until then the
+developer makes them here with **New** and lists the customer IDs in each one.
 
 ### Versions (`/versions`)
 
 Tools are released in versions: draft, live or old. On a connected project, the developer can look at each one and roll
 back to the previous version. A draft has a button to its tools, because publishing happens on the Proposed tools page.
-If what a tool does has changed, its old permissions are not carried over: nobody has access until it is given again.
+If what a tool does has changed, its old permissions are not carried over: nobody has access until it is given again. A customer who was denied stays denied. Rolling back brings back the permissions of that version, as they were then.
 
 ### Activity (`/activity`)
 
@@ -297,7 +307,7 @@ copy, with the project's own values filled in.
 
 1. **Home:** run the "Refused" simulation.
 2. **Proposed tools:** open `get_ticket_by_id` to see the security problem the AI reported.
-3. **Access control:** find Bob, who may list tickets but not create them.
+3. **Access control:** find `create_ticket`, where Bob is denied. Bob may list tickets, but not create them.
 4. **Activity:** open a refused call and see that the app was never contacted.
 
 ## 6. What is real and what is not

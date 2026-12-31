@@ -1,3 +1,5 @@
+import type { AccessChoices } from "./choices";
+
 export type Tool = {
   tool_name: string;
   api_method: string;
@@ -12,8 +14,6 @@ export type Tool = {
   drafted_by_ai?: boolean;
   model_grade?: string | null;
 };
-export type Grant = { customer_id: string; tool_name: string; allowed: boolean };
-export type Change = Grant & { changed_by: string; created_at: string; reason: string | null };
 export type Call = {
   customer_id: string | null;
   tool_name: string;
@@ -38,8 +38,6 @@ export type Snapshot = {
   versions: Version[];
   tools: Tool[];
   calls: Call[];
-  access: Grant[];
-  changes: Change[];
 };
 export function preview(): Snapshot {
   const versions = [4, 3, 2].map((number) => ({
@@ -70,9 +68,6 @@ export function preview(): Snapshot {
     })),
   );
   const users = ["alice", "bob", "maya", "jonah", "leah", "sam", "priya", "omar"];
-  const access = users.flatMap((customer_id, i) =>
-    spec.map(([tool_name], j) => ({ customer_id, tool_name, allowed: j === 0 || i % (j + 2) === 0 })),
-  );
   const calls: Call[] = [];
   const now = new Date();
   for (let i = 0; i < 30; i++) {
@@ -102,14 +97,7 @@ export function preview(): Snapshot {
     project: { name: "HelpDesk", slug: "helpdesk" },
     versions,
     tools,
-    access,
     calls,
-    changes: access.slice(0, 6).map((a, i) => ({
-      ...a,
-      created_at: new Date(+now - i * 3600000).toISOString(),
-      changed_by: "Sara",
-      reason: "Team access review",
-    })),
   };
 }
 /** Only the tools of the version that is live. Every other one is a draft, or was replaced. */
@@ -133,12 +121,44 @@ export async function request(path: string, body?: object) {
   if (!r.ok) throw Error(data.error || "Request failed");
   return data;
 }
-export async function load(slug: string): Promise<Snapshot> {
-  const [snapshot, access, changes] = await Promise.all(
-    ["dashboard", "access", "access/changes"].map((p) => api(slug, p)),
-  );
-  return { ...snapshot, ...access, ...changes };
-}
+export const load = (slug: string): Promise<Snapshot> => api(slug, "dashboard");
+/** One tool for each kind of choice, to look at. */
+export const exampleAccess: AccessChoices = {
+  version: { id: "3", number: 3 },
+  groups: [
+    { id: "pro", kind: "plan", name: "Pro", members: ["alice", "maya", "priya"] },
+    { id: "admin", kind: "role", name: "Admin", members: ["omar"] },
+  ],
+  tools: [
+    {
+      toolName: "close_my_ticket",
+      effect: "Close one of the customer’s tickets permanently.",
+      risk: { level: "high", why: "It deletes or ends something." },
+      choice: "named",
+      customers: ["alice", "maya"],
+      groups: [],
+      denied: [],
+    },
+    {
+      toolName: "create_ticket",
+      effect: "Create a support ticket for the signed-in customer.",
+      risk: { level: "medium", why: "It adds or changes something." },
+      choice: "groups",
+      customers: [],
+      groups: ["admin", "pro"],
+      denied: ["bob"],
+    },
+    {
+      toolName: "list_my_tickets",
+      effect: "List tickets belonging to the signed-in customer.",
+      risk: { level: "low", why: "It only reads." },
+      choice: "everyone",
+      customers: [],
+      groups: [],
+      denied: [],
+    },
+  ],
+};
 export function trend(calls: Call[], days: number) {
   return Array.from({ length: days }, (_, i) => {
     const date = new Date();
