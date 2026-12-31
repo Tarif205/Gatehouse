@@ -528,6 +528,21 @@ CREATE TABLE IF NOT EXISTS "access_group_change" (
   "created_at" timestamp NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS "access_group_change_idx" ON "access_group_change" ("project_slug","id");
+
+-- A hash of the code of one route with all its helpers, never the code itself. Null when a part of
+-- it could not be followed, or for an older analysis: then nobody can say that it is unchanged.
+ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "code_hash" text;
+-- Each time a developer put the words of the live tool back on a proposed one.
+CREATE TABLE IF NOT EXISTS "kept_wording" (
+  "id" text PRIMARY KEY,
+  "proposal_id" text NOT NULL REFERENCES "proposal"("id") ON DELETE CASCADE,
+  "live_version_id" text NOT NULL REFERENCES "version"("id") ON DELETE CASCADE,
+  "kept_by" text NOT NULL,
+  "before" jsonb NOT NULL,
+  "after" jsonb NOT NULL,
+  "created_at" timestamp NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "kept_wording_proposal_idx" ON "kept_wording" ("proposal_id","created_at");
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

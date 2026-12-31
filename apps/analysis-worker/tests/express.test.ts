@@ -134,6 +134,18 @@ describe("which checks belong to an address", () => {
     );
     expect(app.routes[0]?.before.map((s) => s.call.getText())).toEqual(["app.use(check)"]);
   });
+  it.each([
+    ["a function", `function setup(a) { a.use(check); }\nsetup(app); app.get("/x", h);`],
+    [
+      "a function in a function",
+      `const inner = (b) => b.use(check);\nconst setup = (a) => inner(a);\nsetup(app); app.get("/x", h);`,
+    ],
+  ])("one that %s adds to the app is not lost", (_name, code) => {
+    expect(checks(code)?.join()).toContain("use(check)");
+  });
+  it("but not one that is added to the app after the route", () => {
+    expect(checks(`function setup(a) { a.use(check); }\napp.get("/x", h); setup(app);`)).toEqual([]);
+  });
   it("of a chain, only the route's own part is sent", () => {
     const all = asFiles({ "app.js": `${APP}app.get("/a", () => "ONE").get("/b", () => "TWO");` });
     const route = expressApp(all).routes.find((r) => r.path === "/a");
@@ -732,11 +744,7 @@ describe("when nothing is understood", () => {
   const pkg = (...names: string[]) =>
     JSON.stringify({ dependencies: Object.fromEntries(names.map((n) => [n, "1"])) }, null, 1);
   it.each([
-    [
-      "the framework",
-      { "package.json": pkg("fastify") },
-      "Not supported yet – this looks like a Fastify app.",
-    ],
+    ["the framework", { "package.json": pkg("hono") }, "Not supported yet – this looks like a Hono app."],
     [
       "NestJS, which has Express in it",
       { "package.json": pkg("express", "@nestjs/core") },
@@ -787,9 +795,9 @@ describe("when nothing is understood", () => {
     expect(unreadFrameworks(asFiles({ "package.json": text }))).toEqual([]);
   });
   it("names a framework that is not read beside the routes that are", () => {
-    const files = asFiles({ "package.json": pkg("express", "fastify") });
+    const files = asFiles({ "package.json": pkg("express", "hono") });
     expect(unreadFrameworks(files)).toMatchObject([
-      { file: "package.json", line: 4, message: expect.stringContaining("Fastify") },
+      { file: "package.json", line: 4, message: expect.stringContaining("Hono") },
     ]);
   });
 });
@@ -868,12 +876,12 @@ describe("the sample apps, from the button to the answer", () => {
     });
   });
 
-  it("Fastify: nothing is sent, and the reason is on the analysis", async () => {
-    const { analysis, sent } = await analyse("fastify-shop");
+  it("NestJS: nothing is sent, and the reason is on the analysis", async () => {
+    const { analysis, sent } = await analyse("nest-shop");
     expect(sent).toEqual([]);
     expect(analysis).toMatchObject({ status: "not_supported", proposals: [], modelId: null, found: [] });
-    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a Fastify app.");
+    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a NestJS app.");
     // Kept with it too, so that it is also said when an openapi.json gives some of the routes.
-    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("Fastify") }]);
+    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("NestJS") }]);
   });
 });

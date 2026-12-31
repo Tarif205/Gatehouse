@@ -19,7 +19,7 @@ import { Changes } from "./Changes";
 import { Decide } from "./Decide";
 import { api } from "./data";
 import { canTick, isTicked, PublishPanel, RiskBadge, type Ticks } from "./Publish";
-import type { DecisionBody, PublishBody, Review, ReviewedTool } from "./review";
+import type { DecisionBody, KeepWordingBody, PublishBody, Review, ReviewedTool } from "./review";
 import { type NotSecretsBody, Secrets } from "./Secrets";
 import savedRun from "./saved-run.json";
 import { type Loaded, WithAnalyses } from "./WithAnalyses";
@@ -106,6 +106,14 @@ function Proposed({
         await reload(); // also when it was refused: the page may be the thing that is out of date
       }
     },
+    keepWording: async (proposalId, body) => {
+      try {
+        await api(slug, `proposals/${encodeURIComponent(proposalId)}/keep-wording`, body);
+        setActor(body.keptBy);
+      } finally {
+        await reload();
+      }
+    },
     send: async (proposalId, body) => {
       await api(slug, `proposals/${encodeURIComponent(proposalId)}/decision`, body);
       setActor(body.decidedBy);
@@ -156,6 +164,7 @@ export type Reviewing = {
   tick: (proposalId: string, on: boolean) => void;
   publish: (body: PublishBody) => Promise<void>;
   send: (proposalId: string, body: DecisionBody) => Promise<void>;
+  keepWording?: (proposalId: string, body: KeepWordingBody) => Promise<void>;
 };
 
 /** The form can change this tool: it is not published, and its approval is not locked. */
@@ -339,7 +348,7 @@ export function AnalysisView({
           </div>
         )}
       </section>
-      {reviewing && <Changes review={reviewing.review} />}
+      {reviewing && <Changes review={reviewing.review} keep={reviewing.keepWording} actor={reviewing.actor} />}
       {reviewing?.review.version ? (
         <PublishPanel {...reviewing} link={`http://localhost:8420/${reviewing.slug}`} />
       ) : (

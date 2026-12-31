@@ -4,8 +4,10 @@ import {
   counterpart,
   differences,
   fateOf,
+  keepable,
   type Reading,
   type Side,
+  type WithCode,
 } from "../../request-handler/src/changes.js";
 
 const side = (over: Partial<Side> = {}): Side => ({
@@ -104,5 +106,43 @@ describe("the differences", () => {
       { what: "Inputs", before: "the same names", after: "other limits or descriptions" },
     ]);
     expect(differences(side({ inputSchema: null }), side({ inputSchema: null }))).toEqual([]);
+  });
+});
+
+describe("keeping the live wording", () => {
+  const coded = (over: Partial<WithCode> = {}): WithCode => ({
+    ...side(),
+    codeHash: "abc",
+    connectionType: "http",
+    ...over,
+  });
+  const now = coded({ toolName: "end_ticket", effect: "Ends one.", description: "Ends it." });
+  const words = { toolName: "close_ticket", effect: "Closes one ticket.", description: "Closes it." };
+
+  it("is possible when only the name, the effect or the description is different", () => {
+    expect(keepable(coded(), now)).toEqual(words);
+    for (const over of [{ toolName: "x" }, { effect: "x" }, { description: "x" }]) {
+      expect(keepable(coded(), coded(over))).toEqual(words);
+    }
+    expect(keepable(coded(), coded())).toBeNull(); // nothing to put back
+  });
+  it.each<[string, Partial<WithCode>]>([
+    ["the code", { codeHash: "abd" }],
+    ["the method", { method: "GET" }],
+    ["the address", { path: "/tickets/{id}/end" }],
+    ["the name of a part to fill in", { path: "/tickets/{ticketId}/close" }],
+    [
+      "the inputs",
+      { inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+    ],
+    ["asking the customer first", { needsConfirmation: false }],
+    ["safe to repeat", { safeToRepeat: true }],
+    ["how the app is reached", { connectionType: "adapter" }],
+  ])("is not when this differs too: %s", (_name, over) => {
+    expect(keepable(coded(), { ...now, ...over })).toBeNull();
+  });
+  it("is not when nobody can say whether the code is the same", () => {
+    expect(keepable(coded({ codeHash: null }), { ...now, codeHash: null })).toBeNull();
+    expect(keepable(coded(), { ...now, codeHash: null })).toBeNull();
   });
 });

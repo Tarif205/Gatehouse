@@ -270,6 +270,8 @@ describe("deciding", () => {
     comparison: "new",
     insteadOf: null,
     differences: [],
+    liveWording: null,
+    wordingKept: null,
     addressInputs: [],
     customerInAddress: null,
     tool,
@@ -552,6 +554,43 @@ describe("deciding", () => {
       expect(without).toContain("it may still be there: some files could not be read.");
       expect(part("Removed from your code (1)")).toContain("dropped");
       expect(part("Removed from your code (1)")).not.toMatch(/missed|odd|lost|old_name/);
+    });
+
+    it("offers to keep the live wording only where the server says it can", () => {
+      const words = { toolName: "old_name", effect: "Adds one.", description: "Adds." };
+      const page = (tools: ReviewedTool[], canKeep = true) =>
+        renderToStaticMarkup(
+          <QueryClientProvider client={new QueryClient()}>
+            <Changes
+              review={{ ...review(tools), live: lives }}
+              actor="sara"
+              {...(canKeep && { keep: async () => {} })}
+            />
+          </QueryClientProvider>,
+        );
+      expect(page(all)).not.toContain("Keep the live wording");
+      const renamed = named("renamed", {
+        insteadOf: "old_name",
+        differences: [{ ...difference, what: "Name" }],
+        liveWording: words,
+      });
+      expect(page([renamed])).toContain("Keep the live wording");
+      expect(page([renamed])).toContain("and then its customers keep their access");
+      expect(page([renamed])).toContain('value="sara"');
+      expect(page([renamed], false)).not.toContain("Keep the live wording");
+      const reworded = named("reworded", {
+        comparison: "unchanged",
+        differences: [difference],
+        liveWording: words,
+      });
+      expect(page([reworded])).toContain("Keep the live wording");
+      expect(page([reworded])).not.toContain("and then its customers keep their access");
+    });
+
+    it("says who kept the live wording", () => {
+      const kept = named("same", { comparison: "unchanged", wordingKept: { by: "sara", at: "2026-12-31" } });
+      expect(card({ tools: [kept] })).toContain("Live wording kept by sara");
+      expect(card()).not.toContain("Live wording kept");
     });
 
     it("is on the page of an analysis that can be published", () => {

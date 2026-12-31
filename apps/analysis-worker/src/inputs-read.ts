@@ -16,8 +16,9 @@
 import { identityInputs, pathParameters } from "@packages/shared";
 import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
+import type { Schema } from "./fastify.js";
 import { unwrap } from "./modules.js";
-import { type RouteCode, routeCode, stops } from "./route-code.js";
+import { appRoute, type RouteCode, routeCode, stops } from "./route-code.js";
 import type { Candidate } from "./work-list.js";
 
 export type InputRead = {
@@ -443,11 +444,25 @@ export function inputNotes(
   return notes;
 }
 
+/** A Fastify route's own schema. Fastify refuses a call without what it requires, before our code runs. */
+function withSchema(read: InputsRead, schema: Schema): InputsRead {
+  const inputs = new Map(read.inputs.map((i) => [i.name, i]));
+  for (const { name, required, file, line } of schema.inputs) {
+    if (required) inputs.set(name, { name, need: "needed", file, line });
+    else if (!inputs.has(name)) inputs.set(name, { name, need: "optional", file, line });
+  }
+  // Handed on whole, but the schema has the names. One we could not read is unclear by itself.
+  const unclear = schema.hidden ?? (schema.hasBody ? undefined : read.unclear);
+  return { inputs: [...inputs.values()], ...(unclear && { unclear }) };
+}
+
 export function inputsRead(candidate: Candidate, files: EvidenceFile[]): InputsRead {
   let out: InputsRead = { inputs: [] };
   if (candidate.evidence) {
     const code = routeCode(candidate, files);
     if (code.ok) out = new Reader(code.picked).read();
+    const route = appRoute(candidate, files);
+    if (route && "schema" in route && route.schema) out = withSchema(out, route.schema);
   }
   // The code is the truth, and the app's own description of itself is the next best thing.
   if (!candidate.evidence || out.unclear) {

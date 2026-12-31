@@ -1,4 +1,6 @@
-import type { Fate, Review, ReviewedTool } from "./review";
+import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
+import type { Fate, KeepWordingBody, Review, ReviewedTool } from "./review";
 
 /** What is known about a live tool that has no row of its own under that name. */
 export function whatBecame(fate: Fate): string {
@@ -35,8 +37,50 @@ function Differences({ tool }: { tool: ReviewedTool }) {
   );
 }
 
+type Keep = (proposalId: string, body: KeepWordingBody) => Promise<void>;
+
+/** Only shown when nothing but the words is different. The server looks again. */
+function KeepWording({ tool, review, keep, actor }: { tool: ReviewedTool; review: Review; keep: Keep; actor: string }) {
+  const [name, setName] = useState(actor);
+  const send = useMutation({
+    mutationFn: async () => {
+      if (!name.trim()) throw Error("Enter your name for the record.");
+      await keep(tool.proposalId, { keptBy: name.trim(), comparedWith: review.live?.id ?? "" });
+    },
+  });
+  return (
+    <form
+      className="keepWording"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send.mutate();
+      }}
+    >
+      <p>
+        Only the words are different. The code, the address, the inputs and both answers are the same as in
+        version {review.live?.number}. You can put the live words back
+        {tool.comparison === "unchanged" ? "." : ", and then its customers keep their access."}
+      </p>
+      <label>
+        Your name
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          required
+          maxLength={100}
+          placeholder="Recorded with this choice"
+        />
+      </label>
+      <button className="secondary" disabled={send.isPending}>
+        Keep the live wording
+      </button>
+      {send.isError && <p role="alert">{send.error.message}</p>}
+    </form>
+  );
+}
+
 /** Beside the live version: what is new, changed, the same, and what became of the rest. */
-export function Changes({ review }: { review: Review }) {
+export function Changes({ review, keep, actor = "" }: { review: Review; keep?: Keep; actor?: string }) {
   const { live, version, tools } = review;
   // A published analysis has nothing to compare: it is the live version, or was.
   if (!live || live.tools.length === 0 || (version && version.status !== "draft")) return null;
@@ -49,6 +93,8 @@ export function Changes({ review }: { review: Review }) {
   );
   const gone = missing.filter((t) => t.fate.kind === "gone");
   const open = missing.filter((t) => t.fate.kind !== "gone");
+  const keeping = (t: ReviewedTool) =>
+    keep && t.liveWording && <KeepWording tool={t} review={review} keep={keep} actor={actor} />;
   const list = (names: string[]) => names.map((n) => <code key={n}>{n}</code>);
   return (
     <section className="card changes">
@@ -71,6 +117,7 @@ export function Changes({ review }: { review: Review }) {
                   : t.differences.map((d) => d.what.toLowerCase()).join(", ")}
               </summary>
               <Differences tool={t} />
+              {keeping(t)}
             </details>
           ))}
         </div>
@@ -92,10 +139,12 @@ export function Changes({ review }: { review: Review }) {
                   <code>{t.tool.toolName}</code> only other words or inputs
                 </summary>
                 <Differences tool={t} />
+                {keeping(t)}
               </details>
             ) : (
               <p className="names" key={t.proposalId}>
                 <code>{t.tool.toolName}</code>
+                {t.wordingKept && <small> Live wording kept by {t.wordingKept.by}</small>}
               </p>
             ),
           )}

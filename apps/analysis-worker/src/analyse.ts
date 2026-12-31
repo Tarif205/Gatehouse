@@ -12,7 +12,8 @@ import type { GithubPlaces } from "@packages/github";
 import { AI_SERVICES, covers } from "@packages/shared";
 import type { LanguageModel } from "ai";
 import type { Sql } from "./db.js";
-import { expressApp, type RouteNote } from "./express.js";
+import { expressApp } from "./express.js";
+import { fastifyApp } from "./fastify.js";
 import { type CodeSource, fetchCode } from "./fetcher.js";
 import { unreadFrameworks, whyNoRoutes } from "./frameworks.js";
 import { inputNotes, inputsRead } from "./inputs-read.js";
@@ -22,8 +23,9 @@ import { type CandidateOutcome, earlierDraft, type WriteResult, writeProposals }
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
 import { type ScanOutcome, type Secret, scanText } from "./redact.js";
 import { draftAndValidate } from "./review.js";
-import { routeCode } from "./route-code.js";
+import { codeHash, routeCode } from "./route-code.js";
 import { neededInputs } from "./validator.js";
+import type { RouteNote } from "./values.js";
 import { buildWorkList } from "./work-list.js";
 
 /** Files worth reading at all. Everything else is listed but not opened. */
@@ -143,9 +145,11 @@ export async function readSource(
     }
   }
 
-  // An Express route's address may come from several files, so they are read together.
-  const express = expressApp(files);
-  routes.push(...express.routes.map(({ route: _route, before: _before, ...r }) => r));
+  // The address of one route may come from several files, so they are read together.
+  const [express, fastify] = [expressApp(files), fastifyApp(files)];
+  for (const { method, path, rawPath, file, line } of [...express.routes, ...fastify.routes]) {
+    routes.push({ method, path, rawPath, file, line });
+  }
 
   if (openapi.length === 0 && !openapiProblem) openapiProblem = "no OpenAPI description found";
 
@@ -156,7 +160,7 @@ export async function readSource(
     openapi,
     openapiProblem,
     workList: buildWorkList(openapi, routes),
-    notes: [...express.notes, ...unreadFrameworks(files)],
+    notes: [...express.notes, ...fastify.notes, ...unreadFrameworks(files)],
     excluded,
     secretsFound: secrets.length,
     secrets,
@@ -359,6 +363,7 @@ export async function runOneJob(
         reviewed,
         notShown: code.ok ? code.notShown : [],
         needed: neededInputs(candidate, read.files),
+        codeHash: codeHash(candidate, read.files),
         inputNotes: draft
           ? inputNotes(inputsRead(candidate, read.files), draft.inputSchema, candidate.path)
           : [],

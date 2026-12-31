@@ -3,7 +3,8 @@
 DEV-ONLY. These are read by Gatehouse and never run: nothing here is installed, and there is no server to start.
 
 - `express-shop`: an Express app with its routes split over several routers and files.
-- `fastify-shop`: a framework Gatehouse cannot read yet, to see what it says then.
+- `fastify-shop`: a Fastify app with its routes split over several plugins and files.
+- `nest-shop`: a framework Gatehouse cannot read yet, to see what it says then.
 
-`pnpm samples` adds both to the local database as projects. Notes about what to look for are in
+`pnpm samples` adds all three to the local database as projects. Notes about what to look for are in
 `HANDOVER.md`, not here or in the code, so that they are never part of what an AI is shown.

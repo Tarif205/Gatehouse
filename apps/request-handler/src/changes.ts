@@ -70,6 +70,26 @@ export function differences(live: Side, now: Side): Difference[] {
   return found;
 }
 
+/** The words a person reads. For the customers' access, another name or effect is another tool. */
+export type Wording = Pick<Side, "toolName" | "effect" | "description">;
+/** `codeHash`: of the route and its helpers. Null when nobody can say whether they are the same. */
+export type WithCode = Side & { codeHash: string | null; connectionType: string };
+
+/** The live tool's words, when nothing but those is different. Null in every other case. */
+export function keepable(live: WithCode, now: WithCode): Wording | null {
+  const isSame =
+    live.codeHash !== null &&
+    live.codeHash === now.codeHash &&
+    live.method === now.method &&
+    live.path === now.path &&
+    live.connectionType === now.connectionType &&
+    live.needsConfirmation === now.needsConfirmation &&
+    live.safeToRepeat === now.safeToRepeat &&
+    isDeepStrictEqual(live.inputSchema, now.inputSchema);
+  const words = ({ toolName, effect, description }: Side): Wording => ({ toolName, effect, description });
+  return isSame && !isDeepStrictEqual(words(live), words(now)) ? words(live) : null;
+}
+
 /** Which live tool a proposed one takes the place of: the one with its name, or else with its route. */
 export function counterpart<T extends Side>(now: Side, live: T[], proposed: Side[]): T | undefined {
   return (
