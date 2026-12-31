@@ -5,6 +5,7 @@
  * checked here. The key itself is never asked for: the project keeps the NAME of a setting in
  * `.env`, and that name is made here, so nobody can point a project at another setting.
  */
+import { type IdentityMechanism, identityMechanismSchema, passIssuer } from "@packages/shared";
 import { z } from "zod";
 import type { Sql } from "./db.js";
 
@@ -77,6 +78,39 @@ export const newProjectSchema = settingsSchema.extend({
     }),
 });
 
+/** Headers that carry something else already. The pass would replace it, or never arrive. */
+const TAKEN_HEADERS = new Set(
+  (
+    "authorization content-type content-length idempotency-key host cookie connection keep-alive upgrade " +
+    "transfer-encoding te trailer expect accept accept-encoding user-agent origin referer"
+  ).split(" "),
+);
+/** How the app learns who the customer is. Nothing is chosen for the developer. */
+export const identitySchema = z.strictObject({
+  type: z.string({ error: "Choose how your app learns who the customer is." }).transform((v, ctx) => {
+    if (v === "signed_token") return v;
+    ctx.addIssue({
+      code: "custom",
+      message:
+        v === "forwarded_token"
+          ? "Passing on the customer's own token does not work yet: it needs your customers' real sign-in."
+          : "Choose how your app learns who the customer is.",
+    });
+    return z.NEVER;
+  }),
+  header: z
+    .string({ error: "Enter the header." })
+    .trim()
+    .regex(/^[A-Za-z][A-Za-z0-9-]{0,63}$/, "The header may have letters, numbers and hyphens.")
+    .refine((v) => !TAKEN_HEADERS.has(v.toLowerCase()), {
+      message: "That header is used for something else. Choose another, such as X-Platform-Identity.",
+    }),
+  audience: oneLine("the name of your app in the pass", 100),
+  /** An app that does not look at the pass would take every customer for the same one. */
+  appChecks: z.literal(true, { error: "Confirm that your app checks the pass on every call." }),
+  by: oneLine("your name", 100),
+});
+
 /** Every reason at once, each a full sentence. */
 export const reasons = (error: z.ZodError) =>
   [...new Set(error.issues.map((i) => (i.code === "unrecognized_keys" ? "Unknown field." : i.message)))].join(
@@ -142,12 +176,30 @@ export type ProjectSettings = {
   /** The code an analysis reads. Null when none is connected. */
   source: CodeSource | null;
   changed: { by: string; at: string } | null;
+  /** How the app learns who the customer is. Null until somebody chooses. */
+  identity: IdentityMechanism | null;
+  identityChosen: { by: string; at: string } | null;
+  /** What the live version sends now. It changes only when another version is published. */
+  liveIdentity: IdentityMechanism | null;
+  /** Who signs the pass, for the page that explains how to check it. */
+  issuer: string;
+};
+const readIdentity = (raw: unknown): IdentityMechanism | null => {
+  const value = typeof raw === "string" ? JSON.parse(raw) : raw; // written by hand, it is a string
+  const read = identityMechanismSchema.safeParse(value);
+  return read.success ? read.data : null;
 };
 export async function readSettings(sql: Sql, slug: string): Promise<ProjectSettings | undefined> {
   const [p] = await sql`select * from project where slug = ${slug}`;
   if (!p) return undefined;
   const [last] = await sql`
     select changed_by, created_at from project_change where project_slug = ${slug} order by id desc limit 1`;
+  const [chosen] = await sql`
+    select changed_by, created_at from project_change where project_slug = ${slug} and changes ? 'identity'
+    order by id desc limit 1`;
+  const [live] = await sql`
+    select identity_mechanism from capability_record r join version v on v.id = r.version_id
+    where v.project_slug = ${slug} and v.status = 'live' and r.status = 'approved' limit 1`;
   return {
     slug: p.slug,
     name: p.name,
@@ -157,7 +209,30 @@ export async function readSettings(sql: Sql, slug: string): Promise<ProjectSetti
     keyName: p.app_key_secret_name,
     source: sourceOf(p),
     changed: last ? { by: last.changed_by, at: last.created_at.toISOString() } : null,
+    identity: readIdentity(p.identity_mechanism),
+    identityChosen: chosen ? { by: chosen.changed_by, at: chosen.created_at.toISOString() } : null,
+    liveIdentity: readIdentity(live?.identity_mechanism),
+    issuer: passIssuer(),
   };
+}
+
+/** Counts from the next version that is published. What is live keeps what it was published with. */
+export async function chooseIdentity(
+  sql: Sql,
+  slug: string,
+  d: z.infer<typeof identitySchema>,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  return await sql.begin(async (tx) => {
+    const [was] = await tx`select identity_mechanism from project where slug = ${slug} for update`;
+    if (!was) return { ok: false as const, reason: "no such app" };
+    const to = { type: d.type, header: d.header, audience: d.audience, ttlSeconds: 60 };
+    await tx`update project set identity_mechanism = ${tx.json(to)} where slug = ${slug}`;
+    const change = { identity: { from: readIdentity(was.identity_mechanism), to }, appChecks: d.appChecks };
+    await tx`
+      insert into project_change (project_slug, changed_by, changes)
+      values (${slug}, ${d.by}, ${tx.json(change as never)})`;
+    return { ok: true as const };
+  });
 }
 
 export async function changeSettings(

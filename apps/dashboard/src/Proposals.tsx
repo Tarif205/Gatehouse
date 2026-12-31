@@ -16,6 +16,7 @@ import {
   sourceLine,
 } from "./analyses";
 import { Decide } from "./Decide";
+import { ChooseFirst } from "./Identity";
 import { api } from "./data";
 import type { DecisionBody, Review, ReviewedTool } from "./review";
 import { Secrets } from "./Secrets";
@@ -37,10 +38,12 @@ const answer = (value: string | null) =>
 export function Proposals({
   slug,
   goToVersions,
+  goToSettings,
   goToFound,
 }: {
   slug: string;
   goToVersions?: () => void;
+  goToSettings?: () => void;
   goToFound?: () => void;
 }) {
   if (!slug) return <AnalysisView analysis={saved.analysis} savedAt={saved.savedAt} />;
@@ -49,7 +52,15 @@ export function Proposals({
       slug={slug}
       empty="Nothing has read this project’s code yet, so there are no proposed tools."
     >
-      {(loaded) => <Proposed {...loaded} slug={slug} goToVersions={goToVersions} goToFound={goToFound} />}
+      {(loaded) => (
+        <Proposed
+          {...loaded}
+          slug={slug}
+          goToVersions={goToVersions}
+          goToSettings={goToSettings}
+          goToFound={goToFound}
+        />
+      )}
     </WithAnalyses>
   );
 }
@@ -61,8 +72,9 @@ function Proposed({
   setup,
   refetch,
   goToVersions,
+  goToSettings,
   goToFound,
-}: Loaded & { slug: string; goToVersions?: () => void; goToFound?: () => void }) {
+}: Loaded & { slug: string; goToVersions?: () => void; goToSettings?: () => void; goToFound?: () => void }) {
   const client = useQueryClient();
   const [actor, setActor] = useState("");
   const review = useQuery<Review>({
@@ -76,6 +88,7 @@ function Proposed({
     slug,
     actor,
     goToVersions,
+    goToSettings,
     send: async (proposalId, body) => {
       await api(slug, `proposals/${encodeURIComponent(proposalId)}/decision`, body);
       setActor(body.decidedBy);
@@ -123,6 +136,7 @@ export type Reviewing = {
   slug: string;
   actor: string;
   goToVersions?: () => void;
+  goToSettings?: () => void;
   send: (proposalId: string, body: DecisionBody) => Promise<void>;
 };
 
@@ -308,7 +322,6 @@ export function AnalysisView({
                 proposal={open}
                 reviewed={decided(open)!}
                 review={reviewing.review}
-                slug={reviewing.slug}
                 actor={reviewing.actor}
                 send={async (body) => {
                   await reviewing.send(open.id, body);
@@ -324,7 +337,11 @@ export function AnalysisView({
 }
 
 /** What has been decided so far, and the way to publishing. */
-export function DraftVersion({ reviewing: { review, goToVersions } }: { reviewing: Reviewing }) {
+export function DraftVersion({
+  reviewing: { review, goToVersions, goToSettings },
+}: {
+  reviewing: Reviewing;
+}) {
   const count = (status: string) => review.tools.filter((t) => t.status === status).length;
   const approved = count("approved");
   const waiting = count("proposed");
@@ -348,6 +365,7 @@ export function DraftVersion({ reviewing: { review, goToVersions } }: { reviewin
         {approved} approved, {count("rejected")} rejected, {waiting} not decided. Only approved tools are
         published. No customer can use any of this yet.
       </p>
+      {!review.identityChosen && <ChooseFirst go={goToSettings} />}
     </section>
   );
 }

@@ -213,6 +213,10 @@ if needed, a folder. Gatehouse can only read it, and the list has only what the 
 up once is described in the README. **Change or disconnect** is there too. When another repository is connected, the
 developer has to agree again before its code is sent to an AI service. Customers never see any of this.
 
+**How your app learns who the customer is**, also on this page, starts with nothing chosen. Until the developer chooses,
+nothing can be published. The choice is a pass signed by Gatehouse, and the developer has to tick that the app checks it.
+Who chose, and when, is recorded. A later change counts from the next published version.
+
 ### Proposed tools (`/proposals`)
 
 The result of section 3. Tiles show how many operations were read, passed, need a fix in the app or gave no tool. The table
@@ -221,7 +225,7 @@ behind it. In preview, this page shows the saved real run from above, labelled "
 
 On a connected project, the page shows only that project's own analyses. It opens on the newest, and an older one says
 that it is older. **Review and edit** on a row opens the window with **Edit and decide**. The developer can change the wording and the inputs,
-choose how the app learns who the customer is, and approve or reject. A blocking problem locks approval. Approved
+and approve or reject. A blocking problem locks approval. Approved
 tools wait in a draft version, which is published on the Versions page.
 
 **Analyze** starts a new analysis on a connected project and shows how far it has got. It needs the worker program to be
@@ -247,6 +251,10 @@ closing a ticket, is refused, and an edit cannot take such an input away.
 
 Some addresses have a part to fill in, such as `/orders/{orderId}`. Gatehouse fills it in for each call. **It cannot know
 whose order that is**, so the developer has to tick that the app itself refuses somebody else's. That answer is recorded.
+An address such as `/users/{userId}/orders` says who the customer is. The AI never gives that ID and never sees it. Gatehouse
+fills it in from the customer's checked pass, but only after the developer ticked that the app uses the same ID there. The
+app must still check it.
+
 A value that would leave the address, or turn it into the address of another operation, is refused before the app is
 contacted.
 
@@ -266,6 +274,11 @@ confirmation and the records are the real ones. This page needs the local progra
 ### Guide (`/guide`)
 
 A short explanation of the steps, for developers.
+
+### Check the pass (`/pass`)
+
+For the person who works on the app's code. It says what the app gets with each call, what it must check, and has code to
+copy, with the project's own values filled in.
 
 ### A two-minute tour
 

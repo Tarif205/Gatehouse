@@ -9,6 +9,7 @@
  * Asked twice, so written once: by the worker's validator, and again at approval.
  */
 import { Ajv } from "ajv";
+import { identityInputs } from "./identity-input.js";
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -19,6 +20,33 @@ const SAYS_WHAT_IT_IS = ["type", "enum", "const", "anyOf", "oneOf", "allOf", "$r
 /** The names a path such as `/things/{id}` needs filled in. */
 export function pathParameters(apiPath: string): string[] {
   return [...apiPath.matchAll(/\{([^}]+)\}/g)].map((m) => m[1] as string);
+}
+
+/** Names for one customer. An organisation, an email or a token is something else than the ID in the pass. */
+const ONE_CUSTOMER = /^(customer|user|account|member)([-_]?id)?$|^(uid|username|user[-_]name)$/i;
+
+/**
+ * The part of an address that says who the customer is: `userId` in `/users/{userId}/orders`.
+ * It is never an input. It can only be filled in from the customer's checked pass, once a
+ * developer has turned that on. `refused` says why an address can not be used at all.
+ */
+export function customerInAddress(
+  apiPath: string,
+): { name: string | null; refused?: undefined } | { name: null; refused: string } {
+  const who = [...new Set(pathParameters(apiPath))].filter(
+    (name) => identityInputs({ properties: { [name]: {} } }).length > 0,
+  );
+  const [name] = who;
+  if (!name) return { name: null };
+  if (who.length === 1 && ONE_CUSTOMER.test(name)) return { name };
+  const names = `"${who.join('", "')}"`;
+  return {
+    name: null,
+    refused:
+      who.length > 1
+        ? `the address asks who somebody is more than once (${names}), and the customer's pass names one person`
+        : `the address asks for ${names}, which says who is asking. That never comes from an assistant, and the customer's pass does not have it`,
+  };
 }
 
 /** An input the app's own code reads from the request (the worker's inputs-read.ts finds them). */
@@ -62,6 +90,7 @@ export function inputSchemaProblems(schema: unknown, apiPath = ""): string[] {
     }
   }
   for (const name of pathParameters(apiPath)) {
+    if (name === customerInAddress(apiPath).name) continue; // filled in from the pass
     if (!Object.hasOwn(properties, name) || !required.includes(name)) {
       problems.push(`the path ${apiPath} needs "${name}", so it must be in "properties" and in "required"`);
     }

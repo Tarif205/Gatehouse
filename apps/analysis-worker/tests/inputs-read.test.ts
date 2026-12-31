@@ -309,8 +309,36 @@ describe("the form the AI is shown", () => {
     expect(out).toMatchObject({ ok: false, cannotAsk: true });
     expect(prompts).toHaveLength(0);
   });
-  it.each(["userId", "customer_id", "accountId"])(
-    "14c. an address that asks who the customer is (%s) is not sent, and says why",
+  it.each(["userId", "customer_id"])(
+    "14c. the customer's own ID in an address (%s) is asked about, and is not an input",
+    async (name) => {
+      const theirs = { ...candidate, path: `/users/{${name}}/tickets` };
+      const answer = (properties: object) => ({
+        object: {
+          ...RECORDED["GET /tickets"],
+          inputSchema: { type: "object", properties },
+          evidence: [{ file: "src/server.ts", line: 1, supports: "x" }],
+        },
+      });
+      const { model, prompts } = recordedModel([answer({})]);
+      const out = await draftAndValidate({ model, candidate: theirs, files, policy: "" });
+      expect(out).toMatchObject({ ok: true });
+      expect(prompts[0]?.text).toContain(`fills in "${name}" in this address`);
+      const asks = recordedModel([
+        answer({ [name]: { type: "string" } }),
+        answer({ [name]: { type: "string" } }),
+      ]);
+      const bad = await draftAndValidate({ model: asks.model, candidate: theirs, files, policy: "" });
+      expect(bad.ok).toBe(false);
+    },
+  );
+  it("14c. an ordinary address says nothing about that", async () => {
+    const { model, prompts } = recordedModel([{ object: RECORDED["GET /tickets"] }]);
+    await draftCandidate({ model, candidate, files, policy: "" });
+    expect(prompts[0]?.text).not.toContain("The platform fills in");
+  });
+  it.each(["orgId", "token", "tenant_id", "userId}/{customerId"])(
+    "14d. an address that asks for something else about who is asking (%s) is not sent, and says why",
     async (name) => {
       const { model, prompts } = recordedModel([{}]);
       const theirs = { ...candidate, path: `/users/{${name}}/tickets` };
@@ -318,7 +346,7 @@ describe("the form the AI is shown", () => {
       expect(out).toMatchObject({
         ok: false,
         cannotAsk: true,
-        reason: expect.stringContaining(`asks who the customer is ("${name}")`),
+        reason: expect.stringMatching(/the address asks (for|who)/),
       });
       expect(prompts).toHaveLength(0);
     },

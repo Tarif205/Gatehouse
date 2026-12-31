@@ -17,7 +17,7 @@
  *      fields, so the model has a place to put doubt that is not a guess.
  */
 
-import { identityInputs, type NeededInput, pathParameters } from "@packages/shared";
+import { customerInAddress, type NeededInput } from "@packages/shared";
 import type { LanguageModel } from "ai";
 import { APICallError, generateObject, NoObjectGeneratedError } from "ai";
 import type { EvidenceFile } from "./analyse.js";
@@ -136,13 +136,11 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
     };
   }
   // The address needs it and the rule about identity forbids it, so no answer could be right.
-  const who = pathParameters(args.candidate.path).filter(
-    (name) => identityInputs({ properties: { [name]: {} } }).length > 0,
-  );
-  if (who.length > 0) {
+  const who = customerInAddress(args.candidate.path);
+  if (who.refused) {
     return {
       ok: false,
-      reason: `nothing was sent to the AI: the address asks who the customer is ("${who.join('", "')}"). That comes from the customer's pass and never from an assistant, so this cannot be a tool`,
+      reason: `nothing was sent to the AI: ${who.refused}. So this cannot be a tool`,
       cannotAsk: true,
     };
   }
@@ -166,6 +164,9 @@ export async function draftCandidate(args: DraftArgs): Promise<DraftOutcome> {
       : "",
     args.candidate.evidence
       ? `It was found at ${args.candidate.evidence.file} line ${args.candidate.evidence.line}.`
+      : "",
+    who.name
+      ? `The platform fills in "${who.name}" in this address with the signed-in customer's own ID. It is not an input: leave it out of inputSchema. Check whether the code compares it with the signed-in customer. If it does not, report a blocking "ownership" finding.`
       : "",
     "",
     evidence,

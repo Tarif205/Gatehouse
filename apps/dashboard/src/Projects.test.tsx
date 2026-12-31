@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { type ProjectSettings, Projects, Settings, SettingsView, shortName } from "./Projects";
+import { PassGuide } from "./Identity";
 import { Proposals } from "./Proposals";
 
 const show = (page: ReactNode, data: [string[], unknown][] = []) => {
@@ -19,8 +20,28 @@ const settings: ProjectSettings = {
   keyName: "APP_KEY_MY_SHOP",
   source: null,
   changed: { by: "sara", at: "2026-01-02T03:04:05.000Z" },
+  identity: null,
+  identityChosen: null,
+  liveIdentity: null,
+  issuer: "https://gatehouse.example",
 };
 const nothing = async () => {};
+const view = (over: Partial<ProjectSettings> = {}) =>
+  show(
+    <SettingsView
+      settings={{ ...settings, ...over }}
+      save={nothing}
+      saveIdentity={nothing}
+      learn={() => {}}
+    />,
+  );
+const signed = (over = {}) => ({
+  type: "signed_token" as const,
+  header: "X-Who",
+  audience: "shop-7",
+  ttlSeconds: 60,
+  ...over,
+});
 
 it("makes a short name out of the app name", () => {
   expect(shortName("Sara's Shop 2")).toBe("sara-s-shop-2");
@@ -63,7 +84,7 @@ describe("the list of projects", () => {
 
 describe("the settings", () => {
   it("start from what is there, and the short name is not among the fields", () => {
-    const html = show(<SettingsView settings={settings} save={nothing} />);
+    const html = view();
     expect(html).toContain('value="https://api.example.com"');
     expect(html).toContain("Own orders only.");
     expect(html).not.toContain('name="slug"');
@@ -71,16 +92,14 @@ describe("the settings", () => {
     expect(html).toContain("Last changed by sara");
   });
   it("name the setting for the key, and say when there is no code", () => {
-    const html = show(<SettingsView settings={settings} save={nothing} />);
+    const html = view();
     expect(html).toContain("APP_KEY_MY_SHOP");
     expect(html).toContain("Not connected yet");
     const source = { ref: "main", subpath: null, repository: "sara/shop", repositoryId: "7" };
-    expect(show(<SettingsView settings={{ ...settings, source }} save={nothing} />)).not.toContain(
-      "Not connected",
-    );
+    expect(view({ source })).not.toContain("Not connected");
   });
   it("of the example lead to the developer's own projects", () => {
-    const html = show(<Settings slug="" choose={() => {}} />);
+    const html = show(<Settings slug="" choose={() => {}} learn={() => {}} />);
     expect(html).toContain("This is example data");
     expect(html).not.toContain("<form");
   });
@@ -94,4 +113,42 @@ it("a project without code says so, instead of asking for a click that cannot wo
   expect(page(null)).toContain("No code connected yet");
   expect(page(null)).not.toContain("Click Analyze to start");
   expect(page({ ref: "HEAD", subpath: null })).toContain("Click Analyze to start");
+});
+
+describe("how the app learns who the customer is", () => {
+  it("starts with nothing chosen, and says what that means", () => {
+    const html = view();
+    expect(html).toContain("You cannot publish before you choose");
+    const choices = html.match(/<input[^>]*type="radio"[^>]*>/g) ?? [];
+    expect(choices).toHaveLength(2);
+    expect(choices.join()).not.toContain("checked");
+    expect(choices[1]).toContain("disabled"); // the customer's own token does not work yet
+    expect(html).not.toContain('name="appChecks"'); // comes with the choice
+  });
+  it("shows the choice, and asks again whether the app checks the pass", () => {
+    const html = view({ identity: signed(), identityChosen: { by: "tom", at: "2026-01-02T03:04:05.000Z" } });
+    expect(html).toContain("in the header X-Who");
+    expect(html).toContain("By tom");
+    expect(html).toContain('value="shop-7"');
+    const tick = html.match(/<input[^>]*name="appChecks"[^>]*>/)?.[0];
+    expect(tick).toContain('required=""');
+    expect(tick).not.toContain("checked");
+    expect(html).not.toContain("Your live version sends");
+  });
+  it("says when the live version still does something else", () => {
+    const live = view({ identity: signed(), liveIdentity: signed({ header: "X-Old" }) });
+    expect(live).toContain("Your live version sends");
+    expect(live).toContain("X-Old");
+    expect(view({ identity: signed(), liveIdentity: signed() })).not.toContain("Your live version sends");
+  });
+  it("the page for checking the pass uses the project's own values", () => {
+    const own = show(<PassGuide slug="my-shop" settings={{ ...settings, identity: signed() }} />);
+    for (const text of ["X-Who", "x-who", "shop-7", "https://gatehouse.example", "APP_KEY_MY_SHOP"]) {
+      expect(own).toContain(text);
+    }
+    const usual = show(<PassGuide slug="my-shop" settings={settings} />);
+    expect(usual).toContain("Nothing is chosen for this project yet");
+    expect(usual).toContain("X-Platform-Identity");
+    expect(show(<PassGuide slug="my-shop" />)).toContain("This is an example");
+  });
 });

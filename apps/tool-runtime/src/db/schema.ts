@@ -75,6 +75,8 @@ export const capabilityRecords = pgTable(
      * Null: it was not worked out, so the tool cannot be used.
      */
     otherAddresses: jsonb("other_addresses").$type<string[]>(),
+    /** The part of the address that a developer lets the customer's pass fill in. Null: none. */
+    customerInAddress: text("customer_in_address"),
     identityMechanism: jsonb("identity_mechanism").notNull(),
     effect: text("effect").notNull(),
     needsConfirmation: boolean("needs_confirmation").notNull().default(false),

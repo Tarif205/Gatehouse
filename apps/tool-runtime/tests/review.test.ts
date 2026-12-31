@@ -8,8 +8,10 @@
  * What these tests prove:
  *   - an approved and published tool works, and one that is blocked, rejected or not decided
  *     never does, before or after publishing
- *   - approval is refused for a blocking finding, unusable inputs, an identity input, and a
- *     missing or development-only identity setting, whatever the developer edits
+ *   - approval is refused for a blocking finding, unusable inputs and an identity input, whatever
+ *     the developer edits
+ *   - nothing is published before somebody chose how the app learns who the customer is, and a
+ *     later choice changes nothing that is live
  *   - publishing looks again, so nothing reaches customers by a way around the approval form
  *   - publishing needs a comparison with the version that is live now, for the tools it holds now
  */
@@ -138,13 +140,12 @@ async function post(proposalId: string, body: object, slug = "helpdesk") {
   await reload();
   return out;
 }
-const approve = (name: string, edit: object = {}, identity: object | null = SIGNED, more: object = {}) => {
+const approve = (name: string, edit: object = {}, more: object = {}) => {
   const t = named(name);
   return post(t.proposalId, {
     decision: "approve",
     decidedBy: "sara",
     tool: { ...t.tool, ...edit },
-    ...(identity ? { identity } : {}),
     ...more,
   });
 };
@@ -268,15 +269,9 @@ describe("what cannot be approved", () => {
     expect(out).toMatchObject({ status: 409, body: { error: expect.stringContaining('"customer_id"') } });
   });
 
-  it("7. identity must be chosen, and a development-only choice is refused", async () => {
-    expect((await approve("create_ticket", {}, null)).status).toBe(422);
-    expect((await approve("create_ticket", {}, { type: "unset" })).status).toBe(422);
-    const header = await approve("create_ticket", {}, { type: "header", name: "X-Customer" });
-    expect(header).toMatchObject({
-      status: 409,
-      body: { error: expect.stringContaining("development-only") },
-    });
-    expect(named("create_ticket")).toMatchObject({ status: "proposed", identity: null });
+  it("7. how the app learns who the customer is cannot come with one tool", async () => {
+    expect((await approve("create_ticket", {}, { identity: SIGNED })).status).toBe(422);
+    expect(named("create_ticket").status).toBe("proposed");
   });
 
   it("8. an address with a part to fill in needs a person's word that the app checks ownership", async () => {
@@ -287,10 +282,10 @@ describe("what cannot be approved", () => {
       status: 409,
       body: { error: expect.stringContaining('your app itself checks who "id" belongs to') },
     });
-    expect((await approve("get_ticket", {}, SIGNED, { ownershipChecked: true })).status).toBe(200);
+    expect((await approve("get_ticket", {}, { ownershipChecked: true })).status).toBe(200);
   });
   it("8b. that word does not open a blocking finding", async () => {
-    const out = await approve("get_ticket", {}, SIGNED, { ownershipChecked: true });
+    const out = await approve("get_ticket", {}, { ownershipChecked: true });
     expect(out).toMatchObject({
       status: 409,
       body: { error: expect.stringContaining("No ownership check") },
@@ -299,7 +294,7 @@ describe("what cannot be approved", () => {
   it("8c. without the app's other addresses, it has to be analyzed again", async () => {
     await analyse({ "GET /tickets/{id}": { findings: [] } });
     await rt.sql`update capability_record set other_addresses = null where version_id = ${versionId}`;
-    const out = await approve("get_ticket", {}, SIGNED, { ownershipChecked: true });
+    const out = await approve("get_ticket", {}, { ownershipChecked: true });
     expect(out).toMatchObject({ status: 409, body: { error: expect.stringContaining("analyzed again") } });
     expect(named("get_ticket").locks.join()).toContain("analyzed again");
     expect(named("create_ticket").locks).toEqual([]);
@@ -328,6 +323,61 @@ describe("what cannot be approved", () => {
   });
 });
 
+describe("how the app learns who the customer is", () => {
+  const stamped = async (version: string) =>
+    (
+      await rt.sql`select distinct identity_mechanism as m from capability_record
+      where version_id = ${version} and status = 'approved'`
+    ).map((r) => (typeof r.m === "string" ? JSON.parse(r.m) : r.m));
+  const ready = async () => {
+    await approve("list_my_tickets");
+    await sara.prepare("helpdesk", versionId, "sara");
+    for (const t of ["list_my_tickets"]) await sara.confirm("helpdesk", versionId, t, "sara");
+  };
+  it("must be chosen before publishing, and the live version stays as it is until then", async () => {
+    await rt.sql`update project set identity_mechanism = null where slug = 'helpdesk'`;
+    await reload();
+    expect(review.identityChosen).toBe(false);
+    await ready();
+    expect(await publish()).toMatchObject({
+      status: 409,
+      body: { error: expect.stringContaining("choose first how your app learns who the customer is") },
+    });
+    expect(await visible(alice)).toContain("close_my_ticket"); // still version 1
+    expect((await call(alice, "list_my_tickets", {})).ok).toBe(true);
+
+    const choice = { type: "signed_token", header: "X-Platform-Identity", audience: "helpdesk" };
+    const res = await fetch(`${API}/identity`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...choice, appChecks: true, by: "sara" }),
+    });
+    expect(res.status).toBe(200);
+    await reload();
+    expect(review.identityChosen).toBe(true);
+    expect((await goLive()).status).toBe(200);
+    expect(await stamped(versionId)).toEqual([SIGNED]);
+    expect((await call(alice, "list_my_tickets", {})).ok).toBe(true); // HelpDesk checks the pass
+  });
+  it("a later choice counts from the next version, not for what is live", async () => {
+    await approve("list_my_tickets");
+    expect((await goLive()).status).toBe(200);
+    const other = { ...SIGNED, audience: "something-else" };
+    await rt.sql`update project set identity_mechanism = ${rtJson(other)}::jsonb where slug = 'helpdesk'`;
+    expect(await stamped(versionId)).toEqual([SIGNED]);
+    expect((await call(alice, "list_my_tickets", {})).ok).toBe(true);
+  });
+  it("a setting that only works on a developer's computer is not published", async () => {
+    const header = rtJson({ type: "header", name: "X-Customer" });
+    await rt.sql`update project set identity_mechanism = ${header}::jsonb where slug = 'helpdesk'`;
+    await ready();
+    expect(await publish()).toMatchObject({
+      status: 409,
+      body: { error: expect.stringContaining("development-only") },
+    });
+  });
+});
+
 describe("publishing looks again", () => {
   const approvedAnd = async (change: string, value: string) => {
     await approve("create_ticket");
@@ -338,7 +388,6 @@ describe("publishing looks again", () => {
     return await publish();
   };
   it.each([
-    ["identity_mechanism", rtJson({ type: "unset" }), "no usable identity setting"],
     ["input_schema", rtJson({ title: { type: "string" } }), "inputs cannot be used"],
     ["input_schema", rtJson({ type: "object", properties: {} }), 'reads "title"'],
     ["api_path", "/tickets/{id}", "analyzed again"],
@@ -352,8 +401,8 @@ describe("publishing looks again", () => {
   });
 
   it("13. a record marked approved behind the form's back is stopped by its blocking finding", async () => {
-    await rt.sql`update capability_record set status = 'approved', api_path = '/tickets',
-      identity_mechanism = ${JSON.stringify(SIGNED)}::jsonb where version_id = ${versionId} and tool_name = 'get_ticket'`;
+    await rt.sql`update capability_record set status = 'approved', api_path = '/tickets'
+      where version_id = ${versionId} and tool_name = 'get_ticket'`;
     await sara.prepare("helpdesk", versionId, "sara");
     expect(await publish()).toMatchObject({
       status: 409,
@@ -406,7 +455,7 @@ describe("the record of a decision", () => {
     const kept = await rt.sql`select decision, approved_tool from review_decision
       where proposal_id = ${t.proposalId} order by created_at`;
     expect(kept.map((k) => k.decision)).toEqual(["approve", "reject"]);
-    expect(kept[0]?.approved_tool).toMatchObject({ description: "Sara's words.", identity: SIGNED });
+    expect(kept[0]?.approved_tool).toMatchObject({ description: "Sara's words." });
     expect(await rt.sql`select tool_name, description from proposal where id = ${t.proposalId}`).toEqual(
       before,
     );
@@ -422,9 +471,8 @@ describe("the record of a decision", () => {
     expect(await visible(alice)).toEqual(["list_my_tickets"]);
   });
 
-  it("19. the review starts from how the live version identifies customers", async () => {
-    expect(review.suggestedIdentity).toEqual(SIGNED);
-    expect(review.tools.every((t) => t.identity === null && t.status === "proposed")).toBe(true);
+  it("19. nothing starts approved, and there is no review of what does not exist", async () => {
+    expect(review.tools.every((t) => t.status === "proposed")).toBe(true);
     expect((await fetch(`${API}/analyses/${number + 5}/review`)).status).toBe(404);
   });
 

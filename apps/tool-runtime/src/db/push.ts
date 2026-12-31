@@ -468,6 +468,12 @@ ALTER TABLE "project"
 ALTER TABLE "job"
   ADD COLUMN IF NOT EXISTS "source_repo" text,
   ADD COLUMN IF NOT EXISTS "source_repo_id" text;
+
+-- How the app learns who the customer is. Chosen once for the app, and written into the tools of a
+-- version when it is published. Null until a developer chooses, and nothing is published before.
+ALTER TABLE "project" ADD COLUMN IF NOT EXISTS "identity_mechanism" jsonb;
+-- The part of an address that a developer lets the customer's pass fill in, such as userId.
+ALTER TABLE "capability_record" ADD COLUMN IF NOT EXISTS "customer_in_address" text;
 ALTER TABLE "ai_consent" ADD COLUMN IF NOT EXISTS "source_repo_id" text;
 `;
 export async function push(url = process.env.DATABASE_URL) {

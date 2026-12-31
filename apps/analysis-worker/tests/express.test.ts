@@ -828,9 +828,10 @@ describe("the sample apps, from the button to the answer", () => {
     return { analysis, sent: prompts.map((p) => p.text) };
   }
 
-  it("Express: all six operations, and the loop is reported", async () => {
+  it("Express: all seven operations, and the loop is reported", async () => {
     const got = await readSource(join(SAMPLES, "express-shop"), "x");
     expect(got.workList.candidates.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "GET /api/customers/{customerId}/orders",
       "GET /api/orders",
       "GET /api/orders/{orderId}",
       "GET /api/orders/{orderId}/delivery",
@@ -852,13 +853,13 @@ describe("the sample apps, from the button to the answer", () => {
 
   it("Express: each operation is asked about, and the note reaches the website", async () => {
     const { analysis, sent } = await analyse("express-shop");
-    expect(analysis?.proposals).toHaveLength(6);
+    expect(analysis?.proposals).toHaveLength(7);
     expect(sent.some((t) => t.includes("POST /api/orders/cancel") && t.includes("order.customer !=="))).toBe(
       true,
     );
     expect(analysis?.notRead).toMatchObject([{ file: "src/app.ts", line: 11 }]);
-    expect(analysis?.found).toHaveLength(6);
-    expect(analysis?.found?.[0]).toEqual({
+    expect(analysis?.found).toHaveLength(7);
+    expect(analysis?.found?.[1]).toEqual({
       method: "GET",
       path: "/api/orders",
       file: "src/routes/orders.ts",

@@ -257,6 +257,17 @@ export async function publish(
           .join(", ")}`,
       };
     }
+    // Chosen once for the app. Written into the tools here, so a later choice never changes what is live.
+    const [project] = await tx`select identity_mechanism from project where slug = ${projectSlug} for share`;
+    if (!project?.identity_mechanism) {
+      return {
+        ok: false as const,
+        reason: "choose first how your app learns who the customer is, under Project settings",
+      };
+    }
+    await tx`
+      update capability_record r set identity_mechanism = p.identity_mechanism from project p
+      where p.slug = ${projectSlug} and r.version_id = ${versionId} and r.status = 'approved'`;
     const problems = await whyNotServable(tx, versionId);
     if (problems.length > 0) {
       return { ok: false as const, reason: `cannot publish: ${problems.join("; ")}` };

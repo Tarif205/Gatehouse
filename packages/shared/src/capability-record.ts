@@ -48,6 +48,9 @@ export type IdentityMechanism = z.infer<typeof identityMechanismSchema>;
 /** Mode C is forgeable by anything on the path, so it is for local fixtures only. */
 export const DEV_ONLY_IDENTITY_TYPES = ["header"] as const;
 
+/** Who signs the pass that an app checks. The runtime writes it in, and the website shows it. */
+export const passIssuer = () => process.env.PLATFORM_ISSUER ?? "https://platform.local";
+
 /**
  * Reads a stored identity mechanism and decides whether it may be used.
  *

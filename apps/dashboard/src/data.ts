@@ -31,7 +31,8 @@ export type Version = {
   access_prepared: boolean;
 };
 export type Snapshot = {
-  project: { name: string; slug: string };
+  /** `identity_chosen`: how the app learns who the customer is. Missing from the example. */
+  project: { name: string; slug: string; identity_chosen?: boolean };
   versions: Version[];
   tools: Tool[];
   calls: Call[];

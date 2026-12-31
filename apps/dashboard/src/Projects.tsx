@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Boxes, Plus } from "lucide-react";
 import { useState } from "react";
 import { api, request } from "./data";
+import { IdentityChoice } from "./Identity";
+import type { Identity } from "./review";
 import { type CodeSource, Repository } from "./Repository";
 
 export type ProjectInList = { slug: string; name: string; live: number | null };
@@ -14,6 +16,12 @@ export type ProjectSettings = {
   keyName: string;
   source: CodeSource | null;
   changed: { by: string; at: string } | null;
+  /** How the app learns who the customer is. Null until somebody chooses. */
+  identity: Identity | null;
+  identityChosen: { by: string; at: string } | null;
+  /** What the live version sends, which may be an earlier choice. */
+  liveIdentity: Identity | null;
+  issuer: string;
 };
 
 /** "Sara's Shop" as "sara-s-shop". Empty for a name with no Latin letters or digits: then it is asked for. */
@@ -206,7 +214,16 @@ export function ProjectForm({
 }
 
 /** What was entered for a project, and what is still missing before it can be used. */
-export function Settings({ slug, choose }: { slug: string; choose: () => void }) {
+export function Settings({
+  slug,
+  choose,
+  learn,
+}: {
+  slug: string;
+  choose: () => void;
+  /** To the page on checking the pass. */
+  learn: () => void;
+}) {
   const client = useQueryClient();
   const settings = useQuery<ProjectSettings>({
     queryKey: ["settings", slug],
@@ -228,17 +245,20 @@ export function Settings({ slug, choose }: { slug: string; choose: () => void })
   }
   if (settings.isPending) return <p>Loading the settings…</p>;
   if (!settings.data) return <p role="alert">{settings.error.message}</p>;
+  const saveTo = (path: string) => async (body: Record<string, unknown>) => {
+    await api(slug, path, body);
+    await Promise.all(
+      [["settings", slug], ["dashboard", slug], ["projects"], ["analysis-review", slug]].map((queryKey) =>
+        client.invalidateQueries({ queryKey }),
+      ),
+    );
+  };
   return (
     <SettingsView
       settings={settings.data}
-      save={async (body) => {
-        await api(slug, "settings", body);
-        await Promise.all(
-          [["settings", slug], ["dashboard", slug], ["projects"]].map((queryKey) =>
-            client.invalidateQueries({ queryKey }),
-          ),
-        );
-      }}
+      save={saveTo("settings")}
+      saveIdentity={saveTo("identity")}
+      learn={learn}
     />
   );
 }
@@ -246,9 +266,13 @@ export function Settings({ slug, choose }: { slug: string; choose: () => void })
 export function SettingsView({
   settings: s,
   save,
+  saveIdentity,
+  learn,
 }: {
   settings: ProjectSettings;
   save: (body: Record<string, string>) => Promise<unknown>;
+  saveIdentity: (body: Record<string, unknown>) => Promise<unknown>;
+  learn: () => void;
 }) {
   return (
     <>
@@ -262,8 +286,13 @@ export function SettingsView({
           <b>Your code.</b>{" "}
           {s.source ? "Connected." : "Not connected yet, so there is nothing to analyze. Connect it below."}
         </p>
+        <p>
+          <b>How your app learns who the customer is.</b>{" "}
+          {s.identity ? "Chosen." : "Not chosen yet, so nothing can be published. Choose it below."}
+        </p>
       </section>
       <Repository slug={s.slug} source={s.source} />
+      <IdentityChoice settings={s} save={saveIdentity} learn={learn} />
       <section className="card">
         <h3>Details</h3>
         <small>
