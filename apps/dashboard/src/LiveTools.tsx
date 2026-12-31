@@ -1,4 +1,5 @@
 import { ArrowRight, ArrowUpRight, Boxes, Copy } from "lucide-react";
+import { useState } from "react";
 import { DEMO_LABEL } from "./analyses";
 import type { Tool } from "./data";
 
@@ -19,7 +20,7 @@ export function LiveTools({
     return (
       <section className="card">
         <h3>No tool is live yet</h3>
-        <p>Approve tools on the Proposed tools page, then publish them on the Versions page.</p>
+        <p>Tick tools on the Proposed tools page, then click Publish there.</p>
         <button className="secondary" onClick={goToProposed}>
           Go to Proposed tools <ArrowRight size={15} />
         </button>
@@ -57,15 +58,8 @@ export function LiveTools({
 }
 
 /** The address for AI assistants. Before anything is published there is nothing behind it. */
-export function McpLink({
-  live,
-  address,
-  copy,
-}: {
-  live: boolean;
-  address: string;
-  copy: (address: string) => void;
-}) {
+export function McpLink({ live, address }: { live: boolean; address: string }) {
+  const [said, setSaid] = useState("");
   if (!live) {
     return (
       <div className="endpoint">
@@ -76,9 +70,17 @@ export function McpLink({
   return (
     <div className="endpoint">
       <span>MCP link</span>
-      <button onClick={() => copy(address)}>
-        {address}
-        <Copy size={14} />
+      <code>{address}</code>
+      <button
+        type="button"
+        onClick={() =>
+          navigator.clipboard.writeText(address).then(
+            () => setSaid("Copied"),
+            () => setSaid("Select the link to copy it"),
+          )
+        }
+      >
+        <Copy size={14} /> <span aria-live="polite">{said || "Copy"}</span>
       </button>
     </div>
   );

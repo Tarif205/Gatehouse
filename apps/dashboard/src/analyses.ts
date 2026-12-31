@@ -62,6 +62,8 @@ export type PossibleSecret = {
   type: string;
   canClear: boolean;
   cleared: boolean;
+  /** In a test file, by a fixed rule about its name and folder. */
+  inTest: boolean;
 };
 /** What an analysis would read, and whether a worker is there to run it (analysis-jobs.ts). */
 export type Setup = {

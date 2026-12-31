@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { type Analysis, DEMO_LABEL, inputs, isDemo, type Proposal, type SavedRun } from "./analyses";
 import { Decide } from "./Decide";
-import { AnalysisView, canEdit, Details, Proposals } from "./Proposals";
+import { AnalysisView, canEdit, Details, Proposals, type Reviewing } from "./Proposals";
+import { canTick, ConfirmPublish, isTicked, PublishPanel } from "./Publish";
 import { approval, type Review, type ReviewedTool } from "./review";
 import savedRun from "./saved-run.json";
 import { Picker } from "./WithAnalyses";
@@ -261,7 +262,11 @@ describe("deciding", () => {
   const reviewed = (over: Partial<ReviewedTool> = {}): ReviewedTool => ({
     proposalId: passed.id,
     status: "proposed",
+    notSuitable: null,
     locks: [],
+    open: [],
+    risk: { level: "medium", why: "It adds or changes something." },
+    comparison: "new",
     addressInputs: [],
     customerInAddress: null,
     tool,
@@ -273,7 +278,17 @@ describe("deciding", () => {
   const review = (tools: ReviewedTool[], status = "draft", identityChosen = true): Review => ({
     version: { id: "v", number: 7, status },
     identityChosen,
+    live: null,
     tools,
+  });
+  const reviewing = (over: Partial<Reviewing> & { review: Review }): Reviewing => ({
+    slug: "shop",
+    actor: "",
+    ticks: {},
+    tick: () => {},
+    publish: async () => {},
+    send: async () => {},
+    ...over,
   });
   const form = (r: ReviewedTool, proposal: Proposal = passed, status = "draft") =>
     renderToStaticMarkup(
@@ -300,16 +315,13 @@ describe("deciding", () => {
       renderToStaticMarkup(
         <AnalysisView
           analysis={saved.analysis}
-          reviewing={{
-            review: review([reviewed({ status: "approved" })], "draft", chosen),
-            slug: "shop",
-            actor: "",
-            send: async () => {},
-          }}
+          reviewing={reviewing({ review: review([reviewed({ status: "approved" })], "draft", chosen) })}
         />,
       );
     expect(page(false)).toContain("choose how your app learns who the customer is");
     expect(page(true)).not.toContain("choose how your app learns who the customer is");
+    expect(page(false)).toMatch(/<button class="primary" disabled="">Publish</);
+    expect(page(true)).toContain('<button class="primary">Publish<');
   });
 
   it("asks who checks ownership only when the address has a part to fill in", () => {
@@ -347,18 +359,13 @@ describe("deciding", () => {
       renderToStaticMarkup(
         <AnalysisView
           analysis={saved.analysis}
-          reviewing={{
-            review: review([reviewed({ status })]),
-            slug: "shop",
-            actor: "",
-            send: async () => {},
-          }}
+          reviewing={reviewing({ review: review([reviewed({ status })]) })}
         />,
       );
     expect(page("approved")).toContain('class="badge success">Approved');
     expect(page("rejected")).toContain("Rejected by you");
-    expect(page("approved")).not.toContain('disabled=""');
-    expect(page("proposed")).toContain('disabled=""');
+    expect(page("approved")).toContain('<button class="primary">Publish<');
+    expect(page("proposed")).toContain('<button class="primary" disabled="">Publish<');
     expect(page("approved")).toContain(DEMO_LABEL); // a decision does not remove the label
   });
 
@@ -367,18 +374,122 @@ describe("deciding", () => {
       renderToStaticMarkup(
         <AnalysisView
           analysis={{ ...saved.analysis, proposals: [passed] }}
-          reviewing={{
-            review: review([reviewed(over)], status),
-            slug: "shop",
-            actor: "",
-            send: async () => {},
-          }}
+          reviewing={reviewing({ review: review([reviewed(over)], status) })}
         />,
       );
     expect(page({})).toContain("Review and edit");
+    expect(page({ open: ["who owns it"] })).toMatch(/class="open">Answer first/);
     expect(page({ status: "approved" })).toMatch(/class="open">Change/);
     expect(page({ locks: ["anyone can read it"] })).toMatch(/class="open">Review </);
     expect(page({}, "live")).toMatch(/class="open">View/);
+  });
+
+  it("a tick is possible only when nothing is in the way, and an approved tool starts ticked", () => {
+    const can = (over: Partial<ReviewedTool>, status = "draft") =>
+      canTick(review([], status), reviewed(over));
+    expect(can({})).toBe(true);
+    expect(can({ status: "rejected" })).toBe(true); // a rejection can be taken back
+    expect(can({ open: ["who owns it"] })).toBe(false);
+    expect(can({ open: ["who owns it"], status: "approved" })).toBe(true);
+    expect(can({ locks: ["no"], status: "approved" })).toBe(false);
+    expect(can({}, "live")).toBe(false);
+    const on = (over: Partial<ReviewedTool>, ticks = {}) => isTicked(review([]), ticks, reviewed(over));
+    expect(on({})).toBe(false);
+    expect(on({ status: "approved" })).toBe(true);
+    expect(on({}, { [passed.id]: true })).toBe(true);
+    expect(on({ status: "approved" }, { [passed.id]: false })).toBe(false);
+    expect(on({ locks: ["no"] }, { [passed.id]: true })).toBe(false); // an old tick opens no lock
+  });
+
+  it("each row shows the risk, what the tool does and whether the customer is asked first", () => {
+    const row = (over: Partial<ReviewedTool>, ticks = {}, p: Partial<Proposal> = {}) =>
+      renderToStaticMarkup(
+        <AnalysisView
+          analysis={{ ...saved.analysis, proposals: [{ ...passed, ...p }] }}
+          reviewing={reviewing({ review: review([reviewed(over)]), ticks })}
+        />,
+      );
+    const html = row({ risk: { level: "high", why: "It deletes or ends something." } });
+    expect(html).toContain('title="It deletes or ends something.">High<');
+    expect(html).toContain("Adds a thing.");
+    expect(html).toContain("<td>Yes</td>");
+    expect(row({}, {}, { needsConfirmation: "unknown" })).toContain("<td>You decide</td>");
+    const box = (h: string) => h.match(/<input[^>]*aria-label="Publish make_thing"[^>]*>/)?.[0];
+    expect(box(html)).not.toMatch(/disabled|checked/);
+    expect(box(row({}, { [passed.id]: true }))).toContain("checked");
+    const never = "not suitable as a tool: Signing in belongs in your own app.";
+    const login = row({ notSuitable: never, locks: [never] });
+    expect(box(login)).toContain("disabled");
+    expect(login).toContain(">Not suitable as a tool<");
+    expect(login).toContain("<span>Signing in belongs in your own app.</span>");
+    const again = row({ locks: ["it has to be analyzed again"] });
+    expect(again).toContain(">Analyze again<");
+    expect(again).toMatch(/Passed our checks<\/label><strong>0</);
+    expect(again).toMatch(/No usable tool<\/label><strong>1</);
+    expect(html).toMatch(/Passed our checks<\/label><strong>1</);
+  });
+
+  it("a tool that can never be one says why, without advice that would not help", () => {
+    const never = "not suitable as a tool: Signing in belongs in your own app.";
+    const html = form(reviewed({ notSuitable: never, locks: [never] }));
+    expect(html).toContain("<p>Signing in belongs in your own app.</p>");
+    expect(html).toContain("It can never be published");
+    expect(html).not.toContain("analyze again");
+    expect(html).not.toContain('value="approve"');
+  });
+
+  it("the last look names every tool that goes live, is left out or stops, and what each change means", () => {
+    const more = (name: string, over: Partial<ReviewedTool> = {}) =>
+      reviewed({ proposalId: name, tool: { ...tool, toolName: name }, ...over });
+    const danger = more("end_it", {
+      risk: { level: "high", why: "It deletes or ends something." },
+      comparison: "changed",
+      tool: { ...tool, toolName: "end_it", needsConfirmation: false },
+    });
+    const all = {
+      ...review([
+        danger,
+        more("fresh", { tool: { ...tool, toolName: "fresh", needsConfirmation: false } }),
+        more("same", { comparison: "unchanged", risk: danger.risk }),
+        more("skipped", { status: "approved" }),
+      ]),
+      live: { id: "v3", number: 3, toolNames: ["end_it", "same", "old_one"] },
+    };
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConfirmPublish
+          review={all}
+          ticked={all.tools.slice(0, 3)}
+          publish={async () => {}}
+          close={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain("left out: skipped.");
+    expect(html).toContain("takes them away: old_one.");
+    expect(html.match(/name="changed:[^"]*"/g)).toEqual(['name="changed:end_it"']);
+    expect(html).toMatch(/<input[^>]*required=""[^>]*name="changed:end_it"/);
+    expect(html.split("it runs without asking the customer")).toHaveLength(2);
+    expect(html).toContain("New. Nobody has access yet.");
+    expect(html).toContain("Its customers keep their access.");
+    expect(html).toContain("Publish 3 tools");
+  });
+
+  it("after publishing, the link with a Copy button is there, and not a moment before", () => {
+    const panel = (status: string) =>
+      renderToStaticMarkup(
+        <PublishPanel
+          review={review([reviewed({ status: "approved" })], status)}
+          ticks={{}}
+          link="http://localhost:1/shop"
+          publish={async () => {}}
+        />,
+      );
+    expect(panel("live")).toContain("http://localhost:1/shop");
+    expect(panel("live")).toContain(">Copy<");
+    expect(panel("live")).toContain("Give access");
+    expect(panel("draft")).not.toContain("localhost");
+    expect(panel("old")).not.toContain("localhost");
   });
 
   it("only an unpublished tool that is not locked can be edited", () => {

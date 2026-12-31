@@ -207,7 +207,7 @@ describe("what happens then", () => {
     expect(analysis.failureReason).toContain("nothing was sent to the AI");
     expect(analysis.found).toHaveLength(1); // the list needs no AI
     expect(analysis.secrets).toEqual([
-      { id: 0, file: "src/config.ts", line: 2, type, canClear: true, cleared: false },
+      { id: 0, file: "src/config.ts", line: 2, type, canClear: true, cleared: false, inTest: false },
     ]);
   });
 
@@ -293,6 +293,36 @@ describe("what happens then", () => {
     expect(second.sent.join()).toContain("[secret removed]");
     expect(second.sent.join()).not.toContain(PASSWORD);
     expect((await mark(second.analysis.number, ok)).error).toContain("not stopped by a possible secret");
+  });
+
+  it("all findings in test files can be marked in one go, and nothing outside them comes along", async () => {
+    const line = (value: string) => `const password = "${value}";\n`;
+    await commit({
+      "src/app.ts": ROUTE.replace("list()", "list(password)"),
+      "src/config.ts": line("a-real-one"),
+      "test/login.js": line(PASSWORD),
+      "src/user.test.ts": line("another-made-up-one"),
+    });
+    const { analysis, sent } = await analyse();
+    expect(sent).toEqual([]); // test files are scanned like any other
+    const inTest = analysis.secrets.filter((s) => s.inTest);
+    expect(inTest.map((s) => s.file).sort()).toEqual(["src/user.test.ts", "test/login.js"]);
+
+    const ok = { decidedBy: "sara", reason: "made up, for tests", testFilesOnly: true };
+    const every = analysis.secrets.map((s) => s.id);
+    expect(every).toHaveLength(3);
+    const out = await mark(analysis.number, { ...ok, ids: every });
+    expect(out).toMatchObject({ status: 409, error: expect.stringContaining("not in a test file") });
+    expect(await sql`select 1 from not_a_secret`).toHaveLength(0);
+    expect((await mark(analysis.number, { ...ok, reason: "", ids: inTest.map((s) => s.id) })).status).toBe(
+      422,
+    );
+    expect((await mark(analysis.number, { ...ok, ids: inTest.map((s) => s.id) })).status).toBe(200);
+    // The one that may be real still stops it.
+    const again = await analyse();
+    expect(again.analysis.status).toBe("blocked");
+    expect(again.analysis.secrets.filter((s) => !s.cleared).map((s) => s.file)).toEqual(["src/config.ts"]);
+    expect(again.sent).toEqual([]);
   });
 
   it("it holds when the line moves, and not for another value or another file", async () => {

@@ -29,6 +29,8 @@ export type Version = {
   published_at: string | null;
   access_copied_from: string | null;
   access_prepared: boolean;
+  /** The analysis its tools come from. Null for one written by hand, and missing from the example. */
+  analysis?: number | null;
 };
 export type Snapshot = {
   /** `identity_chosen`: how the app learns who the customer is. Missing from the example. */

@@ -4,6 +4,7 @@
  * Where the code is cited, only file names, line numbers and the agent's own words are here.
  * The developer's source is never stored (blueprint section 11), so there is none to show.
  */
+import { isTestFile } from "@packages/shared";
 import type { Sql } from "./db.js";
 
 export type Finding = { level: "blocking" | "warning"; message: string; file: string; line: number };
@@ -56,7 +57,15 @@ export type Analysis = {
   createdAt: string;
   finishedAt: string | null;
   /** What stopped a "blocked" analysis. Where it is and what kind, never the value. */
-  secrets: { id: number; file: string; line: number; type: string; canClear: boolean; cleared: boolean }[];
+  secrets: {
+    id: number;
+    file: string;
+    line: number;
+    type: string;
+    canClear: boolean;
+    cleared: boolean;
+    inTest: boolean;
+  }[];
   /** Routes that are in the code and could not be read. */
   notRead: { file: string; line: number; message: string }[];
   /** Null when the code was not read, which is not the same as nothing being in it. */
@@ -136,6 +145,7 @@ export async function listAnalyses(
         type: s.type,
         canClear: s.can_clear,
         cleared: s.cleared,
+        inTest: isTestFile(s.file),
       })),
     notRead: index(j.id)?.route_notes ?? [],
     found: index(j.id)?.work_list.map(foundOperation) ?? null,

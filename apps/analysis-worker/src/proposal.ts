@@ -202,7 +202,7 @@ export async function writeProposals(
         id, job_id, project_slug, api_method, api_path, tool_name, description, effect,
         input_schema, evidence, needs_confirmation, safe_to_repeat, not_a_customer_action,
         reason_not_a_customer_action, outcome, problems, attempts, detail, asked_again,
-        can_retry, needed_inputs
+        can_retry, needed_inputs, inputs_checked
       ) values (
         ${id}, ${args.jobId}, ${args.projectSlug}, ${candidate.method}, ${candidate.path},
         ${draft?.toolName ?? null}, ${draft?.description ?? null}, ${draft?.effect ?? null},
@@ -213,7 +213,7 @@ export async function writeProposals(
         ${draft?.notACustomerAction ?? false},
         ${draft?.reasonNotACustomerAction ?? null},
         ${outcome}, ${tx.json(problems)}, ${reviewed.attempts}, ${detail},
-        ${reviewed.askedAgain ?? false}, ${canRetry}, ${tx.json(needed)}
+        ${reviewed.askedAgain ?? false}, ${canRetry}, ${tx.json(needed)}, true
       )`;
       result.proposals++;
 

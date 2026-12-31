@@ -12,6 +12,7 @@ const one: PossibleSecret = {
   type: "password",
   canClear: true,
   cleared: false,
+  inTest: false,
 };
 const view = (secrets: PossibleSecret[], over: Partial<Analysis> = {}) =>
   renderToStaticMarkup(
@@ -55,4 +56,22 @@ it("once all are marked, it says to analyze again", () => {
 
 it("is shown for a blocked analysis only", () => {
   expect(view([], { status: "failed" })).not.toContain("Nothing was sent to the AI");
+});
+
+it("offers all findings in test files in one go, and lists those files first", () => {
+  const test = { ...one, id: 1, file: "test/user.js", line: 3, inTest: true };
+  const html = view([one, test, { ...test, id: 2, line: 9 }, { ...test, id: 3, line: 11, cleared: true }]);
+  const box = html.slice(html.indexOf("Mark all 2 findings in test files"), html.indexOf("Mark these as"));
+  expect(box).toContain("test/user.js");
+  expect(box).toContain("line 3, 9");
+  expect(box).not.toContain("src/config.ts");
+  expect(box).toContain('name="reason"');
+  expect(view([one])).not.toContain("in test files");
+  expect(view([{ ...test, canClear: false }])).not.toContain("Mark the finding in test files");
+});
+
+it("has a box for all of them, once there is more than one", () => {
+  expect(view([one, { ...one, id: 1 }])).toContain("Select all");
+  expect(view([one])).not.toContain("Select all");
+  expect(view([one, { ...one, id: 1, cleared: true }])).not.toContain("Select all");
 });

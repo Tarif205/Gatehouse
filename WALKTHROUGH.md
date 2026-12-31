@@ -189,9 +189,9 @@ Who may use what: one row per customer and tool, "Allowed" or "Denied". A custom
 
 ### Versions (`/versions`)
 
-Tools are released in versions: draft, live or old. On a connected project, the developer reviews a draft,
-publishes it, or rolls back to the previous version. If what a tool does has changed, its old permissions are not
-carried over until the developer confirms them.
+Tools are released in versions: draft, live or old. On a connected project, the developer can look at each one and roll
+back to the previous version. A draft has a button to its tools, because publishing happens on the Proposed tools page.
+If what a tool does has changed, its old permissions are not carried over: nobody has access until it is given again.
 
 ### Activity (`/activity`)
 
@@ -225,8 +225,19 @@ behind it. In preview, this page shows the saved real run from above, labelled "
 
 On a connected project, the page shows only that project's own analyses. It opens on the newest, and an older one says
 that it is older. **Review and edit** on a row opens the window with **Edit and decide**. The developer can change the wording and the inputs,
-and approve or reject. A blocking problem locks approval. Approved
-tools wait in a draft version, which is published on the Versions page.
+and approve or reject. A blocking problem locks approval.
+
+**Publishing starts here too.** Each row has a box, what the tool does, its risk level, and whether the customer is asked
+first. The developer ticks the tools to include and clicks **Publish**. A last window lists every ticked tool, what it
+replaces, and what stops. After that the page shows the link for AI assistants with a **Copy** button. Nobody can use a new
+tool until access is given.
+
+- **Risk** is Low (only reads), Medium (adds or changes) or High (deletes, ends or pays). A fixed rule decides from the
+  address, not the AI.
+- **Answer first** means that a box cannot be ticked yet, because the code left a question for the developer.
+- **Not suitable as a tool** is for sign-in, sign-up, sign-out and password routes. They can never be published: a password
+  would pass through the AI.
+- **Analyze again** is for a tool from an old analysis, made before Gatehouse checked which inputs the code needs.
 
 **Analyze** starts a new analysis on a connected project and shows how far it has got. It needs the worker program to be
 running (`pnpm dev:worker`). On the free AI model it takes 5 to 10 minutes.
@@ -236,7 +247,9 @@ the service may keep it. Nothing starts before the developer ticks the box. Who 
 the AI service or the notice changes, the box comes back.
 
 If the code may hold a password, a key or another secret, the analysis stops and **nothing is sent to the AI**. The page
-shows which file and line to fix. A harmless value can be marked as "not a secret", with a name and a reason.
+shows which file and line to fix. A harmless value can be marked as "not a secret", with a name and a reason. There is a
+box to select all, and one button for all findings in test files. It lists those files first, because real keys end up in
+tests too.
 
 For each operation, the AI is sent only the code that operation uses: the route, the checks that run before it, and the
 helpers it calls, also from other files. Everything else stays behind. If a helper could not be read, the AI is told, and

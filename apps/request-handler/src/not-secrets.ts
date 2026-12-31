@@ -5,6 +5,7 @@
  * written down with a name and a reason, and holds for that value in that file only. The value is
  * still removed from what the AI is shown, so a wrong answer here does not send it.
  */
+import { isTestFile } from "@packages/shared";
 import { z } from "zod";
 import type { Sql } from "./db.js";
 
@@ -12,6 +13,8 @@ export const notSecretsSchema = z.strictObject({
   ids: z.array(z.number().int().nonnegative()).min(1).max(1000),
   decidedBy: z.string().trim().min(1).max(100),
   reason: z.string().trim().min(1).max(500),
+  /** "All findings in test files". A fixed rule says what a test file is, so nothing else slips in. */
+  testFilesOnly: z.boolean().optional(),
 });
 
 type Finding = { file: string; line: number; type: string; fingerprint: string | null };
@@ -33,6 +36,9 @@ export async function notSecrets(
     const chosen = [...new Set(d.ids)].map((id) => found[id]);
     // All of them are checked before any is written.
     if (!chosen.every((s) => s !== undefined)) return { ok: false as const, reason: "no such finding" };
+    if (d.testFilesOnly && !chosen.every((s) => isTestFile(s.file))) {
+      return { ok: false as const, reason: "one of these is not in a test file, so nothing was marked" };
+    }
     if (chosen.some((s) => s.fingerprint === null)) {
       return {
         ok: false as const,
