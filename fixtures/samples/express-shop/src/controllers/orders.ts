@@ -43,3 +43,9 @@ export function delivery(req: Request, res: Response) {
   }
   res.json({ orderId: order.id, status: order.status });
 }
+
+export function ofCustomer(req: Request, res: Response) {
+  if (req.params.customerId !== res.locals.customer)
+    return res.status(403).json({ error: "not your account" });
+  res.json(orders.filter((o) => o.customer === req.params.customerId));
+}
