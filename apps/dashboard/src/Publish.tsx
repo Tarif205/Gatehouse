@@ -113,7 +113,8 @@ const names = (tools: ReviewedTool[]) => tools.map((t) => t.tool.toolName).join(
 const COMPARED = {
   new: "New. Nobody has access yet.",
   unchanged: "Not changed. Its customers keep their access.",
-  changed: "Changed. Its customers lose their access until you give it again.",
+  changed:
+    "Changed. Its customers lose their access until you give it again. Whoever was denied stays denied.",
 };
 
 /** The last look before customers can reach it. */

@@ -1492,3 +1492,74 @@ dialog.wide {
   border: 0;
   padding: 0;
 }
+.who .what {
+  max-width: 380px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.who .what small {
+  display: block;
+  margin-top: 4px;
+}
+.groups {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.groups li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.groups small,
+.choices small {
+  display: block;
+  font-weight: 400;
+}
+.choices {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.choices legend {
+  margin-bottom: 8px;
+  font-weight: 610;
+}
+.choices > div {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 14px;
+}
+.choices > .chosen {
+  border-color: var(--accent);
+}
+@media (max-width: 640px) {
+  .who thead {
+    display: none;
+  }
+  .who,
+  .who tbody {
+    display: block;
+    min-width: 0;
+  }
+  .who tr {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    padding: 14px 0;
+    border-top: 1px solid var(--border);
+  }
+  .who td {
+    border: 0;
+    padding: 0;
+  }
+}

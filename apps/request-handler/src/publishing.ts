@@ -9,7 +9,7 @@
  * The rule, and the reason for it:
  *
  *   unchanged tool  -> copy its access forward
- *   changed tool    -> NO access, flagged, until the developer confirms
+ *   changed tool    -> NO access, flagged, until the developer confirms. Who was denied stays denied
  *   new tool        -> no access
  *   removed tool    -> its access ends with its version
  *
@@ -23,6 +23,7 @@
 import { randomUUID } from "node:crypto";
 import type { TransactionSql } from "postgres";
 import { z } from "zod";
+import { copyRule, lockAccess } from "./access-choices.js";
 import { accessRelevantChange, type ComparedTool } from "./comparing.js";
 import type { Sql } from "./db.js";
 import { whyNotServable } from "./reviewing.js";
@@ -33,6 +34,8 @@ export type ToolReview = {
   accessReview: "not_required" | "pending" | "confirmed";
   /** Who may use it in the DRAFT, as it stands - pre-filled for an unchanged tool. */
   access: { customerId: string; allowed: boolean }[];
+  /** Customers who stay denied although the tool changed. They must not get in with a wider choice later. */
+  stillDenied?: string[];
 };
 
 const COMPARED_COLUMNS = `tool_name, api_method, api_path, effect, needs_confirmation,
@@ -77,6 +80,7 @@ export async function prepareIn(
   draftVersionId: string,
   preparedBy: string,
 ): Promise<Prepared> {
+  await lockAccess(tx, projectSlug);
   const draft = await versionById(tx, projectSlug, draftVersionId);
   if (!draft) return { ok: false, reason: "no such version for this app" };
   if (draft.status !== "draft") return { ok: false, reason: "that version is not a draft" };
@@ -100,6 +104,8 @@ export async function prepareIn(
   // purpose, so a bug here removes access rather than inventing it.
   await tx`delete from access_change where version_id = ${draftVersionId}`;
   await tx`delete from access_setting where version_id = ${draftVersionId}`;
+  await tx`delete from access_rule where version_id = ${draftVersionId}`;
+  await tx`delete from access_rule_change where version_id = ${draftVersionId}`;
 
   const tools: ToolReview[] = [];
   for (const tool of draftTools) {
@@ -111,10 +117,13 @@ export async function prepareIn(
         : "unchanged";
 
     let access: ToolReview["access"] = [];
-    if (comparison === "unchanged" && previous) {
+    let stillDenied: string[] | undefined;
+    if (comparison !== "new" && previous) {
+      const unchanged = comparison === "unchanged";
       const carried = await tx<{ customer_id: string; allowed: boolean }[]>`
           select customer_id, allowed from access_setting
-          where version_id = ${previous.id} and tool_name = ${tool.tool_name}`;
+          where version_id = ${previous.id} and tool_name = ${tool.tool_name}
+            and (${unchanged} or not allowed)`;
       for (const row of carried) {
         await tx`
             insert into access_setting (id, version_id, customer_id, tool_name, allowed)
@@ -128,7 +137,10 @@ export async function prepareIn(
             values (${randomUUID()}, ${draftVersionId}, ${row.customer_id}, ${tool.tool_name},
                     ${row.allowed}, null, ${preparedBy}, ${`copied from v${previous.number}`})`;
       }
-      access = carried.map((r) => ({ customerId: r.customer_id, allowed: r.allowed }));
+      if (unchanged) {
+        access = carried.map((r) => ({ customerId: r.customer_id, allowed: r.allowed }));
+        await copyRule(tx, previous, draftVersionId, tool.tool_name, preparedBy);
+      } else if (carried.length > 0) stillDenied = carried.map((r) => r.customer_id);
     }
 
     // A changed tool blocks publishing until the developer says it is right.
@@ -137,7 +149,13 @@ export async function prepareIn(
         update capability_record set access_review = ${accessReview}
         where version_id = ${draftVersionId} and tool_name = ${tool.tool_name}`;
 
-    tools.push({ toolName: tool.tool_name, comparison, accessReview, access });
+    tools.push({
+      toolName: tool.tool_name,
+      comparison,
+      accessReview,
+      access,
+      ...(stillDenied && { stillDenied }),
+    });
   }
 
   await tx`
@@ -218,6 +236,7 @@ export async function publishIn(
   versionId: string,
   publishedBy: string,
 ): Promise<Published> {
+  await lockAccess(tx, projectSlug);
   const draft = await versionById(tx, projectSlug, versionId);
   if (!draft) return { ok: false, reason: "no such version for this app" };
   if (draft.status !== "draft") return { ok: false, reason: "that version is not a draft" };
@@ -285,6 +304,7 @@ export async function rollback(
   by: string,
 ): Promise<{ ok: true; nowLive: string; wasLive: string } | { ok: false; reason: string }> {
   return await sql.begin(async (tx) => {
+    await lockAccess(tx, projectSlug);
     const current = await tx<{ id: string; number: number }[]>`
       select id, number from version
       where project_slug = ${projectSlug} and status = 'live' for update`;

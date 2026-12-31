@@ -484,6 +484,50 @@ UPDATE "proposal" p SET "inputs_checked" = true
 WHERE NOT p."inputs_checked" AND EXISTS (
   SELECT 1 FROM "proposal" q LEFT JOIN "capability_record" r ON r."id" = q."capability_record_id"
   WHERE q."job_id" = p."job_id" AND (q."needed_inputs" <> '[]'::jsonb OR r."other_addresses" IS NOT NULL));
+
+-- Who may use a tool, beyond named customers. No row: only the named ones, so a new tool is for
+-- nobody. A denied customer (access_setting) is refused whatever is chosen here.
+CREATE TABLE IF NOT EXISTS "access_rule" (
+  "version_id" text NOT NULL REFERENCES "version"("id") ON DELETE CASCADE,
+  "tool_name" text NOT NULL,
+  "choice" text NOT NULL CHECK ("choice" IN ('groups','everyone')),
+  "group_ids" text[] NOT NULL DEFAULT '{}',
+  PRIMARY KEY ("version_id","tool_name")
+);
+-- Each saved choice, before and after, with names instead of numbers.
+CREATE TABLE IF NOT EXISTS "access_rule_change" (
+  "id" bigserial PRIMARY KEY,
+  "version_id" text NOT NULL REFERENCES "version"("id") ON DELETE CASCADE,
+  "tool_name" text NOT NULL,
+  "before" jsonb,
+  "after" jsonb NOT NULL,
+  "changed_by" text NOT NULL,
+  "reason" text,
+  "created_at" timestamp NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "access_rule_change_idx" ON "access_rule_change" ("version_id","id");
+-- Groups, plans and roles of an app's customers. The same for every version, and read on every call.
+CREATE TABLE IF NOT EXISTS "access_group" (
+  "id" text PRIMARY KEY,
+  "project_slug" text NOT NULL REFERENCES "project"("slug") ON DELETE CASCADE,
+  "kind" text NOT NULL CHECK ("kind" IN ('group','plan','role')),
+  "name" text NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "access_group_name_idx" ON "access_group" ("project_slug","kind",lower("name"));
+CREATE TABLE IF NOT EXISTS "access_group_member" (
+  "group_id" text NOT NULL REFERENCES "access_group"("id") ON DELETE CASCADE,
+  "customer_id" text NOT NULL,
+  PRIMARY KEY ("group_id","customer_id")
+);
+CREATE TABLE IF NOT EXISTS "access_group_change" (
+  "id" bigserial PRIMARY KEY,
+  "project_slug" text NOT NULL REFERENCES "project"("slug") ON DELETE CASCADE,
+  "before" jsonb,
+  "after" jsonb,
+  "changed_by" text NOT NULL,
+  "created_at" timestamp NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "access_group_change_idx" ON "access_group_change" ("project_slug","id");
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

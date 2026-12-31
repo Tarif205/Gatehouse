@@ -11,6 +11,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { TransactionSql } from "postgres";
 import { z } from "zod";
+import { lockAccess } from "./access-choices.js";
 import type { Sql } from "./db.js";
 import { prepareIn, publishIn } from "./publishing.js";
 import { type Decision, decideIn, decisionSchema, readReview } from "./reviewing.js";
@@ -54,6 +55,7 @@ async function all(
     if (!r.ok) throw new Refused(r.reason);
     return r as T;
   };
+  await lockAccess(tx, projectSlug); // first, so nobody waits for this while holding the version
   const found = await readReview(tx, projectSlug, number);
   if (!found?.version) throw new Refused("this analysis has no tools to publish");
   const { id, number: version } = found.version;

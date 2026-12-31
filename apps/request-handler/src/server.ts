@@ -12,6 +12,16 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { resolvePort, startListening } from "@packages/shared";
 import { accessChangeRequestSchema, listAccess, listAccessChanges, setAccess } from "./access.js";
+import {
+  accessHistory,
+  chooseAccess,
+  chooseSchema,
+  deleteGroup,
+  deleteGroupSchema,
+  groupSchema,
+  readChoices,
+  saveGroup,
+} from "./access-choices.js";
 import { listAnalyses } from "./analyses.js";
 import { analysisSetup, retryAnalysis, startAnalysis, startAnalysisSchema } from "./analysis-jobs.js";
 import { makeSql, type Sql } from "./db.js";
@@ -230,6 +240,9 @@ export function createAccessApi(sql: Sql, github: FindGithub = githubFromEnv) {
           const result = await setAccess(sql, projectSlug, parsed.data, versionId);
           return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
         }
+        if (req.method === "GET" && action === "choices") {
+          return json(res, 200, await readChoices(sql, projectSlug, versionId));
+        }
         if (req.method === "GET" && action === "access") {
           return json(res, 200, { access: await listAccess(sql, projectSlug, versionId) });
         }
@@ -245,6 +258,32 @@ export function createAccessApi(sql: Sql, github: FindGithub = githubFromEnv) {
 
       // --- access on the live version (slice 3) -----------------------------
       if (parts[2] !== "access") return json(res, 404, { error: "not found" });
+
+      // Who may use each tool: nobody yet, named customers, groups, or everyone signed in.
+      if (req.method === "GET" && parts[3] === "choices") {
+        return json(res, 200, await readChoices(sql, projectSlug));
+      }
+      if (req.method === "GET" && parts[3] === "history") {
+        return json(res, 200, { history: await accessHistory(sql, projectSlug) });
+      }
+      if (req.method === "POST" && parts[3] === "choices") {
+        const parsed = chooseSchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await chooseAccess(sql, projectSlug, parsed.data);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+      }
+      if (req.method === "POST" && parts[3] === "groups" && !parts[4]) {
+        const parsed = groupSchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await saveGroup(sql, projectSlug, parsed.data);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+      }
+      if (req.method === "POST" && parts[3] === "groups" && parts[4] && parts[5] === "delete") {
+        const parsed = deleteGroupSchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await deleteGroup(sql, projectSlug, parts[4], parsed.data.by);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+      }
 
       if (req.method === "GET" && parts[3] === "changes") {
         return json(res, 200, { changes: await listAccessChanges(sql, projectSlug) });

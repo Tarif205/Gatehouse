@@ -20,6 +20,6 @@ it("keeps refusals separate from app errors and excludes calls outside the selec
 
 it("starts a fresh preview without sharing changes across sessions", () => {
   const first = preview();
-  first.access.length = 0;
-  expect(preview().access.length).toBeGreaterThan(0);
+  first.tools.length = 0;
+  expect(preview().tools.length).toBeGreaterThan(0);
 });

@@ -26,7 +26,6 @@ import {
   X,
   Headphones,
   RefreshCw,
-  Plus,
   Search,
   Plug,
   History,
@@ -38,7 +37,9 @@ import "@fontsource-variable/inter";
 import "./style.css";
 import Home from "./Home";
 import { Signal, Workspace } from "./Workspace";
-import { preview, load, api, liveTools, type Call, type Tool, type Grant, type Version } from "./data";
+import { preview, load, api, liveTools, exampleAccess, type Call, type Tool, type Version } from "./data";
+import { Access } from "./Access";
+import { type AccessChoices, inFull } from "./choices";
 import { Overview, Calls } from "./Overview";
 import { Customers } from "./Customers";
 import { Projects, Settings } from "./Projects";
@@ -78,6 +79,7 @@ const intros: Partial<Record<Page, string>> = {
     "Every version of your tools. You can go back to the one before. New ones are published on the Proposed tools page.",
   pass: "How your app makes sure who the customer is. For the person who works on your app’s code.",
   tools: "Published tools. A customer can use one only if you gave them access.",
+  access: "You decide who may use each live tool. Gatehouse looks this up again on every call.",
 };
 const client = new QueryClient();
 const root = createRootRoute();
@@ -90,7 +92,7 @@ function App() {
   const page: Page = Object.hasOwn(pages, params.page || "") ? (params.page as Page) : "overview";
   const navigate = useNavigate();
   const [slug, setSlug] = useState(""),
-    [demo, setDemo] = useState(preview),
+    [demo] = useState(preview),
     [menu, setMenu] = useState(false),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
@@ -104,7 +106,6 @@ function App() {
   const [modal, setModal] = useState(""),
     [tool, setTool] = useState<Tool>(),
     [call, setCall] = useState<Call>(),
-    [grant, setGrant] = useState<Grant>(),
     [version, setVersion] = useState<Version>();
   const dialog = useRef<HTMLDialogElement>(null);
   const query = useQuery({
@@ -143,10 +144,6 @@ function App() {
     setAnalysis(0);
     navigate({ to: "/" + p });
   }
-  function edit(g?: Grant) {
-    setGrant(g);
-    setModal("Change access");
-  }
   function details(t: Tool) {
     setTool(t);
     setModal("Tool details");
@@ -160,16 +157,17 @@ function App() {
     data?.calls.filter(
       (c) => matches(c.tool_name + " " + (c.customer_id || "")) && (filter === "all" || filter === c.outcome),
     ) || [];
-  const access =
-    data?.access.filter(
-      (g) => matches(g.customer_id + " " + g.tool_name) && (filter === "all" || filter === String(g.allowed)),
-    ) || [];
-  const reviewAccess = useQuery<{ access: Grant[] }>({
+  const reviewAccess = useQuery<AccessChoices>({
     queryKey: ["review", slug, version?.id],
     enabled: !!slug && !!version && modal.startsWith("Version "),
-    queryFn: () => api(slug, "versions/" + encodeURIComponent(version!.id) + "/access"),
+    queryFn: () => api(slug, "versions/" + encodeURIComponent(version!.id) + "/choices"),
     retry: false,
   });
+  const allowedIn = (name: string) => {
+    const found = reviewAccess.data?.tools.find((x) => x.toolName === name);
+    if (found) return inFull(found, reviewAccess.data?.groups ?? []);
+    return reviewAccess.isError ? "Could not be loaded" : "Loading…";
+  };
   const draftTools = data?.tools.filter((t) => t.version_id === version?.id) || [];
   const previous = data?.versions.find((v) => v.status === "old" && v.number < (live?.number || 0));
   /** One of the developer's own projects, or the example when `next` is empty. */
@@ -187,35 +185,7 @@ function App() {
     setBusy(true);
     setError("");
     try {
-      if (modal === "Change access") {
-        const customer_id = field("customer"),
-          tool_name = field("tool"),
-          allowed = field("access") === "allow",
-          reason = field("reason");
-        if (!customer_id) throw Error("Enter a customer ID.");
-        if (slug)
-          await api(slug, "access", {
-            customerId: customer_id,
-            toolName: tool_name,
-            allowed,
-            changedBy: by,
-            reason,
-          });
-        else {
-          const g = { customer_id, tool_name, allowed };
-          setDemo({
-            ...demo,
-            access: [
-              g,
-              ...demo.access.filter((x) => x.tool_name !== tool_name || x.customer_id !== customer_id),
-            ],
-            changes: [
-              { ...g, changed_by: by, reason, created_at: new Date().toISOString() },
-              ...demo.changes,
-            ],
-          });
-        }
-      } else if (version) {
+      if (version) {
         await api(slug, "rollback", { by });
       }
       if (slug) {
@@ -223,7 +193,7 @@ function App() {
         await query.refetch();
       }
       setModal("");
-      setMessage(slug ? "Change saved" : "Preview updated for this session");
+      setMessage("Change saved");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -377,58 +347,14 @@ function App() {
               )}
               {page === "access" && (
                 <>
-                  <div className="toolbar">
-                    {find}
-                    <select
-                      aria-label="Access filter"
-                      value={filter}
-                      onChange={(e) => setFilter(e.target.value)}
-                    >
-                      <option value="all">All permissions</option>
-                      <option value="true">Allowed</option>
-                      <option value="false">Denied</option>
-                    </select>
-                    <button className="secondary" onClick={() => setModal("Access history")}>
-                      <History size={16} />
-                      History
-                    </button>
-                    <button className="primary" disabled={!tools.length} onClick={() => edit()}>
-                      <Plus size={17} />
-                      Set access
-                    </button>
-                  </div>
-                  <section className="card scroll">
-                    <h3>Customer permissions</h3>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Customer</th>
-                          <th>Tool</th>
-                          <th>Permission</th>
-                          <th />
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {access.map((g, i) => (
-                          <tr key={i}>
-                            <td>{g.customer_id}</td>
-                            <td className="code">{g.tool_name}</td>
-                            <td>
-                              <span className={"badge " + (g.allowed ? "success" : "refused")}>
-                                {g.allowed ? "Allowed" : "Denied"}
-                              </span>
-                            </td>
-                            <td>
-                              <button className="text" onClick={() => edit(g)}>
-                                Edit
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    {!access.length && <p>No matching permissions. Customers without a grant are denied.</p>}
-                  </section>
+                  <div className="toolbar">{find}</div>
+                  <Access
+                    key={slug}
+                    slug={slug}
+                    example={exampleAccess}
+                    search={search}
+                    goToProposed={() => go("proposals")}
+                  />
                 </>
               )}
               {page === "activity" && (
@@ -507,7 +433,7 @@ function App() {
                     ],
                     [
                       "Set access",
-                      "Choose a customer ID and a live tool. A removal takes effect on the next request.",
+                      "On Access control, choose for each live tool: nobody yet, named customers, groups, plans or roles, or all signed-in customers. A denied customer is always refused. A removal takes effect on the next request.",
                     ],
                     [
                       "Publish",
@@ -563,60 +489,6 @@ function App() {
             save(new FormData(e.currentTarget));
           }}
         >
-          {modal === "Change access" && (
-            <>
-              <p>
-                {slug
-                  ? "This affects the customer’s next request."
-                  : "Preview only. Changes stay in this tab."}
-              </p>
-              <label>
-                Customer ID
-                <input required name="customer" readOnly={!!grant} defaultValue={grant?.customer_id} />
-              </label>
-              <label>
-                Tool
-                <select name="tool" required defaultValue={grant?.tool_name}>
-                  {tools
-                    .filter((t) => !grant || grant.tool_name === t.tool_name)
-                    .map((t) => (
-                      <option key={t.tool_name}>{t.tool_name}</option>
-                    ))}
-                </select>
-              </label>
-              <label>
-                Permission
-                <select name="access" defaultValue={grant?.allowed === false ? "deny" : "allow"}>
-                  <option value="allow">Allow</option>
-                  <option value="deny">Deny</option>
-                </select>
-              </label>
-              {actorInput}
-              <label>
-                Reason (optional)
-                <input name="reason" maxLength={500} />
-              </label>
-              <button disabled={busy} className="primary">
-                Save permission
-              </button>
-            </>
-          )}
-          {modal === "Access history" &&
-            (data?.changes.length ? (
-              data.changes.map((g, i) => (
-                <div className="entry" key={i}>
-                  <b>
-                    {g.changed_by} {g.allowed ? "allowed" : "denied"} {g.customer_id}
-                  </b>
-                  <p>
-                    {g.tool_name} · {new Date(g.created_at).toLocaleString()}
-                  </p>
-                  {g.reason}
-                </div>
-              ))
-            ) : (
-              <p>No changes on this version.</p>
-            ))}
           {modal === "Tool details" && tool && (
             <>
               <h3>{tool.tool_name}</h3>
@@ -653,20 +525,7 @@ function App() {
                     {t.needs_confirmation ? "Confirmation required" : "No confirmation required"} ·{" "}
                     {t.safe_to_repeat ? "Repeatable" : "Repeat protected"}
                   </p>
-                  {slug && (
-                    <p>
-                      Allowed customers ·{" "}
-                      {reviewAccess.data?.access
-                        .filter((a) => a.tool_name === t.tool_name && a.allowed)
-                        .map((a) => a.customer_id)
-                        .join(", ") ||
-                        (reviewAccess.isError
-                          ? "Failed to load permissions"
-                          : reviewAccess.isPending
-                            ? "Loading…"
-                            : "None")}
-                    </p>
-                  )}
+                  {slug && <p>Who may use it · {allowedIn(t.tool_name)}</p>}
                 </div>
               ))}
               {!slug ? (
@@ -697,7 +556,8 @@ function App() {
                   {actorInput}
                   <label className="flex! items-center">
                     <input type="checkbox" required className="w-auto!" />I want to go back to version{" "}
-                    {previous.number}, with its tools and permissions.
+                    {previous.number}, with its tools and permissions as they were then. A customer denied
+                    since then may be allowed again.
                   </label>
                   <button className="primary" disabled={busy}>
                     Roll back to v{previous.number}

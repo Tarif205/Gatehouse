@@ -2012,3 +2012,50 @@ Desktop and phone, no errors. No analysis was run on the AI: what it is asked di
 - Unsuitable routes are still sent to the AI, which costs a request each.
 
 **Next:** slice 12, the four access choices, when the owner says so.
+
+---
+
+## 40. Slice 12: four choices for who may use a tool, 31 Dec 2026
+
+Slice 11 is merged (pull request 11), and the owner's 9 checks passed. Slice 12 is on `feature/access-choices`.
+
+**New in the plan, asked by the owner, for later (no slice named yet):** a way for the developer to overrule "Not suitable as
+a tool" for one route, like `/newsletter/signup`, with their name and a reason recorded. **Never for a route that takes a
+password.**
+
+**Built:**
+- **Access control has one row for each live tool and four choices:** Nobody yet, Only these named customers, Only these
+  groups, plans or roles, All signed-in customers. Each has its one-line explanation. A new tool starts at Nobody yet.
+- **"Denied" for one customer always wins,** over a group and over All signed-in customers.
+- **Where it is kept:** a named or denied customer is a row in `access_setting`, as before. The new table `access_rule` has a
+  row only for groups and everyone. No row means only named customers count, so everything set before still holds.
+- **Check 3 reads all of it on every call, in one statement** (`isAllowedNow`), also for the tool list. The five checks and
+  their order did not change.
+- **Groups, plans and roles** (`access_group`, `access_group_member`) belong to a project. They are read from the database
+  and never from the pass, because a pass can be older than a removal. One that a draft or live version uses cannot be
+  deleted. The page says that they will come from the app's own sign-in later.
+- A save carries what was on the screen, and is refused if somebody changed it meanwhile.
+- Every change is written down with a name, before and after (`access_rule_change`, `access_group_change`), in words, so a
+  group that is renamed later still reads as it did then.
+- **A new version:** an unchanged tool keeps its choice. A changed tool goes back to nobody, and **a customer who was denied
+  stays denied** (before, that was lost too, which matters now that "everyone" exists).
+- Everything that changes access or the live version waits for one lock per project. Without it, access removed during
+  publishing could come back with the copy.
+- The older address for one customer (`POST /projects/:slug/access`) still works. Beside groups or everyone it can deny a
+  customer and take that back, and it refuses to add a name.
+
+**Verified:** 1157 tests pass (454 runtime, 600 worker, 103 dashboard), typecheck clean. The server tests make real calls and
+also look at whether the app was contacted. 62 rules broken on purpose: 4 were missed at first, the tests were made sharper,
+and all are caught now. In a real browser on a copy of the local database: a plan was made and chosen for one tool, another
+was opened to everyone with Bob denied, and the history and the Versions window showed it. Desktop and phone, no errors.
+No analysis was run on the AI.
+
+**Known limits:**
+- **Rolling back brings back the access of the older version as it was then** (blueprint 8.8). A customer who was denied since
+  may be allowed again. The window for rolling back says so.
+- Groups are filled in by hand until customers really sign in. Gatehouse does not check that an ID exists: a wrong capital
+  letter in a denied ID denies nobody.
+- "All signed-in customers" means everyone with a valid test pass for now.
+- The choice is made after publishing, on the Access control page, not in the publishing window.
+
+**Next:** slice 13, the "You have no access yet" message, when the owner says so.
