@@ -38,9 +38,10 @@ function Differences({ tool }: { tool: ReviewedTool }) {
 }
 
 type Keep = (proposalId: string, body: KeepWordingBody) => Promise<void>;
+type KeepProps = { tool: ReviewedTool; review: Review; keep: Keep; actor: string };
 
 /** Only shown when nothing but the words is different. The server looks again. */
-function KeepWording({ tool, review, keep, actor }: { tool: ReviewedTool; review: Review; keep: Keep; actor: string }) {
+function KeepWording({ tool, review, keep, actor }: KeepProps) {
   const [name, setName] = useState(actor);
   const send = useMutation({
     mutationFn: async () => {

@@ -22,17 +22,22 @@ import type { CodeRoute } from "./reader.js";
 export type RouteNote = { file: string; line: number; message: string };
 /**
  * One piece of code that belongs to a route: a call, or an object that describes the route.
- * `args` is the part of it that is code to follow.
+ * `args` are the parts of it that are code to follow.
  */
 export type Step = {
   file: Parsed;
   call: ts.CallExpression | ts.NewExpression | ts.ObjectLiteralExpression;
-  args: ts.Expression[];
+  args: ts.Node[];
   /** A function written inside it that holds other routes: those are not this route's code. */
   leaveOut?: ts.Node;
 };
 /** `before` is what runs before it: that is where a sign-in check usually is. */
 export type AppRoute = CodeRoute & { route: Step[]; before: Step[] };
+/**
+ * For a parameter of a function that sets up a part of the app, the calls that give it a value:
+ * `checkOwner` in `module.exports = ({ checkOwner }) => { ... }` is only known where that is called.
+ */
+export type Handed = ReadonlyMap<ts.Node, readonly { step: Step; value: ts.Node }[]>;
 
 export const VERBS = new Set(["get", "post", "put", "patch", "delete"]);
 export const IS_CODE = /\.(ts|tsx|js|mjs|cjs)$/i;
@@ -47,6 +52,13 @@ export type AnyFunction = ts.FunctionLikeDeclaration;
 /** Something a function is given: a whole parameter, or `app` in `({ app }) => ...`. */
 export const isGiven = (n: ts.Node): n is ts.ParameterDeclaration | ts.BindingElement =>
   ts.isParameter(n) || (ts.isBindingElement(n) && ts.isParameter(n.parent.parent));
+/** What a property is called, with or without quotes. */
+export const nameOf = (n: ts.PropertyName) => n.getText().replace(/^["']|["']$/g, "");
+/** The `check` of `{ check, db }`, or the whole when it has no such part. */
+export const partOf = (whole: ts.Node, name: string | undefined): ts.Node =>
+  (ts.isObjectLiteralExpression(whole) &&
+    whole.properties.find((p) => p.name !== undefined && nameOf(p.name) === name)) ||
+  whole;
 export const isFunction = (n: ts.Node): n is AnyFunction => ts.isFunctionLike(n) && "body" in n;
 export const functionAround = (n: ts.Node) => ts.findAncestor(n.parent, isFunction);
 export const lineOf = (f: Parsed, n: ts.Node) =>
@@ -64,6 +76,7 @@ export class Values {
   /** What a loop's variable stands for, while one round of that loop is read. */
   protected readonly round = new Map<ts.Node, { file: Parsed; item: ts.Expression }>();
   protected readonly notes: RouteNote[] = [];
+  protected readonly handed = new Map<ts.Node, { step: Step; value: ts.Node }[]>();
 
   constructor(files: readonly EvidenceFile[]) {
     this.modules = new Modules(files);
@@ -100,6 +113,55 @@ export class Values {
       read();
     }
     this.round.delete(loop.variable);
+  }
+
+  /** Remembers what a call gives to the function it runs. `but` is the parameter for the app itself. */
+  protected hand(fn: AnyFunction, step: Step, but?: ts.Node) {
+    const given = "arguments" in step.call ? (step.call.arguments ?? []) : [];
+    fn.parameters.forEach((p, i) => {
+      const whole = given[i];
+      if (!whole) return;
+      for (const n of [p, ...(ts.isObjectBindingPattern(p.name) ? p.name.elements : [])]) {
+        const known = this.handed.get(n) ?? [];
+        if (n === but || known.some((h) => h.step.call === step.call)) continue;
+        const key = ts.isBindingElement(n) ? (n.propertyName ?? n.name).getText() : undefined;
+        this.handed.set(n, [...known, { step, value: partOf(whole, key) }]);
+      }
+    });
+  }
+
+  /**
+   * `setup(app)`, `setup({ app, check })` and `new Routes(app)`. For each part of what is given that
+   * `find` knows: what it is called inside, or nothing when that cannot be followed.
+   */
+  protected handedOver<T>(
+    file: Parsed,
+    call: ts.CallExpression | ts.NewExpression,
+    find: (raw: ts.Expression) => T | undefined,
+  ): { it: T; as?: ts.ParameterDeclaration | ts.BindingElement }[] {
+    const known = [...(call.arguments ?? [])].flatMap((arg, i) => {
+      const parts = ts.isObjectLiteralExpression(arg)
+        ? arg.properties.map((p) => {
+            const raw = ts.isPropertyAssignment(p) ? p.initializer : p.name;
+            return { raw, key: p.name && nameOf(p.name) };
+          })
+        : [{ raw: arg, key: undefined }];
+      return parts.flatMap(({ raw, key }) => {
+        if (!raw || !ts.isExpression(raw) || ts.isStringLiteralLike(raw) || isFunction(raw)) return [];
+        const it = find(raw);
+        return it ? [{ it, i, key }] : [];
+      });
+    });
+    if (known.length === 0) return [];
+    const fn = this.value(call.expression, file);
+    const run = fn && ts.isClassLike(fn.node) ? fn.node.members.find(ts.isConstructorDeclaration) : fn?.node;
+    if (!run || !isFunction(run)) return known.map(({ it }) => ({ it }));
+    return known.map(({ it, i, key }) => {
+      const whole = run.parameters[i];
+      const as = whole && key !== undefined ? givenAs(whole, key) : whole;
+      this.hand(run, { file, call, args: [] }, as);
+      return { it, as };
+    });
   }
 
   // --- what a name or an expression stands for ---------------------------------------------
@@ -204,8 +266,14 @@ export class Values {
       return found && this.settle(found);
     }
     if (ts.isObjectLiteralExpression(node)) {
-      const p = node.properties.find((x) => x.name?.getText(file.sf) === name);
-      return p && this.settle({ file, node: p });
+      // The last one wins, as it does when the code runs.
+      for (const p of [...node.properties].reverse()) {
+        if (p.name && nameOf(p.name) === name) return this.settle({ file, node: p });
+        const rest = ts.isSpreadAssignment(p) ? this.value(p.expression, file) : undefined;
+        const found = rest && this.member(rest, name);
+        if (found) return found;
+      }
+      return undefined;
     }
     if (ts.isNewExpression(node)) {
       const made = this.value(node.expression, file);
@@ -227,6 +295,12 @@ export class Values {
     return p && { file, node: p };
   }
 
+  /** `Router` of `express`, when the app's own file `./web.js` has `export { Router } from "express"`. */
+  private through(file: Parsed, from: Imported): Imported {
+    const target = this.modules.locate(file.path, from.from);
+    if (target?.text === undefined || !IS_CODE.test(target.path)) return from;
+    return this.modules.passedOn(parse(target), from.name ?? "default")?.of ?? from;
+  }
   /** The package something comes from: `Router` of `express`. No name means the package as a whole. */
   protected origin(raw: ts.Expression, file: Parsed): Imported | undefined {
     const n = plain(raw);
@@ -237,7 +311,7 @@ export class Values {
     return this.once(n, () => {
       if (ts.isIdentifier(n)) {
         const d = this.lookup(n.text, n);
-        if (d?.imported) return d.imported;
+        if (d?.imported) return this.through(file, d.imported);
         if (!d?.node || !ts.isVariableDeclaration(d.node) || !d.node.initializer) return undefined;
         const whole = this.origin(d.node.initializer, file);
         if (ts.isIdentifier(d.node.name)) return whole;
@@ -246,9 +320,9 @@ export class Values {
         return from ? memberOf(whole, from) : undefined;
       }
       if (ts.isPropertyAccessExpression(n)) return memberOf(this.origin(n.expression, file), n.name.text);
-      if (ts.isCallExpression(n) && n.expression.getText(file.sf) === "require") {
+      if (ts.isCallExpression(n) && /^(require|import)$/.test(n.expression.getText(file.sf))) {
         const [spec] = n.arguments;
-        return spec && ts.isStringLiteralLike(spec) ? { from: spec.text } : undefined;
+        return spec && ts.isStringLiteralLike(spec) ? this.through(file, { from: spec.text }) : undefined;
       }
       return undefined;
     });
@@ -258,27 +332,23 @@ export class Values {
   protected isOwn(raw: ts.Expression, file: Parsed): boolean {
     let n = plain(raw);
     while (ts.isPropertyAccessExpression(n) || ts.isCallExpression(n)) {
-      if (ts.isCallExpression(n) && n.expression.getText(file.sf) === "require") {
+      if (ts.isCallExpression(n) && /^(require|import)$/.test(n.expression.getText(file.sf))) {
         const [spec] = n.arguments;
-        return !spec || !ts.isStringLiteralLike(spec) || this.isOwnModule(file, spec.text);
+        return !spec || !ts.isStringLiteralLike(spec) || this.isOwnModule(file, { from: spec.text });
       }
       n = plain(n.expression);
     }
     if (!ts.isIdentifier(n)) return true;
     const d = this.lookup(n.text, n);
-    if (d?.imported) return this.isOwnModule(file, d.imported.from);
+    if (d?.imported) return this.isOwnModule(file, d.imported);
     if (!d?.node) return false;
     // const server = http.createServer(app)
     const from = ts.isVariableDeclaration(d.node) ? d.node.initializer : undefined;
     return from ? (this.once(n, () => this.isOwn(from, file)) ?? true) : true;
   }
 
-  protected isOwnModule(file: Parsed, from: string): boolean {
-    return (
-      /^(\.|@\/|~|#)/.test(from) ||
-      this.modules.shortcut(file.path, from).length > 0 ||
-      this.modules.locate(file.path, from) !== undefined
-    );
+  private isOwnModule(file: Parsed, from: Imported): boolean {
+    return this.modules.isOwn(file.path, this.through(file, from).from);
   }
 
   /** Text that is the same every time the program runs. */
@@ -317,22 +387,29 @@ export function givenAs(p: ts.ParameterDeclaration, key: string) {
   return p.name.elements.find((e) => (e.propertyName ?? e.name).getText() === key);
 }
 
-type Loop = { over: ts.Expression; variable: ts.Node; body: ts.Node };
-/** The nearest loop around a call: what it goes over, its variable, and what it does. */
-function loopAround(call: ts.Node): Loop | undefined {
-  for (let n = call.parent; n; n = n.parent) {
-    if (ts.isForOfStatement(n)) {
-      const list = ts.isVariableDeclarationList(n.initializer) ? n.initializer.declarations : [];
-      return list[0] && { over: n.expression, variable: list[0], body: n.statement };
-    }
-    if (!ts.isFunctionLike(n)) continue;
-    const { parent } = n;
-    if (!ts.isCallExpression(parent) || parent.arguments[0] !== (n as ts.Node)) return undefined;
-    const e = parent.expression;
-    if (!ts.isPropertyAccessExpression(e) || !/^(forEach|map)$/.test(e.name.text)) return undefined;
-    return n.parameters[0] && { over: e.expression, variable: n.parameters[0], body: n };
+type Loop = {
+  over: ts.Expression;
+  variable: ts.VariableDeclaration | ts.ParameterDeclaration;
+  body: ts.Node;
+};
+/** `for (const x of list)`, or the function in `list.forEach((x) => ...)`. */
+export function loopOf(n: ts.Node): Loop | undefined {
+  if (ts.isForOfStatement(n)) {
+    const list = ts.isVariableDeclarationList(n.initializer) ? n.initializer.declarations : [];
+    return list[0] && { over: n.expression, variable: list[0], body: n.statement };
   }
-  return undefined;
+  if (!isFunction(n) || !ts.isCallExpression(n.parent)) return undefined;
+  const e = n.parent.expression;
+  if (n.parent.arguments[0] !== n || !ts.isPropertyAccessExpression(e)) return undefined;
+  const [variable] = n.parameters;
+  return variable && /^(forEach|map)$/.test(e.name.text)
+    ? { over: e.expression, variable, body: n }
+    : undefined;
+}
+/** The nearest loop around a call, inside the same function. */
+function loopAround(call: ts.Node): Loop | undefined {
+  const n = ts.findAncestor(call.parent, (a) => ts.isForOfStatement(a) || ts.isFunctionLike(a));
+  return n && loopOf(n);
 }
 
 /** What `name = ...` gives it, for a name that is declared first and filled in later. */

@@ -8,6 +8,8 @@
  *   - what a route's schema asks for is known to be needed
  *   - what cannot be followed is reported, and no address is ever made up for it
  */
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type EvidenceFile, readSource } from "../src/analyse.js";
@@ -124,6 +126,11 @@ describe("a route", () => {
     ["written elsewhere", `const r = { method: "GET", url: "/a", handler: h }; app.route(r);`],
     ["its parts by name", `const method = "GET", url = "/a"; app.route({ method, url, handler: h });`],
     ["more in it", `app.route({ ...common, method: "GET", url: "/a" });`],
+    [
+      "put together",
+      `const all = { method: "GET", url: "/b" }; app.route({ ...all, url: "/a", handler: h });`,
+    ],
+    ["the last one wins", `const all = { url: "/a" }; app.route({ method: "GET", url: "/b", ...all });`],
   ])("as an object: %s", (_name, code) => {
     expect(read(APP + code)).toEqual(only("GET /a"));
   });
@@ -156,6 +163,10 @@ describe("a route", () => {
     ["a method in an object that is worked out", `app.route({ method: m(), url: "/a", handler: h });`],
     ["an address that may be in the rest of it", `app.route({ ...rest, method: "GET" });`],
     ["one for a version of the app", `app.get("/a", { constraints: { version: "2.0.0" } }, h);`],
+    [
+      "such a one, put together",
+      `app.get("/a", { ...v2 }, h); const v2 = { constraints: { version: "2.0.0" } };`,
+    ],
   ])("%s: reported, and no address is made up", (_name, code) => {
     expect(read(APP + code)).toEqual({ routes: [], notes: ["app.js:3"] });
   });
@@ -473,6 +484,67 @@ app.get("/a", { onRequest: [app.signedIn] }, h);`;
   ])("such a check that we cannot find is named: %s", (_name, code) => {
     expect(codeOf(APP + code, "/a").notShown).toEqual(["app.signedIn"]);
   });
+  it.each([
+    ["in the handler", `app.get("/a", async (r) => app.assertOwner(r));`, "app.assertOwner"],
+    ["as `this`", `app.get("/a", async function (req) { this.assertOwner(req); });`, "this.assertOwner"],
+    ["on the request", `app.get("/a", async (request) => request.assertOwner());`, "request.assertOwner"],
+    [
+      "by its type",
+      `app.get("/a", async (r: FastifyRequest<{ Params: P }>) => r.assertOwner());`,
+      "r.assertOwner",
+    ],
+    [
+      "in options put together",
+      `app.get("/a", { ...safe }, h); const safe = { preHandler: app.owner };`,
+      "app.owner",
+    ],
+    ["deeper", `app.get("/a", async () => app.guards.owner());`, "app.guards"],
+    [
+      "that only looks like a package's name",
+      `import x from "fastify-healthcheck"; app.register(x); app.get("/a", async () => app.check());`,
+      "app.check",
+    ],
+  ])("so is one that is used: %s", (_name, code, is) => {
+    expect(codeOf({ "app.ts": APP + code }, "/a").notShown).toEqual([is]);
+  });
+  it.each([
+    ["request.server", "async (request) => request.server.assertOwner(1)", "request.server.assertOwner"],
+    ["a name for it", "async (req) => { const app = req.server; app.assertOwner(1); }", "app.assertOwner"],
+    [
+      "a part of the request",
+      "async (req) => { const { server } = req; server.assertOwner(1); }",
+      "server.assertOwner",
+    ],
+    ["a part of what is given", "async ({ server: s }) => s.assertOwner(1)", "s.assertOwner"],
+    [
+      "a part of the app",
+      "async (req) => { const { assertOwner: own } = req.server; own(1); }",
+      "app.assertOwner",
+    ],
+  ])("also from a file that has no app of its own: %s", (_name, handler, is) => {
+    const files = (more: string) => ({
+      "app.js": `${APP}import { h } from "./h.js"; app.get("/a", h);${more}`,
+      "h.js": `export const h = ${handler};`,
+    });
+    expect(codeOf(files(""), "/a").notShown).toEqual([is]);
+    const known = codeOf(files(`\napp.decorate("assertOwner", () => "OWNER");`), "/a");
+    expect(known).toMatchObject({ notShown: [], sent: expect.stringContaining("OWNER") });
+  });
+  it.each([
+    ["Fastify's own", "app.log.info(1); app.jwt.sign(1); request.jwtVerify(); request.query.trim();"],
+    ["what a package adds, by its name", "app.bcrypt.hash(1);"],
+    ["what a package adds, by the name it is told", "app.github.getToken(1);"],
+    ["what the app itself adds", "request.customer.check(); request.customer();"],
+    [
+      "a part of something else",
+      "class A { b(request) { this.c(); } } new Map().server.go(); io.server.go();",
+    ],
+  ])("what is known is not named: %s", (_name, body) => {
+    const code = `${APP}import b from "fastify-bcrypt"; import o from "@fastify/oauth2";
+app.register(b); app.register(o, { name: "github" }); app.decorateRequest("customer", null);
+app.get("/a", async (request) => { ${body} });`;
+    expect(codeOf(code, "/a").notShown).toEqual([]);
+  });
   it("the other routes of an inline plugin are left out", () => {
     const code = `${APP}app.register(async (f) => {\n  f.get("/a", () => "ONE");\n  f.get("/b", () => "TWO");\n}, { prefix: "/v1" });`;
     const { sent } = codeOf(code, "/v1/a");
@@ -482,10 +554,167 @@ app.get("/a", { onRequest: [app.signedIn] }, h);`;
   });
 });
 
+describe("a plugin that may be a check", () => {
+  const FP = `import fp from "fastify-plugin";\n`;
+  it.each([
+    ["one that is not there", `import p from "./gone.js"; app.register(p);`, "p", "was not found"],
+    ["from a list we cannot read", "for (const p of load()) app.register(p);", "p", "may hold a check"],
+    ["made in a way we cannot follow", "app.register(make(1)); const make = pick();", "make(1)", "may hold"],
+    ["a folder", `import l from "@fastify/autoload"; app.register(l, { dir: where() });`, "l", "may hold"],
+    ["a loader of routes", `import r from "fastify-file-routes"; app.register(r, {});`, "r", "may hold"],
+  ])("every route behind it says so, and it is reported: %s", (_name, code, name, why) => {
+    const files = filesOf(`${APP}${code}\napp.register(async (f) => { f.get("/a", h); });`);
+    const [route] = fastifyApp(files).routes;
+    const got = routeCode({ method: "GET", path: "/a", evidence: route } as unknown as Candidate, files);
+    expect(got.ok && got.notShown).toMatchObject([{ name, why: expect.stringContaining(why) }]);
+    expect(fastifyApp(files).notes).toHaveLength(1);
+  });
+  it("a file in a folder that we cannot follow", () => {
+    const files = {
+      "app.js": `${APP}import l from "@fastify/autoload"; app.register(l, { dir: import.meta.dirname + "/p" });\napp.get("/a", h);`,
+      "p/auth.js": "module.exports = pick(1);",
+      "p/jwt.js": `${FP}import j from "@fastify/jwt"; export default fp(j);`,
+      "p/cors.js": `${FP}import c from "@fastify/cors"; export default fp(c);`,
+    };
+    expect(codeOf(files, "/a").notShown).toEqual(["auth.js", "jwt.js"]);
+    expect(read(files).notes).toEqual(["p/auth.js:1"]);
+  });
+  it("but not a route it can never reach", () => {
+    const code = `${APP}app.register(async (f) => { f.register(gone); f.get("/b", h); });\napp.get("/a", h);`;
+    expect(codeOf(code, "/a").notShown).toEqual([]);
+    expect(codeOf(code, "/b").notShown).toEqual(["gone"]);
+  });
+  it.each([
+    ["Fastify's own, by its name", `import p from "@fastify/bearer-auth";`, true],
+    ["anybody else's", `import p from "@acme/gate";`, true],
+    ["passed on by a file of the app", `import p from "./p.js";`, true],
+    ["made by it first", `import { make } from "@acme/gate"; const p = make(1);`, true],
+    ["loaded while the program runs", `const p = await import("@acme/gate");`, true],
+    ["one that is known to do something else", `import p from "@fastify/cors";`, false],
+  ])("a package is shown with what it is given: %s", (_name, load, isShown) => {
+    const files = {
+      "app.js": `${APP}${load}\napp.register(p, { keys });\napp.get("/a", h);\nconst keys = ["KEYS"];`,
+      "p.js": `export { gate as default } from "@acme/gate";`,
+    };
+    const { sent, notShown } = codeOf(files, "/a");
+    expect(sent.includes("app.register(p")).toBe(isShown);
+    expect(sent.includes("KEYS")).toBe(isShown);
+    expect(notShown).toEqual([]);
+    expect(read(files).notes).toEqual([]);
+  });
+  it("another package of the same app is named", () => {
+    const files = {
+      "app.js": `${APP}import p from "@acme/gate"; app.register(p);\napp.get("/a", h);`,
+      "gate/package.json": `{ "name": "@acme/gate" }`,
+    };
+    expect(codeOf(files, "/a").notShown).toEqual(["p"]);
+  });
+});
+
+describe("what is handed in", () => {
+  const CHECKS = `export const checkOwner = () => "OWNER";\nexport const other = () => "OTHER";`;
+  const app = (use: string) => `${APP}import * as x from "./x.js";
+import { checkOwner, other } from "./checks.js";\n${use}`;
+  it.each([
+    [
+      "to a plugin",
+      "app.register(x.go, { checkOwner, other });",
+      `export async function go(f, opts) { f.get("/a", (r) => opts.checkOwner(r)); }`,
+    ],
+    [
+      "to a plugin, by name",
+      "app.register(x.go, { owns: checkOwner, other });",
+      `export async function go(f, { owns }) { f.get("/a", (r) => owns(r)); }`,
+    ],
+    [
+      "to what makes a plugin",
+      "app.register(x.go({ checkOwner, other }));",
+      `export const go = ({ checkOwner: c }) => async (f) => { f.get("/a", (r) => c(r)); };`,
+    ],
+    [
+      "to a function that is given the app",
+      "x.go(app, checkOwner, other);",
+      `export function go(f, check) { f.get("/a", (r) => check(r)); }`,
+    ],
+    [
+      "together with the app",
+      "x.go({ app, check: checkOwner, other });",
+      `export function go({ app, check }) { app.get("/a", (r) => check(r)); }`,
+    ],
+    [
+      "to a class",
+      "new x.Go(app, checkOwner, other);",
+      `export class Go { constructor(f, check) { this.check = check; f.get("/a", this.list); }
+  list = (r) => this.check(r); }`,
+    ],
+    [
+      "to a plugin that keeps a check",
+      `app.register(x.go, { checkOwner, other }); app.get("/a", { onRequest: app.owner }, h);`,
+      `import fp from "fastify-plugin";
+export const go = fp(async (f, opts) => { f.decorate("owner", opts.checkOwner); });`,
+    ],
+    [
+      "from one to the next",
+      "app.register(x.go, { checkOwner, other });",
+      `export async function go(f, opts) { f.register(async (g, { c }) => { g.get("/a", (r) => c(r)); }, { c: opts.checkOwner }); }`,
+    ],
+  ])("%s comes along, and nothing else does", (_name, use, code) => {
+    const { sent, notShown } = codeOf({ "app.js": app(use), "x.js": code, "checks.js": CHECKS }, "/a");
+    expect(sent).toContain(use.split(";")[0]); // also where it is handed in
+    expect(sent).toContain(`"OWNER"`);
+    expect(sent).not.toContain(`"OTHER"`);
+    expect(notShown).toEqual([]);
+  });
+  it("to the function that makes the app", () => {
+    const files = {
+      "app.js": `import Fastify from "fastify";\nexport function build({ checkOwner }) { const app = Fastify(); app.get("/a", (r) => checkOwner(r)); return app; }`,
+      "main.js": `import { build } from "./app.js"; import { checkOwner } from "./checks.js";\nconst app = build({ checkOwner }); app.listen();`,
+      "checks.js": CHECKS,
+    };
+    expect(codeOf(files, "/a").sent).toContain(`"OWNER"`);
+  });
+  it("the app itself does not bring everything else that is done with it", () => {
+    const files = {
+      "app.js": `import Fastify from "fastify"; import { go } from "./x.js";
+function build() { const app = Fastify(); app.get("/b", () => "OTHER"); return app; }\ngo(build());`,
+      "x.js": `export function go(f) { f.get("/a", async () => f.log.info("A")); }`,
+    };
+    const { sent } = codeOf(files, "/a");
+    expect(sent).toContain("go(build())");
+    expect(sent).not.toContain("OTHER");
+  });
+  it("a helper near the route goes first when not everything fits", () => {
+    const long = `() => [${"1, ".repeat(MAX_CODE / 4)}]`;
+    const files = {
+      "app.js": `${APP}import { go } from "./x.js";\nconst db = ${long};\ngo(app, db);`,
+      "x.js": `export function go(f, db) { f.get("/a", (r) => db(near(r))); }\nfunction near() { return next(); }\nconst next = ${long};`,
+    };
+    const { sent, notShown } = codeOf(files, "/a");
+    expect(sent).toContain("const next = () => [1,");
+    expect(notShown).toEqual(["db"]);
+  });
+  it("by a loop", () => {
+    const files = (use: string) => ({
+      "app.js": app(`${use}\napp.get("/a", h);\nconst all = [checkOwner];`),
+      "x.js": "",
+      "checks.js": CHECKS,
+    });
+    for (const use of [
+      `for (const c of all) app.addHook("onRequest", c);`,
+      `all.forEach((c) => app.addHook("onRequest", c));`,
+    ]) {
+      const { sent } = codeOf(files(use), "/a");
+      expect(sent).toContain(`"OWNER"`);
+      expect(sent).toContain(use.split("app.")[0]);
+    }
+  });
+});
+
 describe("the inputs in a schema", () => {
   const inputs = (schema: string, handler = "async (request) => save(request.body)") => {
     const { inputs, unclear } = codeOf(
-      `${APP}app.post("/a", { schema: ${schema} }, ${handler});`,
+      `${APP}const text = z.string().nullish(), rest = {}, more = { why: {} };
+app.post("/a", { schema: ${schema} }, ${handler});`,
       "/a",
       "POST",
     ).inputs;
@@ -503,13 +732,33 @@ describe("the inputs in a schema", () => {
       "a query",
       `{ body: { properties: {} }, querystring: { required: ["orderId"], properties: { orderId: {}, why: {} } } }`,
     ],
+    [
+      "Zod, with more after it",
+      `{ body: z.object({ orderId: z.number(), why: z.string().default("") }).strict() }`,
+    ],
+    ["Zod, by name", `{ body: z.object({ orderId: z.number(), why: text.max(9) }) }`],
+    ["put together", `{ ...rest, body: { required: ["orderId"], properties: { orderId: {}, ...more } } }`],
+    [
+      "the short way",
+      `{ body: { why: { type: "string" } }, query: { required: ["orderId"], properties: {} } }`,
+    ],
   ])("%s", (_name, schema) => {
     expect(inputs(schema)).toEqual(both);
+  });
+  it("what is inside an input says nothing about the input itself", () => {
+    const body = `z.object({ orderId: z.object({ id: z.string().optional() }), why: Type.Optional(z.object({ a: z.number() })) })`;
+    expect(inputs(`{ body: ${body} }`)).toEqual(both);
   });
   it.each([
     ["a schema kept elsewhere", `{ body: { $ref: "order#" } }`],
     ["one that is worked out", "make()"],
     ["one put together", `{ body: { properties: { a: {} }, allOf: [{ required: ["b"] }] } }`],
+    ["with parts we cannot see", `{ body: { properties: { a: {}, ...more() } } }`],
+    ["with more of it that we cannot see", `{ ...more(), body: { properties: { a: {} } } }`],
+    ["what is required is worked out", `{ body: { properties: { a: {} }, required: names() } }`],
+    ["a part of what is required is", `{ body: { properties: { a: {} }, required: ["a", ...names()] } }`],
+    ["nothing about the parts", `{ body: { type: "object" } }`],
+    ["changed after it was made", `{ body: z.object({ a: z.number() }).partial() }`],
   ])("%s is unclear, and said", (_name, schema) => {
     expect(inputs(schema, "async () => 1").unclear).toBe(true);
   });
@@ -518,6 +767,19 @@ describe("the inputs in a schema", () => {
     const schema = `{ body: { properties: { why: {} } } }`;
     expect(inputs(schema, code)).toEqual({ inputs: { why: "needed" }, unclear: false });
   });
+  it("a schema that comes from other options counts", () => {
+    const code = `${APP}const all = { schema: { query: { required: ["q"], properties: { q: {} } } } };
+app.get("/a", { ...all, preHandler: [] }, h);`;
+    expect(codeOf(code, "/a").inputs.inputs).toMatchObject([{ name: "q", need: "needed", line: 3 }]);
+    const unseen = codeOf(`${APP}app.get("/a", { schema: made.up }, h);`, "/a").inputs;
+    expect(unseen).toMatchObject({ inputs: [], unclear: { line: 3 } });
+  });
+  it("a name that is required without more about it is an input too", () => {
+    expect(inputs(`{ body: { required: ["a", "b"], properties: { a: {} } } }`).inputs).toEqual({
+      a: "needed",
+      b: "needed",
+    });
+  });
   it("without a schema for the body, data that is handed on whole is still unclear", () => {
     expect(inputs(`{ querystring: { properties: {} } }`).unclear).toBe(true);
   });
@@ -525,7 +787,7 @@ describe("the inputs in a schema", () => {
 
 describe("the sample Fastify shop", () => {
   const SAMPLE = join(import.meta.dirname, "../../../fixtures/samples/fastify-shop");
-  it("all seven operations, each with its check, and the folder is reported", async () => {
+  it("all seven operations, each with its check, and the address that is a pattern is reported", async () => {
     const got = await readSource(SAMPLE, "x");
     expect(got.workList.candidates.map((c) => `${c.method} ${c.path}`)).toEqual([
       "GET /api/customers/{customerId}/orders",
@@ -537,7 +799,7 @@ describe("the sample Fastify shop", () => {
       "POST /api/orders/cancel",
     ]);
     expect(got.secrets).toEqual([]);
-    expect(got.notes).toMatchObject([{ file: "src/app.ts", line: 21 }]);
+    expect(got.notes).toMatchObject([{ file: "src/app.ts", line: 19 }]);
     for (const c of got.workList.candidates) {
       const out = routeCode(c, got.files);
       const text = out.ok ? out.files.map((f) => f.text).join("\n") : "";
@@ -568,7 +830,37 @@ describe("what is said about Fastify itself", () => {
   });
 });
 
+describe("in one repository with Express", () => {
+  it("each route is read by its own rules, and nothing that was read is reported", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gatehouse-two-"));
+    const files = {
+      "web.js": `import express from "express"; const web = express(); more(web);\nfunction more(app) {\n  app.get("/web", (req) => req.flash());\n}`,
+      "api.js": `import Fastify from "fastify"; const api = Fastify();\napi.get("/api", async (request) => request.owns());`,
+    };
+    for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
+    const got = await readSource(dir, "x");
+    await rm(dir, { recursive: true });
+    expect(got.notes).toEqual([]);
+    const missing = got.workList.candidates.map((c) => {
+      const code = routeCode(c, got.files);
+      return [c.path, code.ok && code.notShown.map((n) => n.name)];
+    });
+    expect(missing).toEqual([
+      ["/api", ["request.owns"]],
+      ["/web", []],
+    ]);
+  });
+});
+
 describe("whether a route's code is the same as before", () => {
+  it.each(["samples/express-shop", "samples/fastify-shop", "helpdesk"])(
+    "can be said of all of %s",
+    async (name) => {
+      const got = await readSource(join(import.meta.dirname, "../../../fixtures", name), "x");
+      expect(got.workList.candidates.length).toBeGreaterThan(3);
+      for (const c of got.workList.candidates) expect(codeHash(c, got.files), c.path).not.toBeNull();
+    },
+  );
   const ROUTE = `app.get("/a", (request) => find(request.query.q));\n`;
   const HELPER = `function find(q) { return rows.filter((r) => r.q === q); }\nconst rows = [];\n`;
   const hash = (code: string, more: Record<string, string> = {}) => {

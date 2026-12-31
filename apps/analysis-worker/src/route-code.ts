@@ -17,8 +17,9 @@ import { createHash } from "node:crypto";
 import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
 import { expressApp, routeCall } from "./express.js";
-import { type Decorator, type FastifyRoute, fastifyApp } from "./fastify.js";
+import { type Decorator, type FastifyApp, type FastifyRoute, fastifyApp } from "./fastify.js";
 import {
+  boundNames,
   declared,
   type Found,
   type Imported,
@@ -29,7 +30,7 @@ import {
   unwrap,
 } from "./modules.js";
 import { pathsIn } from "./reader.js";
-import type { AppRoute, Step } from "./values.js";
+import { type AppRoute, givenByName, type Handed, loopOf, partOf, type Step } from "./values.js";
 import type { Candidate } from "./work-list.js";
 
 /**
@@ -113,12 +114,18 @@ class Picker {
   readonly notShown: NotShown[] = [];
   /** Checks and helpers kept on the app itself. One comes along when something asks for its name. */
   kept: readonly Decorator[] = [];
+  /** Where a function that sets up a part of the app gets its parameters from. */
+  handed: readonly Handed[] = [];
+  /** What a piece of code uses of the app and nothing adds to it. */
+  unknownIn: FastifyApp["unknownIn"] = () => [];
   private readonly modules: Modules;
   private readonly ownPackages = new Set<string>();
   private readonly taken = new Set<ts.Node>();
   private readonly containers: Container[] = [];
   private readonly members = new Set<string>();
   private queue: { file: Parsed; use: Use }[] = [];
+  /** What callers hand in: further away than any helper, so it waits until those are done. */
+  private readonly later: { name: string; step: Step; value: ts.Node }[] = [];
   private size = 0;
 
   constructor(
@@ -149,20 +156,24 @@ class Picker {
     const uses = usesIn(n);
     for (const m of uses.members) this.members.add(m);
     for (const use of uses.names) this.queue.push({ file, use });
+    for (const m of this.unknownIn(file, n)) this.miss(m.name, m.why, m.file, m.at);
   }
   /** The class or object around the route. `self` is the member the route is in. */
   within(file: Parsed, members: readonly ts.Node[], self: ts.Node) {
     this.containers.push({ file, members: members.filter((m) => m !== self) });
+  }
+  private isTaken(file: Parsed, at: number) {
+    return this.ranges.get(file)?.some(([from, to]) => from <= at && at < to) ?? false;
   }
   get tooBig() {
     return this.size > this.most;
   }
 
   /** A check that runs before the route. It is named when it does not fit. */
-  takeCheck(step: Step) {
+  takeCheck(step: Step, name = nameFor(step)) {
+    if (this.taken.has(step.call)) return;
     const at = step.call.getStart(step.file.sf);
     if (this.size + step.call.end - at > this.most) {
-      const name = step.args[0]?.getText(step.file.sf).slice(0, 60) ?? "a check";
       return this.miss(name, "it did not fit", step.file, step.call);
     }
     this.takeStep(step);
@@ -200,7 +211,9 @@ class Picker {
   private around(file: Parsed, call: ts.Node) {
     for (let n: ts.Node = call; !ts.isSourceFile(n); n = n.parent) {
       const { parent } = n;
-      if (ts.isClassLike(parent)) this.within(file, parent.members, n);
+      // new Routes(app, guard): what its constructor keeps is found by name too, as `this.guard`
+      const kept = ts.isConstructorDeclaration(n) ? (n.body?.statements.filter(setsMember) ?? []) : [];
+      if (ts.isClassLike(parent)) this.within(file, [...parent.members, ...kept], n);
       else if (ts.isObjectLiteralExpression(parent)) this.within(file, parent.properties, n);
     }
   }
@@ -221,13 +234,19 @@ class Picker {
       for (const d of this.kept) {
         if (this.members.has(d.name) && !this.taken.has(d.step.call)) this.takeCheck(d.step);
       }
-      if (this.queue.length === 0) return;
+      if (this.queue.length > 0) continue;
+      const next = this.later.shift();
+      if (!next) return;
+      this.takeCheck(next.step, next.name);
+      this.follow(next.step.file, next.value);
     }
   }
 
   miss(name: string, why: string, file: Parsed, at: ts.Node) {
-    if (this.notShown.some((n) => n.name === name && n.why === why)) return;
-    this.notShown.push({ name, why, file: file.path, line: lineOf(file.sf, at.getStart(file.sf)) });
+    const line = lineOf(file.sf, at.getStart(file.sf));
+    const isSaid = (n: NotShown) => n.why === why || (n.file === file.path && n.line === line);
+    if (this.notShown.some((n) => n.name === name && isSaid(n))) return;
+    this.notShown.push({ name, why, file: file.path, line });
   }
 
   /** Takes a helper if it still fits. Whoever asked for it is where a miss is reported. */
@@ -250,6 +269,7 @@ class Picker {
   /** Finds what a name stands for: near the use, at the top of the file, or in another file. */
   private resolve(file: Parsed, use: Use) {
     for (let n: ts.Node | undefined = use.at.parent; n; n = n.parent) {
+      this.fromOutside(file, use, n);
       if (!ts.isBlock(n) && !ts.isSourceFile(n) && !ts.isModuleBlock(n)) continue;
       for (const st of n.statements) {
         const imported = importedAs(st, use.name);
@@ -269,11 +289,32 @@ class Picker {
     }
   }
 
+  /** A name that a loop or a caller fills in: `for (const check of checks)`, `setup(app, check)`. */
+  private fromOutside(file: Parsed, use: Use, n: ts.Node) {
+    const loop = loopOf(n);
+    if (loop && boundNames(loop.variable.name).includes(use.name) && !this.taken.has(loop.variable)) {
+      this.taken.add(loop.variable);
+      const at = ts.isForOfStatement(n) ? n : loop.over;
+      const start = at.getStart(file.sf);
+      if (!this.isTaken(file, start)) this.take(file, start, bodyOf(loop.body).getStart(file.sf));
+      this.follow(file, loop.over);
+    }
+    const p = ts.isFunctionLike(n) && n.parameters.find((x) => boundNames(x.name).includes(use.name));
+    if (!p || !ts.isParameter(p)) return;
+    const given = givenByName(p, use.name) ?? p;
+    for (const { step, value } of this.handed.flatMap((h) => h.get(given) ?? [])) {
+      const part = partOf(value, use.member);
+      if (this.taken.has(part)) continue;
+      this.taken.add(part);
+      this.later.push({ name: use.name, step, value: part });
+    }
+  }
+
   private fromModule(file: Parsed, use: Use, { from, name }: Imported) {
     const target = this.modules.locate(file.path, from);
     const isLocal = target !== undefined || /^[.]/.test(from);
     // `@/lib/auth`, `~/auth`, `#auth`: the app's own code behind a nickname no tsconfig explains.
-    if (!isLocal && (/^(@\/|~|#)/.test(from) || this.modules.shortcut(file.path, from).length > 0)) {
+    if (!isLocal && this.modules.isOwn(file.path, from)) {
       return this.miss(use.name, `"${from}" is a path alias that could not be followed`, file, use.at);
     }
     if (!isLocal) {
@@ -298,11 +339,26 @@ class Picker {
     if (found.length === 0) found = this.modules.exported(module, name ?? "default");
     if (found.length === 0 && wanted) found = this.modules.exported(module, wanted);
     if (found.length === 0) {
-      return this.miss(use.name, `it was not found in ${target.path}`, file, use.at);
+      // Its own line says which package it comes from, as an import does.
+      const passedOn = this.modules.passedOn(module, name ?? "default");
+      if (!passedOn) return this.miss(use.name, `it was not found in ${target.path}`, file, use.at);
+      found = [passedOn];
     }
     for (const f of found) this.helper(f.file, f.node, use.name, use.at, file);
   }
 }
+
+/** What to call a check that has no name of its own. */
+function nameFor({ call, args, file }: Step): string {
+  const first = args[0] ?? ("arguments" in call ? call.arguments?.[0] : undefined);
+  return first?.getText(file.sf).slice(0, 60) ?? "a check";
+}
+/** `this.guard = guard;` */
+const setsMember = (st: ts.Statement) =>
+  ts.isExpressionStatement(st) &&
+  ts.isBinaryExpression(st.expression) &&
+  /^this\.\w+$/.test(st.expression.left.getText());
+const bodyOf = (n: ts.Node) => (ts.isFunctionLike(n) && "body" in n && n.body ? (n.body as ts.Node) : n);
 
 /** `const guards = { check() {} }`, or the object itself. */
 function objectOf(n: ts.Node): ts.ObjectLiteralExpression | undefined {
@@ -429,9 +485,6 @@ function pickRoute(picker: Picker, file: Parsed, route: ts.Statement, candidate:
 /** The route, and every check on the way to it from the app. */
 function pickFromApp(picker: Picker, route: AppRoute | FastifyRoute) {
   for (const step of route.route) picker.takeStep(step);
-  for (const m of "missing" in route ? route.missing : []) {
-    picker.miss(m.name, "we could not find where it is added to the app", m.file, m.at);
-  }
   for (const step of route.before) picker.takeCheck(step);
 }
 
@@ -539,7 +592,11 @@ function pick(
 
   const picker = new Picker(files, most);
   const route = appRoute(candidate, files);
-  picker.kept = fastifyApp(files).decorators;
+  const missing = route && "missing" in route ? route.missing : undefined;
+  const fastify = fastifyApp(files);
+  picker.kept = fastify.decorators;
+  picker.handed = [expressApp(files).handed, fastify.handed];
+  if (missing) picker.unknownIn = fastify.unknownIn;
   if (route) pickFromApp(picker, route);
   else if (candidate.evidence) {
     const p = parse(file);
@@ -553,6 +610,8 @@ function pick(
   if (picker.tooBig)
     return { ok: false, reason: "the code of this operation is too long to send in one question" };
   picker.finish();
+  // Last, because what was found on the way says more about why.
+  for (const m of missing ?? []) picker.miss(m.name, m.why, m.file, m.at);
   return { ok: true, picker };
 }
 

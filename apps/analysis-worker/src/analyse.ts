@@ -25,7 +25,7 @@ import { type ScanOutcome, type Secret, scanText } from "./redact.js";
 import { draftAndValidate } from "./review.js";
 import { codeHash, routeCode } from "./route-code.js";
 import { neededInputs } from "./validator.js";
-import type { RouteNote } from "./values.js";
+import type { AppRoute, RouteNote } from "./values.js";
 import { buildWorkList } from "./work-list.js";
 
 /** Files worth reading at all. Everything else is listed but not opened. */
@@ -151,6 +151,16 @@ export async function readSource(
     routes.push({ method, path, rawPath, file, line });
   }
 
+  // Each goes by its own rules, so what one of them could not follow the other may have read.
+  const notIn =
+    (others: AppRoute[]) =>
+    (n: RouteNote): boolean =>
+      !others.some((r) => r.file === n.file && r.line === n.line);
+  const notes = [
+    ...express.notes.filter(notIn(fastify.routes)),
+    ...fastify.notes.filter(notIn(express.routes)),
+  ];
+
   if (openapi.length === 0 && !openapiProblem) openapiProblem = "no OpenAPI description found";
 
   return {
@@ -160,7 +170,7 @@ export async function readSource(
     openapi,
     openapiProblem,
     workList: buildWorkList(openapi, routes),
-    notes: [...express.notes, ...fastify.notes, ...unreadFrameworks(files)],
+    notes: [...notes, ...unreadFrameworks(files)],
     excluded,
     secretsFound: secrets.length,
     secrets,

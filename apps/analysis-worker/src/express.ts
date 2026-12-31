@@ -24,7 +24,7 @@ import {
   type AppRoute,
   calledMember,
   functionAround,
-  givenAs,
+  type Handed,
   IS_CODE,
   isFunction,
   isGiven,
@@ -37,7 +37,7 @@ import {
   VERBS,
 } from "./values.js";
 
-export type ExpressApp = { routes: AppRoute[]; notes: RouteNote[] };
+export type ExpressApp = { routes: AppRoute[]; notes: RouteNote[]; handed: Handed };
 
 const CHAINS = new Set([...VERBS, "all", "use", "param"]);
 const USES_EXPRESS = /["']express(-promise-router)?["']/;
@@ -135,7 +135,7 @@ class Reader extends Values {
         );
       }
     }
-    return { routes: found, notes: this.notes };
+    return { routes: found, notes: this.notes, handed: this.handed };
   }
 
   private makesRouter(n: ts.Node, file: Parsed): boolean {
@@ -192,6 +192,7 @@ class Reader extends Values {
         if (!r) continue;
         r.maker = fn.node;
         r.made.add(call);
+        this.hand(fn.node, { file: v.file, call, args: [] });
         return r;
       }
       return undefined;
@@ -203,30 +204,14 @@ class Reader extends Values {
   /** `register(app)`: inside, the parameter stands for this router, from this line on. */
   private handOver(file: Parsed, call: ts.CallExpression | ts.NewExpression) {
     if (!call.arguments?.length || (ts.isCallExpression(call) && this.receiver(file, call))) return;
-    const given = [...call.arguments].flatMap((arg, i) => {
-      if (!ts.isObjectLiteralExpression(arg)) return [{ arg: arg as ts.Expression, i, key: undefined }];
-      return arg.properties.flatMap((p) => {
-        const key = p.name?.getText(file.sf);
-        if (ts.isShorthandPropertyAssignment(p)) return [{ arg: p.name as ts.Expression, i, key }];
-        return ts.isPropertyAssignment(p) ? [{ arg: p.initializer, i, key }] : [];
-      });
-    });
-    given.forEach(({ arg, i, key }) => {
-      if (ts.isStringLiteralLike(arg) || isFunction(arg)) return;
-      const r = this.router(arg, file);
-      if (!r) return;
-      const fn = this.value(call.expression, file);
-      const run =
-        fn && ts.isClassLike(fn.node) ? fn.node.members.find(ts.isConstructorDeclaration) : fn?.node;
-      const whole = run && isFunction(run) ? run.parameters[i] : undefined;
-      const p = whole && key !== undefined ? givenAs(whole, key) : whole;
+    for (const { it: r, as: p } of this.handedOver(file, call, (raw) => this.router(raw, file))) {
       if (!p) {
         if (this.isOwn(call.expression, file)) {
           this.note(file, call, "We could not follow this call. If it adds routes, they are missing.");
         }
-        return;
+        continue;
       }
-      if (this.given.has(p) && r.events.some((e) => e.step.call === call && e.children.includes(p))) return;
+      if (this.given.has(p) && r.events.some((e) => e.step.call === call && e.children.includes(p))) continue;
       this.given.add(p);
       r.events.push({
         kind: "use",
@@ -237,7 +222,7 @@ class Reader extends Values {
         children: [p],
         isSame: true,
       });
-    });
+    }
   }
 
   /** The router a call is made on, if it is one. */
@@ -480,7 +465,7 @@ export function expressApp(files: readonly EvidenceFile[]): ExpressApp {
   let app = read.get(files);
   if (!app) {
     const isExpress = files.some((f) => IS_CODE.test(f.path) && f.text && USES_EXPRESS.test(f.text));
-    app = isExpress ? new Reader(files).read() : { routes: [], notes: [] };
+    app = isExpress ? new Reader(files).read() : { routes: [], notes: [], handed: new Map() };
     read.set(files, app);
   }
   return app;

@@ -1,5 +1,3 @@
-import { join } from "node:path";
-import autoload from "@fastify/autoload";
 import Fastify from "fastify";
 import { customerPlugin } from "./plugins/customer.js";
 import { customerRoutes } from "./routes/customers.js";
@@ -18,6 +16,6 @@ app.register(
   { prefix: "/api" },
 );
 
-app.register(autoload, { dir: join(import.meta.dirname, "partners") });
+app.get("/pictures/*", async (_request, reply) => reply.code(404).send());
 
 app.listen({ port: 3000 });

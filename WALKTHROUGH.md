@@ -54,9 +54,9 @@ Ordinary code builds the list from two places: the app's own API description and
 HelpDesk's description mentions only two of its four operations, and one of the missing two has a security
 problem.
 
-Express apps are read too, also when their routes are split over many files. A route that cannot be read for certain is
-never guessed: the Found in code page names the file and line. If no route is understood at all, the analysis stops
-**before** the AI, says which framework it saw, and suggests adding an `openapi.json` file.
+Express and Fastify apps are read too, also when their routes are split over many files. A route that cannot be read for
+certain is never guessed: the Found in code page names the file and line. If no route is understood at all, the analysis
+stops **before** the AI, says which framework it saw, and suggests adding an `openapi.json` file.
 
 ### Step 3: The AI fills in a form, one operation at a time
 
@@ -247,6 +247,11 @@ and the new text, new ones, unchanged ones, and what became of a live tool that 
 code" is only said when the code was read in full. If the analysis is unfinished or something could not be read, it says so.
 Publishing asks for a tick when customers lose a tool.
 
+The AI may word the same tool differently each time, and a tool with a new name or text counts as changed, so its customers
+would lose it. **Keep the live wording** puts the live name and texts back with one click. It is only there when nothing else
+is different: the address, the inputs, whether the customer is asked first, whether it is safe to repeat, and the code this
+tool uses. Who clicked it is recorded. It approves and publishes nothing.
+
 - **Risk** is Low (only reads), Medium (adds or changes) or High (deletes, ends or pays). A fixed rule decides from the
   address, not the AI.
 - **Answer first** means that a box cannot be ticked yet, because the code left a question for the developer.
@@ -287,7 +292,7 @@ A value that would leave the address, or turn it into the address of another ope
 contacted.
 
 If no route was read, nothing broke, so it is not called a failure. The analysis shows **Not supported yet**, for example
-"this looks like a Fastify app", or **No routes found**. The AI was not asked anything. An analysis that a possible secret
+"this looks like a NestJS app", or **No routes found**. The AI was not asked anything. An analysis that a possible secret
 stopped shows **Stopped: possible secret**.
 
 ### Customer demo (`/customers`)

@@ -141,6 +141,16 @@ describe("keeping the live wording", () => {
   ])("is not when this differs too: %s", (_name, over) => {
     expect(keepable(coded(), { ...now, ...over })).toBeNull();
   });
+  it("the order in which inputs are listed makes no difference, and any other word does", () => {
+    const inputs = (required: string[] | undefined, about = "a") => ({
+      inputSchema: { type: "object", properties: { a: { description: about }, b: {} }, required },
+    });
+    const live = coded(inputs(["a", "b"]));
+    expect(keepable(live, { ...now, ...inputs(["b", "a"]) })).toEqual(words);
+    expect(keepable(live, { ...now, ...inputs(["a"]) })).toBeNull();
+    expect(keepable(live, { ...now, ...inputs(["a", "b"], "another") })).toBeNull();
+    expect(keepable(coded(inputs(undefined)), { ...now, ...inputs([]) })).toEqual(words);
+  });
   it("is not when nobody can say whether the code is the same", () => {
     expect(keepable(coded({ codeHash: null }), { ...now, codeHash: null })).toBeNull();
     expect(keepable(coded(), { ...now, codeHash: null })).toBeNull();

@@ -75,6 +75,11 @@ export type Wording = Pick<Side, "toolName" | "effect" | "description">;
 /** `codeHash`: of the route and its helpers. Null when nobody can say whether they are the same. */
 export type WithCode = Side & { codeHash: string | null; connectionType: string };
 
+/** In which order the needed ones are listed makes no difference. */
+const inputsOf = ({ inputSchema }: Side) => {
+  const { required, ...rest } = (inputSchema ?? {}) as { required?: unknown };
+  return { ...rest, required: Array.isArray(required) ? [...required].sort() : [] };
+};
 /** The live tool's words, when nothing but those is different. Null in every other case. */
 export function keepable(live: WithCode, now: WithCode): Wording | null {
   const isSame =
@@ -85,7 +90,7 @@ export function keepable(live: WithCode, now: WithCode): Wording | null {
     live.connectionType === now.connectionType &&
     live.needsConfirmation === now.needsConfirmation &&
     live.safeToRepeat === now.safeToRepeat &&
-    isDeepStrictEqual(live.inputSchema, now.inputSchema);
+    isDeepStrictEqual(inputsOf(live), inputsOf(now));
   const words = ({ toolName, effect, description }: Side): Wording => ({ toolName, effect, description });
   return isSame && !isDeepStrictEqual(words(live), words(now)) ? words(live) : null;
 }

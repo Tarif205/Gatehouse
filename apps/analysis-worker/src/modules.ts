@@ -65,8 +65,11 @@ export function declared(st: ts.Node): string[] {
   return [];
 }
 
-/** `name` is what a statement that declares several things was asked for. */
-export type Found = { file: Parsed; node: ts.Node; name?: string };
+/**
+ * `name` is what a statement that declares several things was asked for. `of` is set on a line that
+ * only passes on what a package gives: `export { Router } from "express"`.
+ */
+export type Found = { file: Parsed; node: ts.Node; name?: string; of?: Imported };
 
 /** The shortcuts for imports in one tsconfig.json: `"@/*": ["./src/*"]`. */
 type Shortcuts = { base: string; hasBase: boolean; paths: [string, string[]][] };
@@ -114,6 +117,14 @@ export class Modules {
     }
     return best?.to ?? [];
   }
+  /** The app's own code, also behind a nickname that no tsconfig explains: `@/auth`, `~/auth`, `#auth`. */
+  isOwn(from: string, spec: string): boolean {
+    return (
+      /^(\.|@\/|~|#)/.test(spec) ||
+      this.shortcut(from, spec).length > 0 ||
+      this.locate(from, spec) !== undefined
+    );
+  }
   /** From the nearest tsconfig.json or jsconfig.json. One that it `extends` is not read. */
   private shortcutsFor(dir: string): Shortcuts | undefined {
     if (this.shortcuts.has(dir)) return this.shortcuts.get(dir);
@@ -149,7 +160,14 @@ export class Modules {
   }
 
   /** What a file exports under a name, in either module style, through any re-exports. */
-  exported(file: Parsed, name: string, seen = new Set<string>()): Found[] {
+  exported(file: Parsed, name: string): Found[] {
+    return this.find(file, name).filter((f) => !f.of);
+  }
+  /** The line that names a package, when all an export does is pass it on. */
+  passedOn(file: Parsed, name: string): Found | undefined {
+    return this.find(file, name).find((f) => f.of);
+  }
+  private find(file: Parsed, name: string, seen = new Set<string>()): Found[] {
     const id = `${file.path} ${name}`;
     if (seen.has(id)) return [];
     seen.add(id);
@@ -157,7 +175,7 @@ export class Modules {
     const local = (wanted: string): Found[] => {
       for (const st of statements) {
         const imported = importedAs(st, wanted);
-        if (imported) return this.elsewhere(file, imported.from, imported.name ?? "default", seen);
+        if (imported) return this.elsewhere(file, st, imported, seen);
         if (declared(st).includes(wanted)) return [{ file, node: st, name: wanted }];
       }
       return [];
@@ -179,10 +197,11 @@ export class Modules {
           const e = st.exportClause.elements.find((x) => x.name.text === name);
           if (!e) continue;
           const inner = (e.propertyName ?? e.name).text;
-          return from ? this.elsewhere(file, from, inner, seen) : local(inner);
+          return from ? this.elsewhere(file, st, { from, name: inner }, seen) : local(inner);
         }
         if (!st.exportClause && from) {
-          const found = this.elsewhere(file, from, name, seen);
+          // `export * from "a-package"` may have it or not, so that says nothing.
+          const found = this.elsewhere(file, st, { from, name }, seen).filter((x) => !x.of);
           if (found.length > 0) return found;
         }
       }
@@ -200,9 +219,10 @@ export class Modules {
     }
     return name === "default" ? [] : local(name);
   }
-  private elsewhere(file: Parsed, from: string, name: string, seen: Set<string>): Found[] {
-    const target = this.locate(file.path, from);
-    return target?.text === undefined ? [] : this.exported(parse(target), name, seen);
+  private elsewhere(file: Parsed, st: ts.Node, of: Imported, seen: Set<string>): Found[] {
+    const target = this.locate(file.path, of.from);
+    if (target?.text !== undefined) return this.find(parse(target), of.name ?? "default", seen);
+    return this.isOwn(file.path, of.from) ? [] : [{ file, node: st, of }];
   }
 }
 
