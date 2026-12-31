@@ -634,6 +634,7 @@ describe("the one Publish button", () => {
         toolName: was.toolName,
         effect: was.effect,
         description: was.description,
+        inputSchema: was.inputSchema,
       });
       expect(await keep()).toMatchObject({ status: 200 });
       const now = named("list_my_tickets");
@@ -658,6 +659,46 @@ describe("the one Publish button", () => {
       });
       expect((await button(["list_my_tickets"], { takenAway: ["create_ticket"] })).status).toBe(200);
       expect(await visible(alice)).toEqual(["list_my_tickets"]);
+    });
+
+    it("28g. puts the words about the inputs back too, and only while the inputs are the same", async () => {
+      type Inputs = { properties: Record<string, object>; required: string[] };
+      const drafted = RECORDED["POST /tickets"]?.inputSchema as unknown as Inputs;
+      const [first = ""] = Object.keys(drafted.properties);
+      expect(drafted.required).toContain(first);
+      const reworded = { ...drafted.properties[first], description: "In other words." };
+      const inputs = (one: object) => ({
+        inputSchema: { ...drafted, properties: { ...drafted.properties, [first]: one } },
+      });
+      await again({});
+      await analyse({ "POST /tickets": inputs({ ...reworded, type: "array" }) });
+      expect(named("create_ticket").liveWording).toBeNull();
+
+      await analyse({ "POST /tickets": inputs(reworded) });
+      const t = named("create_ticket");
+      expect(t.differences).toMatchObject([
+        { what: "Input descriptions", after: `${first}: In other words.` },
+      ]);
+      expect(t.liveWording).toMatchObject({ inputSchema: drafted });
+      const store = (inputSchema: object) => workerSql`
+        update capability_record set input_schema = ${workerSql.json(inputSchema as never)}
+        where id = (select capability_record_id from proposal where id = ${t.proposalId})`;
+      // Somebody changes what is required, and the page still shows the button.
+      await store({ ...(t.tool.inputSchema as object), required: [] });
+      expect(await keep({}, t.proposalId)).toMatchObject({ status: 409 });
+      await store(t.tool.inputSchema as object);
+      expect(await keep({}, t.proposalId)).toMatchObject({ status: 200 });
+      expect(named("create_ticket")).toMatchObject({
+        differences: [],
+        liveWording: null,
+        wordingKept: { by: "sara" },
+        tool: { inputSchema: drafted },
+      });
+      const [row] = await rt.sql`select before, after from kept_wording where proposal_id = ${t.proposalId}`;
+      expect(row).toMatchObject({
+        before: { inputSchema: { properties: { [first]: { description: "In other words." } } } },
+        after: { inputSchema: drafted },
+      });
     });
 
     it("28e. is refused when anything else is different, whatever the page says", async () => {

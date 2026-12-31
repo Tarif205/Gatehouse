@@ -103,9 +103,31 @@ describe("the differences", () => {
   it("an input that changed only inside is not passed over", () => {
     const schema = { type: "object", properties: { id: { type: "integer", minimum: 5 } }, required: ["id"] };
     expect(differences(side(), side({ inputSchema: schema }))).toEqual([
-      { what: "Inputs", before: "the same names", after: "other limits or descriptions" },
+      { what: "Inputs", before: "the same names", after: "other limits" },
     ]);
     expect(differences(side({ inputSchema: null }), side({ inputSchema: null }))).toEqual([]);
+  });
+
+  it("the words about the inputs are named one by one, and only those that are different", () => {
+    const about = (id: string | undefined, city: string, tag: string) =>
+      side({
+        inputSchema: {
+          type: "object",
+          properties: {
+            same: { type: "string", description: "Stays." },
+            id: { type: "integer", description: id },
+            address: { type: "object", properties: { city: { type: "string", description: city } } },
+            tags: { type: "array", description: "Some.", items: { type: "string", description: tag } },
+          },
+        },
+      });
+    expect(differences(about(undefined, "The city", "One"), about("Which", "A city", "Each"))).toEqual([
+      {
+        what: "Input descriptions",
+        before: "address.city: The city; id: nothing; tags[items]: One",
+        after: "address.city: A city; id: Which; tags[items]: Each",
+      },
+    ]);
   });
 });
 
@@ -117,7 +139,12 @@ describe("keeping the live wording", () => {
     ...over,
   });
   const now = coded({ toolName: "end_ticket", effect: "Ends one.", description: "Ends it." });
-  const words = { toolName: "close_ticket", effect: "Closes one ticket.", description: "Closes it." };
+  const words = {
+    toolName: "close_ticket",
+    effect: "Closes one ticket.",
+    description: "Closes it.",
+    inputSchema: side().inputSchema,
+  };
 
   it("is possible when only the name, the effect or the description is different", () => {
     expect(keepable(coded(), now)).toEqual(words);
@@ -141,15 +168,63 @@ describe("keeping the live wording", () => {
   ])("is not when this differs too: %s", (_name, over) => {
     expect(keepable(coded(), { ...now, ...over })).toBeNull();
   });
-  it("the order in which inputs are listed makes no difference, and any other word does", () => {
-    const inputs = (required: string[] | undefined, about = "a") => ({
-      inputSchema: { type: "object", properties: { a: { description: about }, b: {} }, required },
+  it("the order in which inputs are listed makes no difference", () => {
+    const inputs = (required: string[] | undefined) => ({
+      inputSchema: { type: "object", properties: { a: {}, b: {} }, required },
     });
     const live = coded(inputs(["a", "b"]));
-    expect(keepable(live, { ...now, ...inputs(["b", "a"]) })).toEqual(words);
+    expect(keepable(live, { ...now, ...inputs(["b", "a"]) })).toMatchObject({ toolName: "close_ticket" });
     expect(keepable(live, { ...now, ...inputs(["a"]) })).toBeNull();
-    expect(keepable(live, { ...now, ...inputs(["a", "b"], "another") })).toBeNull();
-    expect(keepable(coded(inputs(undefined)), { ...now, ...inputs([]) })).toEqual(words);
+    expect(keepable(coded(inputs(undefined)), { ...now, ...inputs([]) })).not.toBeNull();
+    expect(keepable(live, coded(inputs(["b", "a"])))).toBeNull(); // nothing to put back
+  });
+
+  describe("when the inputs are described in other words", () => {
+    // One input is called "description" itself, and that is a name and not a word about it.
+    const properties = {
+      id: { type: "integer", description: "The number." },
+      description: { type: "string", description: "What happened.", maxLength: 90 },
+      place: { type: "object", properties: { city: { type: "string", description: "The city." } } },
+      tags: { type: "array", items: { type: "string", description: "One.", enum: ["a", "b"] } },
+      when: { anyOf: [{ type: "string", description: "A day." }, { type: "integer" }] },
+      note: { type: "object", default: { description: "none" } },
+    };
+    const inputs = (over: object = {}, required: string[] = ["id"]) => ({
+      inputSchema: { type: "object", properties: { ...properties, ...over }, required },
+    });
+    const live = coded(inputs());
+
+    it.each([
+      ["one", { id: { type: "integer", description: "Which one." } }],
+      ["one that had none", { id: { type: "integer" } }],
+      ["one that is called description", { description: { ...properties.description, description: "Why." } }],
+      [
+        "one inside another",
+        { place: { type: "object", properties: { city: { type: "string", description: "Where." } } } },
+      ],
+      ["what is in a list", { tags: { ...properties.tags, items: { type: "string", enum: ["a", "b"] } } }],
+      ["one of two forms", { when: { anyOf: [{ type: "string", description: "x" }, { type: "integer" }] } }],
+    ])("is possible, and gives the live words back: %s", (_name, over) => {
+      expect(keepable(live, coded(inputs(over)))).toMatchObject({ ...inputs(), toolName: "close_ticket" });
+      expect(keepable(live, { ...now, ...inputs(over) })).toMatchObject(inputs());
+    });
+    it.each<[string, object, string[]?]>([
+      ["another type", { id: { type: "string", description: "Which one." } }],
+      ["one more that is required", {}, ["id", "description"]],
+      ["one that is not required any more", {}, []],
+      ["a new input", { extra: { type: "string", description: "More." } }],
+      ["one input less", { description: undefined }],
+      ["another limit", { description: { type: "string", description: "Why.", maxLength: 91 } }],
+      ["another choice", { tags: { type: "array", items: { type: "string", enum: ["a", "c"] } } }],
+      ["another value to start with", { note: { type: "object", default: { description: "some" } } }],
+      ["another type inside", { place: { type: "object", properties: { city: { type: "integer" } } } }],
+      ["another name inside", { place: { type: "object", properties: { town: { type: "string" } } } }],
+      ["another form", { when: { anyOf: [{ type: "string", description: "A day." }, { type: "number" }] } }],
+    ])("is not when there is also: %s", (_name, over, required) => {
+      const { inputSchema } = inputs(over, required);
+      const changed = JSON.parse(JSON.stringify(inputSchema)); // as the database gives it back
+      expect(keepable(live, { ...now, inputSchema: changed })).toBeNull();
+    });
   });
   it("is not when nobody can say whether the code is the same", () => {
     expect(keepable(coded({ codeHash: null }), { ...now, codeHash: null })).toBeNull();

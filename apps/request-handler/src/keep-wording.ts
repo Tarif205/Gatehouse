@@ -1,11 +1,12 @@
 /**
- * "Keep the live wording": puts the name, the effect and the description of the live tool back on a
+ * "Keep the live wording": puts the name, the effect and the descriptions of the live tool back on a
  * proposed one, so that its customers keep their access.
  *
  * An AI puts the same code into other words each time, and another name or effect counts as another
  * tool. This is only for that case. It is offered when nothing else is different: the address, the
- * inputs, both answers about risk, and the code itself (`keepable` in changes.ts). The page asks
- * the same function as this does, and everything is looked at again here.
+ * name, type and limits of every input and which are required, both answers about risk, and the code
+ * itself (`keepable` in changes.ts). The page asks the same function as this does, and everything is
+ * looked at again here.
  *
  * It approves nothing and publishes nothing. What the AI wrote stays in `proposal`.
  */
@@ -50,20 +51,22 @@ export async function keepWording(
         reason: "the live wording can only be kept while nothing but the words is different; reload the page",
       };
     }
-    const { toolName, effect, description } = now.liveWording;
+    const { toolName, effect, description, inputSchema } = now.liveWording;
     await tx`
-      update capability_record set tool_name = ${toolName}, effect = ${effect}, description = ${description}
+      update capability_record set tool_name = ${toolName}, effect = ${effect}, description = ${description},
+        input_schema = ${tx.json(inputSchema as never)}
       where id = ${p.record_id}`;
     await tx`update version set access_prepared = false where id = ${p.version_id}`;
     const before = {
       toolName: now.tool.toolName,
       effect: now.tool.effect,
       description: now.tool.description,
+      inputSchema: now.tool.inputSchema,
     };
     await tx`
       insert into kept_wording (id, proposal_id, live_version_id, kept_by, before, after)
-      values (${randomUUID()}, ${proposalId}, ${comparedWith}, ${keptBy}, ${tx.json(before)},
-        ${tx.json(now.liveWording)})`;
+      values (${randomUUID()}, ${proposalId}, ${comparedWith}, ${keptBy}, ${tx.json(before as never)},
+        ${tx.json(now.liveWording as never)})`;
     return { ok: true as const, toolName };
   });
 }

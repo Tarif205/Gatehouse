@@ -249,8 +249,9 @@ Publishing asks for a tick when customers lose a tool.
 
 The AI may word the same tool differently each time, and a tool with a new name or text counts as changed, so its customers
 would lose it. **Keep the live wording** puts the live name and texts back with one click. It is only there when nothing else
-is different: the address, the inputs, whether the customer is asked first, whether it is safe to repeat, and the code this
-tool uses. Who clicked it is recorded. It approves and publishes nothing.
+is different: the address, the name, type and limits of every input and which are required, whether the customer is asked
+first, whether it is safe to repeat, and the code this tool uses. The sentences that explain an input may differ: they count
+as wording too, and are put back with the rest. Who clicked it is recorded. It approves and publishes nothing.
 
 - **Risk** is Low (only reads), Medium (adds or changes) or High (deletes, ends or pays). A fixed rule decides from the
   address, not the AI.
