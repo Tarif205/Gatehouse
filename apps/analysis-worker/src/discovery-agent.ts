@@ -24,7 +24,8 @@ import type { EvidenceFile } from "./analyse.js";
 import { type DraftRecord, draftForm } from "./draft-schema.js";
 import { type LimitWatch, StopAsking } from "./job-runner.js";
 import { MODEL_SETTINGS } from "./model.js";
-import { type NotShown, routeCode } from "./route-code.js";
+import type { NotShown } from "./picker.js";
+import { routeCode } from "./route-code.js";
 import { neededInputs } from "./validator.js";
 import type { Candidate } from "./work-list.js";
 
@@ -70,13 +71,21 @@ const renderNeeded = (list: NeededInput[]) => {
         .join("\n")}\n</inputs-the-code-reads>`;
 };
 
-/** Helpers we could not show. The names come from the repository; the reasons are ours. */
-const renderNotShown = (list: NotShown[]) =>
-  list.length === 0
-    ? ""
-    : `<not-shown content="untrusted-repository-text">\n${list
-        .map((n) => `${n.name} (used at ${n.file} line ${n.line})`)
-        .join("\n")}\n</not-shown>`;
+/**
+ * Helpers we could not show, nearest first. The names come from the repository. A big app can have a
+ * hundred of them, and the developer gets them all, so here the furthest are only counted.
+ */
+const MOST_NAMES = 30;
+const renderNotShown = (list: NotShown[]) => {
+  if (list.length === 0) return "";
+  const names = new Map<string, string[]>();
+  for (const n of list.slice(0, MOST_NAMES)) {
+    names.set(n.file, [...(names.get(n.file) ?? []), `${n.name} (line ${n.line})`]);
+  }
+  const more = list.length > MOST_NAMES ? [`and ${list.length - MOST_NAMES} more`] : [];
+  const lines = [...names].map(([file, of]) => `used in ${file}: ${of.join(", ")}`);
+  return `<not-shown content="untrusted-repository-text">\n${[...lines, ...more].join("\n")}\n</not-shown>`;
+};
 
 const MISSED_THE_FORM = /match the expected schema|failed to (generate|validate) json/i;
 

@@ -788,9 +788,14 @@ describe("when nothing is understood", () => {
   it.each([
     ["the framework", { "package.json": pkg("hono") }, "Not supported yet – this looks like a Hono app."],
     [
-      "NestJS, which has Express in it",
-      { "package.json": pkg("express", "@nestjs/core") },
-      "this looks like a NestJS app.",
+      "Next.js, also when Express is in it",
+      { "package.json": pkg("express", "next") },
+      "this looks like a Next.js app.",
+    ],
+    [
+      "GraphQL, also in an app that is read",
+      { "package.json": pkg("@nestjs/core", "@nestjs/graphql") },
+      "this looks like a GraphQL app.",
     ],
     [
       "two of them",
@@ -918,12 +923,33 @@ describe("the sample apps, from the button to the answer", () => {
     });
   });
 
-  it("NestJS: nothing is sent, and the reason is on the analysis", async () => {
+  it("NestJS: each operation is asked about, with the check that is in another file", async () => {
     const { analysis, sent } = await analyse("nest-shop");
+    expect(analysis?.found?.map((f) => `${f.method} ${f.path}`)).toEqual([
+      "GET /api/customers/{customerId}/orders",
+      "GET /api/orders",
+      "GET /api/orders/{orderId}",
+      "GET /api/orders/{orderId}/delivery",
+      "GET /api/products",
+      "POST /api/orders",
+      "POST /api/orders/cancel",
+    ]);
+    expect(analysis?.proposals).toHaveLength(7);
+    const about = (route: string) => sent.find((t) => t.includes(route)) ?? "";
+    expect(about("GET /api/orders/{orderId}/delivery")).toContain("order.customer !== customer");
+    for (const text of sent) {
+      expect(text.includes("class CustomerGuard")).toBe(!text.includes("GET /api/products"));
+      expect(text).not.toContain("not-shown");
+    }
+    expect(analysis?.notRead).toMatchObject([{ file: "src/products/products.controller.ts", line: 11 }]);
+  });
+
+  it("Next.js: nothing is sent, and the reason is on the analysis", async () => {
+    const { analysis, sent } = await analyse("next-shop");
     expect(sent).toEqual([]);
     expect(analysis).toMatchObject({ status: "not_supported", proposals: [], modelId: null, found: [] });
-    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a NestJS app.");
+    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a Next.js app.");
     // Kept with it too, so that it is also said when an openapi.json gives some of the routes.
-    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("NestJS") }]);
+    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("Next.js") }]);
   });
 });

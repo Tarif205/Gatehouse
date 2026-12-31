@@ -363,7 +363,7 @@ it("a helper that could not be read is named to the AI, and to the developer wha
       'if (req.method === "GET" && path === "/things") if (isOwner()) list();\nimport { isOwner } from "./gone.js";\n',
   });
   const { analysis, sent } = await analyse();
-  expect(sent.join()).toMatch(/<not-shown [^>]*>\nisOwner \(used at src\/app.ts line 1\)\n<\/not-shown>/);
+  expect(sent.join()).toMatch(/<not-shown [^>]*>\nused in src\/app.ts: isOwner \(line 1\)\n<\/not-shown>/);
   expect(analysis.status).toBe("ready_for_review");
   const found = await sql`select f.level, f.message, f.file, f.line from finding f
     where f.message like 'The AI was not shown "isOwner"%'`;
@@ -375,4 +375,38 @@ it("a helper that could not be read is named to the AI, and to the developer wha
       line: 1,
     },
   ]);
+});
+
+it("helpers that did not fit are one warning that names them all, beside the one that was not found", async () => {
+  const long = (name: string) => `const ${name} = () => [\n${'  "a line of this helper",\n'.repeat(240)}];\n`;
+  await commit({
+    "src/app.ts": `if (req.method === "GET" && path === "/things") list(isOwner(), first(), second(), third());
+import { isOwner } from "./gone.js";
+import { first, second, third } from "./long.js";
+`,
+    "src/long.ts": `export ${long("first")}export ${long("second")}export ${long("third")}`,
+  });
+  const { sent } = await analyse();
+  expect(sent.join()).toContain("used in src/app.ts: isOwner (line 1), second (line 1), third (line 1)");
+  const found = await sql`select f.message from finding f where f.message like 'The AI was not shown %'`;
+  expect(found.map((f) => f.message).sort()).toEqual([
+    expect.stringMatching(/"isOwner", which this uses: .*whether it keeps customers/),
+    expect.stringMatching(
+      /"second", "third", which this uses: together they are too long .*whether they keep customers/,
+    ),
+  ]);
+});
+
+it("the AI is told of the nearest thirty helpers it cannot see, and the developer of all", async () => {
+  const names = Array.from({ length: 33 }, (_, i) => `help${i}`);
+  const uses = names.map((n) => `${n}()`).join(", ");
+  await commit({
+    "src/app.ts": `if (req.method === "GET" && path === "/things") list(${uses});
+import { ${names.join(", ")} } from "./gone.js";
+`,
+  });
+  const { sent } = await analyse();
+  expect(sent.join()).toMatch(/, help29 \(line 1\)\nand 3 more\n<\/not-shown>/);
+  const found = await sql`select f.message from finding f where f.message like 'The AI was not shown "help%'`;
+  expect(found).toHaveLength(33);
 });

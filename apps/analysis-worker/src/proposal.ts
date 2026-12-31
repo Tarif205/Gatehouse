@@ -40,8 +40,8 @@ import type { TransactionSql } from "postgres";
 import type { Sql } from "./db.js";
 import type { CandidateDraft } from "./discovery-agent.js";
 import { UNKNOWN } from "./draft-schema.js";
+import { DID_NOT_FIT, type NotShown } from "./picker.js";
 import type { ReviewedDraft } from "./review.js";
-import type { NotShown } from "./route-code.js";
 import type { Candidate } from "./work-list.js";
 
 export type CandidateOutcome = {
@@ -75,6 +75,16 @@ export type WriteResult = {
 function cautious(value: boolean | typeof UNKNOWN, whenUnknown: boolean): boolean {
   return value === UNKNOWN ? whenUnknown : value;
 }
+
+/** What the developer is told about helpers that the AI has not seen, whatever it said. */
+const notSeen = (list: NotShown[], why: string) => ({
+  level: "warning",
+  message: `The AI was not shown ${list.map((n) => `"${n.name}"`).join(", ")}, which this uses: ${why}. Check yourself what ${
+    list.length > 1 ? "they do, above all whether they keep" : "it does, above all whether it keeps"
+  } customers to their own data.`,
+  file: (list[0] as NotShown).file,
+  line: (list[0] as NotShown).line,
+});
 
 const PUBLISHED_MEANWHILE =
   "the version these tools belong to has been published, so nothing can be added to it; analyze again";
@@ -221,12 +231,12 @@ export async function writeProposals(
 
       // Findings are reported even for a rejected draft: "the agent said this but could not
       // back it up" is information, and a blocking finding is the developer's to judge.
-      const unseen = notShown.map((n) => ({
-        level: "warning",
-        message: `The AI was not shown "${n.name}", which this uses: ${n.why}. Check yourself what it does, above all whether it keeps customers to their own data.`,
-        file: n.file,
-        line: n.line,
-      }));
+      // A big app has many that did not fit. One warning names them all, so the others are still seen.
+      const long = notShown.filter((n) => n.why === DID_NOT_FIT);
+      const unseen = [
+        ...notShown.filter((n) => long.length < 2 || n.why !== DID_NOT_FIT).map((n) => notSeen([n], n.why)),
+        ...(long.length < 2 ? [] : [notSeen(long, "together they are too long for one question")]),
+      ];
       const aboutInputs = draft?.notACustomerAction
         ? []
         : inputNotes.map((n) => ({ level: "warning", ...n }));

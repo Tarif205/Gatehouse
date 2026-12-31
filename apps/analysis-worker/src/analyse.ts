@@ -19,6 +19,7 @@ import { unreadFrameworks, whyNoRoutes } from "./frameworks.js";
 import { inputNotes, inputsRead } from "./inputs-read.js";
 import { finishJob, type Job, type Limits, LimitWatch, saveProgress, stillRunning } from "./job-runner.js";
 import type { ChosenModel, ProviderName } from "./model.js";
+import { nestApp } from "./nest.js";
 import { type CandidateOutcome, earlierDraft, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
 import { type ScanOutcome, type Secret, scanText } from "./redact.js";
@@ -146,20 +147,19 @@ export async function readSource(
   }
 
   // The address of one route may come from several files, so they are read together.
-  const [express, fastify] = [expressApp(files), fastifyApp(files)];
-  for (const { method, path, rawPath, file, line } of [...express.routes, ...fastify.routes]) {
+  const apps: { routes: AppRoute[]; notes: RouteNote[] }[] = [
+    expressApp(files),
+    fastifyApp(files),
+    nestApp(files),
+  ];
+  for (const { method, path, rawPath, file, line } of apps.flatMap((a) => a.routes)) {
     routes.push({ method, path, rawPath, file, line });
   }
 
-  // Each goes by its own rules, so what one of them could not follow the other may have read.
-  const notIn =
-    (others: AppRoute[]) =>
-    (n: RouteNote): boolean =>
-      !others.some((r) => r.file === n.file && r.line === n.line);
-  const notes = [
-    ...express.notes.filter(notIn(fastify.routes)),
-    ...fastify.notes.filter(notIn(express.routes)),
-  ];
+  // Each goes by its own rules, so what one of them could not follow another may have read.
+  const isRead = (n: RouteNote, own: (typeof apps)[number]) =>
+    apps.some((a) => a !== own && a.routes.some((r) => r.file === n.file && r.line === n.line));
+  const notes = apps.flatMap((a) => a.notes.filter((n) => !isRead(n, a)));
 
   if (openapi.length === 0 && !openapiProblem) openapiProblem = "no OpenAPI description found";
 

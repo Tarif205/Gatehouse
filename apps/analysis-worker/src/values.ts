@@ -21,16 +21,36 @@ import type { CodeRoute } from "./reader.js";
 
 export type RouteNote = { file: string; line: number; message: string };
 /**
- * One piece of code that belongs to a route: a call, or an object that describes the route.
- * `args` are the parts of it that are code to follow.
+ * One piece of code that belongs to a route. Of a call on an app or a router, `args` are the parts that
+ * are code to follow. Anything else is taken whole: an object that describes the route, a method, a
+ * statement. Only of a class it is the head, because its members come when something asks for them.
  */
 export type Step = {
   file: Parsed;
-  call: ts.CallExpression | ts.NewExpression | ts.ObjectLiteralExpression;
+  call: ts.Node;
   args: ts.Node[];
-  /** A function written inside it that holds other routes: those are not this route's code. */
-  leaveOut?: ts.Node;
+  /** Written inside it and not this route's code: a function or methods that hold other routes. */
+  leaveOut?: readonly ts.Node[];
+  /** It is taken whole, and what is written around it does not belong to the route. */
+  isAlone?: true;
+  /** It hardly ever is a check, so it comes after everything the route calls. */
+  isLast?: true;
+  /** What the framework calls on it by itself: `validate`. */
+  asks?: readonly string[];
 };
+/** Something that may be a check, and whose code we do not have. The AI and the developer are told. */
+export type Missing = { name: string; why: string; file: Parsed; at: ts.Node };
+export const MAY_CHECK = "we could not follow it, and it may hold a check";
+/** What a framework knows about a piece of code that is not written in it. */
+export type Linked = {
+  /** Other code that belongs to it, without being named in it. */
+  steps: Step[];
+  /** What it uses that we do not have. */
+  missing: Missing[];
+  /** For `this.orders.close(id)`, the classes that `close` can be of. None when it is a package's. */
+  of?: ReadonlyMap<ts.Node, readonly ts.Node[]>;
+};
+export type Links = (file: Parsed, code: ts.Node) => Linked;
 /** `before` is what runs before it: that is where a sign-in check usually is. */
 export type AppRoute = CodeRoute & { route: Step[]; before: Step[] };
 /**
@@ -63,11 +83,11 @@ export const isFunction = (n: ts.Node): n is AnyFunction => ts.isFunctionLike(n)
 export const functionAround = (n: ts.Node) => ts.findAncestor(n.parent, isFunction);
 export const lineOf = (f: Parsed, n: ts.Node) =>
   f.sf.getLineAndCharacterOfPosition(n.getStart(f.sf)).line + 1;
+export const isRun = (n: ts.Node): n is ts.CallExpression | ts.NewExpression =>
+  ts.isCallExpression(n) || ts.isNewExpression(n);
 /** The `get` of `router.get(...)`. */
-export const calledMember = (c: Step["call"]) =>
-  !ts.isObjectLiteralExpression(c) && ts.isPropertyAccessExpression(c.expression)
-    ? c.expression.name
-    : undefined;
+export const calledMember = (c: ts.Node) =>
+  isRun(c) && ts.isPropertyAccessExpression(c.expression) ? c.expression.name : undefined;
 
 export class Values {
   protected readonly modules: Modules;
@@ -117,7 +137,7 @@ export class Values {
 
   /** Remembers what a call gives to the function it runs. `but` is the parameter for the app itself. */
   protected hand(fn: AnyFunction, step: Step, but?: ts.Node) {
-    const given = "arguments" in step.call ? (step.call.arguments ?? []) : [];
+    const given = isRun(step.call) ? (step.call.arguments ?? []) : [];
     fn.parameters.forEach((p, i) => {
       const whole = given[i];
       if (!whole) return;
@@ -225,7 +245,8 @@ export class Values {
       const whole = this.value(round.item, round.file);
       const part = ts.isBindingElement(node) ? node : givenByName(node, name ?? "");
       if (!part) return ts.isIdentifier(node.name) ? whole : undefined;
-      return whole && this.member(whole, (part.propertyName ?? part.name).getText());
+      const given = whole && this.member(whole, (part.propertyName ?? part.name).getText());
+      return given ?? (part.initializer && this.value(part.initializer, file)); // ({ path = "" })
     }
     if (ts.isVariableStatement(node)) {
       const all = node.declarationList.declarations;
@@ -278,6 +299,10 @@ export class Values {
     if (ts.isNewExpression(node)) {
       const made = this.value(node.expression, file);
       return made && this.member(made, name);
+    }
+    if (ts.isEnumDeclaration(node)) {
+      const from = node.members.find((x) => nameOf(x.name) === name)?.initializer;
+      return from && { file, node: from };
     }
     if (!ts.isClassLike(node)) return undefined;
     const m = node.members.find((x) => x.name?.getText(file.sf) === name);
@@ -367,6 +392,13 @@ export class Values {
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
       const [a, b] = [this.text(n.left, file), this.text(n.right, file)];
       return a === undefined || b === undefined ? undefined : a + b;
+    }
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+      // ROUTE.substring(1), to take a slash off
+      const [from, more] = n.arguments;
+      if (!/^(substring|slice)$/.test(n.expression.name.text) || more || !from) return undefined;
+      if (!ts.isNumericLiteral(from)) return undefined;
+      return this.text(n.expression.expression, file)?.slice(Number(from.text));
     }
     if (!ts.isIdentifier(n) && !ts.isPropertyAccessExpression(n)) return undefined;
     const v = this.value(n, file);

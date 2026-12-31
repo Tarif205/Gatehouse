@@ -60,7 +60,7 @@ describe("what is left out", () => {
     });
     expect(all).toContain("send(1)");
     expect(all).not.toMatch(/OTHER_SECRET_LOGIC|\/other|unused|unrelated/);
-    expect(all).toContain("is left out)");
+    expect(all).toMatch(/^ \.\.\. \|$/m);
     expect([...(shown.get("app.ts") ?? [])]).toEqual([3, 4, 6]);
   });
 
