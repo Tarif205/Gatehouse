@@ -38,7 +38,7 @@ The displayed endpoint assumes the default runtime on port 8420. Start it separa
 with `pnpm dev:runtime` when needed.
 
 Access history covers the live version. Charts and activity use the most recent 500
-local action records. Versions must already exist. Preparing access resets draft permissions.
+local action records. Tools are published on the Proposed tools page.
 Use the existing developer API for individual draft permission changes.
 
 Run `pnpm --filter @apps/dashboard build` for a static build. The development server proxies

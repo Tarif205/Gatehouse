@@ -6,8 +6,16 @@ export type Identity =
 export type ReviewedTool = {
   proposalId: string;
   status: string;
+  /** Why this can never be a tool, such as a sign-in route. Also the first of `locks`. */
+  notSuitable: string | null;
   /** Why approval is locked, whatever is edited. */
   locks: string[];
+  /** What has to be answered in the form first. Empty when a tick alone is enough. */
+  open: string[];
+  /** From a fixed rule, never from the AI. */
+  risk: { level: "low" | "medium" | "high"; why: string };
+  /** Beside the version that is live now. */
+  comparison: "new" | "changed" | "unchanged";
   /** The parts of its address that are filled in for each call. */
   addressInputs: string[];
   /** The one of those that says who the customer is. Only the customer's pass can fill it in. */
@@ -28,7 +36,16 @@ export type Review = {
   version: { id: string; number: number; status: string } | null;
   /** Whether somebody chose how the app learns who the customer is. Nothing is published before. */
   identityChosen: boolean;
+  /** What publishing replaces. Null when nothing is live. */
+  live: { id: string; number: number; toolNames: string[] } | null;
   tools: ReviewedTool[];
+};
+/** The one Publish button. Each tool goes along as it was on the screen, so nothing else can go live. */
+export type PublishBody = {
+  publishedBy: string;
+  ticked: { proposalId: string; tool: ReviewedTool["tool"] }[];
+  comparedWith: string | null;
+  confirmedChanges: string[];
 };
 
 export type DecisionBody = { decision: string; decidedBy: string; [field: string]: unknown };

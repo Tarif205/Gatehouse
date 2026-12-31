@@ -1959,3 +1959,56 @@ inputs and passed, and the missing ownership check of `GET /api/orders/{orderId}
   sets it, because it puts HelpDesk back to its start.
 
 **Next:** slice 11, when the owner says so.
+
+---
+
+## 39. Slice 11: ticks, a risk level and one Publish button, 31 Dec 2026
+
+Slice 10 is merged (pull request 10), and the owner's 8 checks passed. Slice 11 is on `feature/one-publish-button`.
+Asked again about "Connect GitHub": the answer of section 38 stands, and it stays after slice 17.
+
+**Built:**
+- **A box for each tool on Proposed tools**, with what it does, its risk level and whether the customer is asked first. A
+  tool that was approved starts ticked. A box cannot be ticked while approval is locked, or while a question is open that
+  only the developer can answer ("Answer first"). Ticks that are not published are kept until the page is reloaded.
+- **One Publish button** (`publish-ticked.ts`, `POST /projects/:slug/analyses/:number/publish`). It replaces Prepare,
+  Confirm and Publish on the Versions page. No rule was dropped: it takes the same steps in one transaction, and a refusal
+  at any step undoes all of them. The older addresses still work and keep their own checks.
+  - Each ticked tool is written down as an approval with a name. A tool that was approved and is not ticked is written down
+    as rejected, with "Not ticked when version N was published".
+  - The request carries each tool as it was on the screen. If one is different by now, or another version went live,
+    nothing is published.
+  - The last window lists what goes live, what is left out and what stops. Each changed tool needs its own tick, because
+    its customers lose their access. A tool with high risk that does not ask the customer gets a warning.
+  - After publishing, the link with a Copy button takes the place of the button.
+- **Risk level, a fixed rule** (`riskOf` in `packages/shared/src/tool-rules.ts`): High deletes, ends or pays, Medium adds or
+  changes, Low only reads. It looks at the method and the address. The tool's name and "safe to repeat" can only raise it.
+  The AI's description is never used. The level is information: it changes no access and blocks nothing.
+- **"Not suitable as a tool"** (`notSuitable`, same file): sign-in, sign-up, sign-out and password routes, by address and
+  inputs. The AI's first inputs count as well as the edited ones, so taking the password out does not help. The page, a
+  decision and both ways of publishing refuse them.
+- **Analyses from before slice 4 are blocked** from approval and publishing. New column `proposal.inputs_checked`, which the
+  worker sets. This solves the open point of section 33: an older analysis counts when any of its rows has something that
+  only the newer worker wrote (`needed_inputs`, or a record's `other_addresses`). On the owner's data that blocks HelpDesk
+  analyses 1, 2, 4 and 5, and keeps 6, all of `sample-express`, and `todo-app`.
+- **False alarms:** a "Select all" box, and one button for all findings in test files (`isTestFile`: by folder and name). It
+  lists the files and lines first and needs a name and a reason. The server refuses if one of them is not in a test file.
+  Test files are still scanned, and the values are still removed.
+- The Versions page keeps the history and rolling back. A draft there has a button to its tools.
+
+**Verified:** 1127 tests pass (435 runtime, 600 worker, 92 dashboard), typecheck clean. 85 rules broken on purpose. 5 were
+missed at first, the tests were made sharper, and all are caught now. In a real browser on a copy of the local database:
+`login`, `create_user` and `logout_user` of the todo app cannot be ticked. HelpDesk version 6 was published with two
+ticks. In the second repository, 20 of 23 findings were in test files and were marked in one go, and the other 3 stayed.
+Desktop and phone, no errors. No analysis was run on the AI: what it is asked did not change.
+
+**Known limits:**
+- **The rules go by words.** `POST /actions` with "delete" only in its body shows Medium. `/newsletter/signup` is refused
+  although it makes no account, and there is no button to overrule it. A sign-in route under an unusual name and without a
+  password input is not recognised.
+- An analysis from slices 4 to 6 in which no code reads an input cannot be told from an older one, so it is blocked too.
+  Analyze again.
+- The dashboard still shows the "Medium" and "High" labels in the same colour. The word tells them apart.
+- Unsuitable routes are still sent to the AI, which costs a request each.
+
+**Next:** slice 12, the four access choices, when the owner says so.

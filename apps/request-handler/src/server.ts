@@ -36,6 +36,7 @@ import {
   reasons,
   settingsSchema,
 } from "./projects.js";
+import { publishTicked, publishTickedSchema } from "./publish-ticked.js";
 import {
   confirmTool,
   confirmToolSchema,
@@ -123,7 +124,9 @@ export function createAccessApi(sql: Sql, github: FindGithub = githubFromEnv) {
           from project where slug = ${projectSlug}`;
         if (!project) return json(res, 404, { error: "Project not found" });
         const versions = await sql`select id, number, status, published_at, published_by,
-          access_copied_from, access_prepared from version where project_slug = ${projectSlug} order by number desc`;
+          access_copied_from, access_prepared, (select max(j.number) from job j join proposal p on p.job_id = j.id
+            join capability_record r on r.id = p.capability_record_id where r.version_id = version.id) as analysis
+          from version where project_slug = ${projectSlug} order by number desc`;
         // Who drafted it stays with the tool after approval: a person decided, but a free model wrote it.
         const tools = await sql`select r.version_id, r.tool_name, r.description, r.effect, r.api_method,
           r.api_path, r.needs_confirmation, r.safe_to_repeat, r.access_review,
@@ -167,6 +170,13 @@ export function createAccessApi(sql: Sql, github: FindGithub = githubFromEnv) {
           return json(res, 422, { error: "Choose what is not a secret, and give your name and a reason." });
         }
         const result = await notSecrets(sql, projectSlug, Number(parts[3]) || 0, parsed.data);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+      }
+
+      if (req.method === "POST" && parts[2] === "analyses" && parts[4] === "publish") {
+        const parsed = publishTickedSchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await publishTicked(sql, projectSlug, Number(parts[3]) || 0, parsed.data);
         return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
       }
 

@@ -21,39 +21,11 @@
  * Nothing here knows what any tool does. It compares fields.
  */
 import { randomUUID } from "node:crypto";
+import type { TransactionSql } from "postgres";
 import { z } from "zod";
+import { accessRelevantChange, type ComparedTool } from "./comparing.js";
 import type { Sql } from "./db.js";
 import { whyNotServable } from "./reviewing.js";
-
-/** The fields that decide whether the permission question has changed (blueprint 8.8). */
-type ComparedTool = {
-  tool_name: string;
-  api_method: string;
-  api_path: string;
-  effect: string;
-  needs_confirmation: boolean;
-  safe_to_repeat: boolean;
-  connection_type: string;
-};
-
-/**
- * Has anything changed that should reset access?
- *
- * Description and inputs are deliberately NOT compared: a clearer description does not
- * change who should be allowed to use a tool. Operation, effect and risk are.
- */
-export function accessRelevantChange(before: ComparedTool, after: ComparedTool): boolean {
-  return (
-    before.api_method !== after.api_method ||
-    before.api_path !== after.api_path ||
-    before.effect !== after.effect ||
-    before.needs_confirmation !== after.needs_confirmation ||
-    before.safe_to_repeat !== after.safe_to_repeat ||
-    // How the app is reached is part of what the tool does, so a switch between an HTTP
-    // call and a Phase 2 adapter resets access too.
-    before.connection_type !== after.connection_type
-  );
-}
 
 export type ToolReview = {
   toolName: string;
@@ -66,14 +38,16 @@ export type ToolReview = {
 const COMPARED_COLUMNS = `tool_name, api_method, api_path, effect, needs_confirmation,
   safe_to_repeat, connection_type`;
 
-async function versionById(sql: Sql, projectSlug: string, versionId: string) {
+type Tx = TransactionSql<{ utc: Date }>;
+
+async function versionById(sql: Sql | Tx, projectSlug: string, versionId: string) {
   const rows = await sql<{ id: string; number: number; status: string }[]>`
     select id, number, status from version
     where id = ${versionId} and project_slug = ${projectSlug} limit 1`;
   return rows[0];
 }
 
-async function liveVersion(sql: Sql, projectSlug: string) {
+async function liveVersion(sql: Sql | Tx, projectSlug: string) {
   const rows = await sql<{ id: string; number: number }[]>`
     select id, number from version
     where project_slug = ${projectSlug} and status = 'live' limit 1`;
@@ -91,77 +65,86 @@ export async function prepareAccess(
   projectSlug: string,
   draftVersionId: string,
   preparedBy: string,
-): Promise<{ ok: true; copiedFrom: string | null; tools: ToolReview[] } | { ok: false; reason: string }> {
-  const draft = await versionById(sql, projectSlug, draftVersionId);
+): Promise<Prepared> {
+  return await sql.begin((tx) => prepareIn(tx, projectSlug, draftVersionId, preparedBy));
+}
+type Prepared = { ok: true; copiedFrom: string | null; tools: ToolReview[] } | { ok: false; reason: string };
+
+/** The same inside a larger change (publish-ticked.ts). */
+export async function prepareIn(
+  tx: Tx,
+  projectSlug: string,
+  draftVersionId: string,
+  preparedBy: string,
+): Promise<Prepared> {
+  const draft = await versionById(tx, projectSlug, draftVersionId);
   if (!draft) return { ok: false, reason: "no such version for this app" };
   if (draft.status !== "draft") return { ok: false, reason: "that version is not a draft" };
 
-  const previous = await liveVersion(sql, projectSlug);
+  const previous = await liveVersion(tx, projectSlug);
 
-  return await sql.begin(async (tx) => {
-    // Locked and read again: a decision about one of its tools must not land in between.
-    const [still] = await tx`select status from version where id = ${draftVersionId} for update`;
-    if (still?.status !== "draft") return { ok: false as const, reason: "that version is not a draft" };
-    const draftTools = await tx<ComparedTool[]>`
+  // Locked and read again: a decision about one of its tools must not land in between.
+  const [still] = await tx`select status from version where id = ${draftVersionId} for update`;
+  if (still?.status !== "draft") return { ok: false as const, reason: "that version is not a draft" };
+  const draftTools = await tx<ComparedTool[]>`
       select ${tx.unsafe(COMPARED_COLUMNS)} from capability_record
       where version_id = ${draftVersionId} and status = 'approved'`;
-    const previousTools = previous
-      ? await tx<ComparedTool[]>`
+  const previousTools = previous
+    ? await tx<ComparedTool[]>`
           select ${tx.unsafe(COMPARED_COLUMNS)} from capability_record
           where version_id = ${previous.id} and status = 'approved'`
-      : [];
-    const before = new Map(previousTools.map((t) => [t.tool_name, t]));
+    : [];
+  const before = new Map(previousTools.map((t) => [t.tool_name, t]));
 
-    // Start from nothing. Everything that ends up granted is granted by this function on
-    // purpose, so a bug here removes access rather than inventing it.
-    await tx`delete from access_change where version_id = ${draftVersionId}`;
-    await tx`delete from access_setting where version_id = ${draftVersionId}`;
+  // Start from nothing. Everything that ends up granted is granted by this function on
+  // purpose, so a bug here removes access rather than inventing it.
+  await tx`delete from access_change where version_id = ${draftVersionId}`;
+  await tx`delete from access_setting where version_id = ${draftVersionId}`;
 
-    const tools: ToolReview[] = [];
-    for (const tool of draftTools) {
-      const old = before.get(tool.tool_name);
-      const comparison: ToolReview["comparison"] = !old
-        ? "new"
-        : accessRelevantChange(old, tool)
-          ? "changed"
-          : "unchanged";
+  const tools: ToolReview[] = [];
+  for (const tool of draftTools) {
+    const old = before.get(tool.tool_name);
+    const comparison: ToolReview["comparison"] = !old
+      ? "new"
+      : accessRelevantChange(old, tool)
+        ? "changed"
+        : "unchanged";
 
-      let access: ToolReview["access"] = [];
-      if (comparison === "unchanged" && previous) {
-        const carried = await tx<{ customer_id: string; allowed: boolean }[]>`
+    let access: ToolReview["access"] = [];
+    if (comparison === "unchanged" && previous) {
+      const carried = await tx<{ customer_id: string; allowed: boolean }[]>`
           select customer_id, allowed from access_setting
           where version_id = ${previous.id} and tool_name = ${tool.tool_name}`;
-        for (const row of carried) {
-          await tx`
+      for (const row of carried) {
+        await tx`
             insert into access_setting (id, version_id, customer_id, tool_name, allowed)
             values (${randomUUID()}, ${draftVersionId}, ${row.customer_id}, ${tool.tool_name},
                     ${row.allowed})`;
-          // Written down like any other change: "who gave this customer access?" must never
-          // answer "nobody knows, it was carried over".
-          await tx`
+        // Written down like any other change: "who gave this customer access?" must never
+        // answer "nobody knows, it was carried over".
+        await tx`
             insert into access_change
               (id, version_id, customer_id, tool_name, allowed, previous, changed_by, reason)
             values (${randomUUID()}, ${draftVersionId}, ${row.customer_id}, ${tool.tool_name},
                     ${row.allowed}, null, ${preparedBy}, ${`copied from v${previous.number}`})`;
-        }
-        access = carried.map((r) => ({ customerId: r.customer_id, allowed: r.allowed }));
       }
+      access = carried.map((r) => ({ customerId: r.customer_id, allowed: r.allowed }));
+    }
 
-      // A changed tool blocks publishing until the developer says it is right.
-      const accessReview = comparison === "changed" ? "pending" : "not_required";
-      await tx`
+    // A changed tool blocks publishing until the developer says it is right.
+    const accessReview = comparison === "changed" ? "pending" : "not_required";
+    await tx`
         update capability_record set access_review = ${accessReview}
         where version_id = ${draftVersionId} and tool_name = ${tool.tool_name}`;
 
-      tools.push({ toolName: tool.tool_name, comparison, accessReview, access });
-    }
+    tools.push({ toolName: tool.tool_name, comparison, accessReview, access });
+  }
 
-    await tx`
+  await tx`
       update version set access_copied_from = ${previous?.id ?? null}, access_prepared = true
       where id = ${draftVersionId}`;
 
-    return { ok: true as const, copiedFrom: previous?.id ?? null, tools };
-  });
+  return { ok: true as const, copiedFrom: previous?.id ?? null, tools };
 }
 
 /** What review shows: each tool, how it compares, and the access as it currently stands. */
@@ -223,63 +206,70 @@ export async function publish(
   projectSlug: string,
   versionId: string,
   publishedBy: string,
-): Promise<{ ok: true; previousVersionId: string | null } | { ok: false; reason: string }> {
-  const draft = await versionById(sql, projectSlug, versionId);
+): Promise<Published> {
+  return await sql.begin((tx) => publishIn(tx, projectSlug, versionId, publishedBy));
+}
+type Published = { ok: true; previousVersionId: string | null } | { ok: false; reason: string };
+
+/** The same inside a larger change, which has to undo everything when this refuses. */
+export async function publishIn(
+  tx: Tx,
+  projectSlug: string,
+  versionId: string,
+  publishedBy: string,
+): Promise<Published> {
+  const draft = await versionById(tx, projectSlug, versionId);
   if (!draft) return { ok: false, reason: "no such version for this app" };
   if (draft.status !== "draft") return { ok: false, reason: "that version is not a draft" };
 
-  return await sql.begin(async (tx) => {
-    const [still] = await tx<
-      { status: string; access_prepared: boolean; access_copied_from: string | null }[]
-    >`
+  const [still] = await tx<{ status: string; access_prepared: boolean; access_copied_from: string | null }[]>`
       select status, access_prepared, access_copied_from from version where id = ${versionId} for update`;
-    if (still?.status !== "draft") return { ok: false as const, reason: "that version is not a draft" };
+  if (still?.status !== "draft") return { ok: false as const, reason: "that version is not a draft" };
 
-    const current = await tx<{ id: string }[]>`
+  const current = await tx<{ id: string }[]>`
       select id from version
       where project_slug = ${projectSlug} and status = 'live' for update`;
-    // The comparison is only worth something if it was made with these tools and with the
-    // version that is live now.
-    if (!still.access_prepared || still.access_copied_from !== (current[0]?.id ?? null)) {
-      return {
-        ok: false as const,
-        reason: "prepare access first: it has not been compared with the live version",
-      };
-    }
-    const pending = await tx<{ tool_name: string }[]>`
+  // The comparison is only worth something if it was made with these tools and with the
+  // version that is live now.
+  if (!still.access_prepared || still.access_copied_from !== (current[0]?.id ?? null)) {
+    return {
+      ok: false as const,
+      reason: "prepare access first: it has not been compared with the live version",
+    };
+  }
+  const pending = await tx<{ tool_name: string }[]>`
       select tool_name from capability_record
       where version_id = ${versionId} and access_review = 'pending'`;
-    if (pending.length > 0) {
-      return {
-        ok: false as const,
-        reason: `these tools changed and their access is not confirmed yet: ${pending
-          .map((t) => t.tool_name)
-          .join(", ")}`,
-      };
-    }
-    // Chosen once for the app. Written into the tools here, so a later choice never changes what is live.
-    const [project] = await tx`select identity_mechanism from project where slug = ${projectSlug} for share`;
-    if (!project?.identity_mechanism) {
-      return {
-        ok: false as const,
-        reason: "choose first how your app learns who the customer is, under Project settings",
-      };
-    }
-    await tx`
+  if (pending.length > 0) {
+    return {
+      ok: false as const,
+      reason: `these tools changed and their access is not confirmed yet: ${pending
+        .map((t) => t.tool_name)
+        .join(", ")}`,
+    };
+  }
+  // Chosen once for the app. Written into the tools here, so a later choice never changes what is live.
+  const [project] = await tx`select identity_mechanism from project where slug = ${projectSlug} for share`;
+  if (!project?.identity_mechanism) {
+    return {
+      ok: false as const,
+      reason: "choose first how your app learns who the customer is, under Project settings",
+    };
+  }
+  await tx`
       update capability_record r set identity_mechanism = p.identity_mechanism from project p
       where p.slug = ${projectSlug} and r.version_id = ${versionId} and r.status = 'approved'`;
-    const problems = await whyNotServable(tx, versionId);
-    if (problems.length > 0) {
-      return { ok: false as const, reason: `cannot publish: ${problems.join("; ")}` };
-    }
-    if (current[0]) {
-      await tx`update version set status = 'old' where id = ${current[0].id}`;
-    }
-    await tx`
+  const problems = await whyNotServable(tx, versionId);
+  if (problems.length > 0) {
+    return { ok: false as const, reason: `cannot publish: ${problems.join("; ")}` };
+  }
+  if (current[0]) {
+    await tx`update version set status = 'old' where id = ${current[0].id}`;
+  }
+  await tx`
       update version set status = 'live', published_at = now(), published_by = ${publishedBy}
       where id = ${versionId}`;
-    return { ok: true as const, previousVersionId: current[0]?.id ?? null };
-  });
+  return { ok: true as const, previousVersionId: current[0]?.id ?? null };
 }
 
 /**

@@ -475,6 +475,15 @@ ALTER TABLE "project" ADD COLUMN IF NOT EXISTS "identity_mechanism" jsonb;
 -- The part of an address that a developer lets the customer's pass fill in, such as userId.
 ALTER TABLE "capability_record" ADD COLUMN IF NOT EXISTS "customer_in_address" text;
 ALTER TABLE "ai_consent" ADD COLUMN IF NOT EXISTS "source_repo_id" text;
+
+-- Whether a proposal was made since the worker reads which inputs the code needs. Without that, a
+-- tool can lack one and nobody is told, so it cannot be approved. The worker writes true. An older
+-- analysis counts when any of its rows holds something that only the newer worker wrote.
+ALTER TABLE "proposal" ADD COLUMN IF NOT EXISTS "inputs_checked" boolean NOT NULL DEFAULT false;
+UPDATE "proposal" p SET "inputs_checked" = true
+WHERE NOT p."inputs_checked" AND EXISTS (
+  SELECT 1 FROM "proposal" q LEFT JOIN "capability_record" r ON r."id" = q."capability_record_id"
+  WHERE q."job_id" = p."job_id" AND (q."needed_inputs" <> '[]'::jsonb OR r."other_addresses" IS NOT NULL));
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

@@ -14,6 +14,9 @@
  *     later choice changes nothing that is live
  *   - publishing looks again, so nothing reaches customers by a way around the approval form
  *   - publishing needs a comparison with the version that is live now, for the tools it holds now
+ *   - the one Publish button publishes exactly the ticked tools, as they were on the screen, or
+ *     changes nothing at all
+ *   - a sign-in route, and a tool from before the inputs were checked, are refused everywhere
  */
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -440,6 +443,229 @@ describe("publishing looks again", () => {
     expect((await publish()).status).toBe(200);
     expect((await call(alice, "create_ticket", { title: "Still allowed" })).ok).toBe(true);
     expect((await call(bob, "create_ticket", { title: "Still not" })).ok).toBe(false);
+  });
+});
+
+describe("the one Publish button", () => {
+  /** What the page sends for these ticks, with every changed tool confirmed. */
+  const button = async (names: string[], over: object = {}) => {
+    const ticked = names.map((n) => ({ proposalId: named(n).proposalId, tool: named(n).tool }));
+    const body = {
+      publishedBy: "sara",
+      ticked,
+      comparedWith: review.live?.id ?? null,
+      confirmedChanges: names.filter((n) => named(n).comparison === "changed"),
+      ...over,
+    };
+    const res = await fetch(`${API}/analyses/${number}/publish`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const out = { status: res.status, body: (await res.json()) as { version?: number; error?: string } };
+    await reload();
+    return out;
+  };
+  const statuses = () => Object.fromEntries(review.tools.map((t) => [t.tool.toolName, t.status]));
+  const decisions = async () => Number((await rt.sql`select count(*) as n from review_decision`)[0]?.n);
+  /** Refused, and it is as if the button was never clicked. */
+  const refused = async (names: string[], why: string, over: object = {}) => {
+    const before = [statuses(), await decisions(), await versionRow()];
+    expect(await button(names, over)).toMatchObject({
+      status: 409,
+      body: { error: expect.stringContaining(why) },
+    });
+    expect([statuses(), await decisions(), await versionRow()]).toEqual(before);
+    expect(await visible(alice)).toEqual(["close_my_ticket", "create_ticket", "list_my_tickets"]); // still v1
+  };
+  const versionRow = async () => ({
+    ...(await rt.sql`select status, access_prepared from version where id = ${versionId}`)[0],
+  });
+
+  it("22. only the ticked tools go live, each with a decision and a name", async () => {
+    const out = await button(["list_my_tickets"]);
+    expect(out).toMatchObject({ status: 200, body: { version: review.version?.number } });
+    expect(statuses()).toEqual({
+      list_my_tickets: "approved",
+      create_ticket: "proposed",
+      close_my_ticket: "proposed",
+      get_ticket: "proposed",
+    });
+    expect(named("list_my_tickets").decidedBy).toBe("sara");
+    expect(review.version?.status).toBe("live");
+    // Changed tools start with nobody, whoever had them before.
+    expect(await visible(alice)).toEqual([]);
+    await sara.set("helpdesk", {
+      customerId: "alice",
+      toolName: "list_my_tickets",
+      allowed: true,
+      changedBy: "sara",
+    });
+    expect((await call(alice, "list_my_tickets")).ok).toBe(true);
+    expect((await call(alice, "create_ticket", { title: "x" })).ok).toBe(false);
+  });
+
+  it("23. a tool approved earlier and not ticked now is left out, and the record says so", async () => {
+    await approve("create_ticket");
+    expect((await button(["list_my_tickets"])).status).toBe(200);
+    expect(named("create_ticket")).toMatchObject({
+      status: "rejected",
+      reason: expect.stringContaining("Not ticked when version"),
+    });
+  });
+
+  it("24. a tool with a problem or an open question is refused, and so is all that came with it", async () => {
+    await refused(["list_my_tickets", "get_ticket"], "No ownership check");
+    await analyse({
+      "GET /tickets/{id}": { findings: [] },
+      "POST /tickets": { needsConfirmation: "unknown" },
+    });
+    expect(named("get_ticket").open.join()).toContain("your app itself checks who");
+    await refused(["list_my_tickets", "get_ticket"], "open it first");
+    expect(named("create_ticket").open).toEqual(["answer what the code did not settle"]);
+    await refused(["list_my_tickets", "create_ticket"], "open it first");
+    expect(named("list_my_tickets").open).toEqual([]);
+    // Once answered in the form, the tick is enough.
+    expect((await approve("get_ticket", {}, { ownershipChecked: true })).status).toBe(200);
+    expect(named("get_ticket").open).toEqual([]);
+    expect((await button(["list_my_tickets", "get_ticket"])).status).toBe(200);
+  });
+
+  it("25. what goes live is what was on the screen", async () => {
+    const seen = named("create_ticket");
+    const ticked = [{ proposalId: seen.proposalId, tool: seen.tool }];
+    await approve("create_ticket", { description: "Somebody else changed this." });
+    await refused(["create_ticket"], "was changed since you opened this page", { ticked });
+  });
+
+  it("26. every changed tool is confirmed by name, and a new or unchanged one needs nothing", async () => {
+    expect(named("list_my_tickets").comparison).toBe("changed");
+    await refused(["list_my_tickets"], "not confirmed yet", { confirmedChanges: ["create_ticket"] });
+    const effect = "Creates a support ticket owned by the signed-in customer."; // as the live tool has it
+    await approve("create_ticket", { effect });
+    await approve("close_my_ticket", { toolName: "shut_ticket" });
+    expect(named("create_ticket").comparison).toBe("unchanged");
+    expect(named("shut_ticket").comparison).toBe("new");
+    expect((await button(["create_ticket", "shut_ticket"], { confirmedChanges: [] })).status).toBe(200);
+    expect(await visible(alice)).toEqual(["create_ticket"]); // kept hers, and the new one starts with nobody
+    expect(await visible(bob)).toEqual([]);
+  });
+
+  it("27. it is compared with the version that is live now, not the one from before", async () => {
+    expect(review.live).toMatchObject({ id: "ver_helpdesk_1", number: 1 });
+    expect(review.live?.toolNames).toEqual(["close_my_ticket", "create_ticket", "list_my_tickets"]);
+    await refused(["list_my_tickets"], "another version went live", { comparedWith: "ver_other" });
+    await refused(["list_my_tickets"], "another version went live", { comparedWith: null });
+  });
+
+  it("28. access taken away on the draft stays away", async () => {
+    await approve("create_ticket", { effect: "Creates a support ticket owned by the signed-in customer." });
+    await sara.prepare("helpdesk", versionId, "sara");
+    const off = { customerId: "alice", toolName: "create_ticket", allowed: false, changedBy: "sara" };
+    expect((await sara.setDraftAccess("helpdesk", versionId, off)).status).toBe(200);
+    expect((await button(["create_ticket"])).status).toBe(200);
+    expect(await visible(alice)).toEqual([]);
+  });
+
+  it("29. nothing is decided while identity is not chosen, and nothing is published twice", async () => {
+    await rt.sql`update project set identity_mechanism = null where slug = 'helpdesk'`;
+    await refused(["list_my_tickets"], "choose first how your app learns who the customer is");
+    await seed();
+    await agree(workerSql);
+    await analyse();
+    expect((await button(["list_my_tickets"])).status).toBe(200);
+    expect(await button(["list_my_tickets"])).toMatchObject({
+      status: 409,
+      body: { error: expect.stringContaining("published already") },
+    });
+  });
+
+  it("30. it takes a name, at least one tool of this analysis, and nothing it does not know", async () => {
+    for (const over of [{ publishedBy: " " }, { ticked: [] }, { force: true }]) {
+      expect((await button(["list_my_tickets"], over)).status).toBe(422);
+    }
+    const ticked = [{ proposalId: "of-another-analysis", tool: named("list_my_tickets").tool }];
+    await refused([], "does not belong to this analysis", { ticked });
+  });
+
+  it("31. the Versions page knows which analysis a draft comes from", async () => {
+    const { versions } = (await (await fetch(`${API}/dashboard`)).json()) as {
+      versions: { id: string; analysis: number | null }[];
+    };
+    expect(versions.find((v) => v.id === versionId)?.analysis).toBe(number);
+    expect(versions.find((v) => v.id === "ver_helpdesk_1")?.analysis).toBeNull();
+  });
+
+  it("32. the risk level comes from the address, whatever the AI wrote", async () => {
+    await analyse({ "POST /tickets/close": { effect: "Changes nothing at all.", needsConfirmation: false } });
+    const levels = Object.fromEntries(review.tools.map((t) => [t.tool.toolName, t.risk.level]));
+    expect(levels).toEqual({
+      close_my_ticket: "high",
+      create_ticket: "medium",
+      get_ticket: "low",
+      list_my_tickets: "low",
+    });
+    expect(named("create_ticket").risk.why).toBe("It adds or changes something.");
+  });
+
+  const everyWay = async (name: string, why: string) => {
+    expect(named(name).locks.join()).toContain(why);
+    expect((await approve(name)).body.error).toContain(why);
+    await refused([name], why);
+    // Marked approved behind the form's back.
+    await rt.sql`update capability_record set status = 'approved' where version_id = ${versionId} and tool_name = ${name}`;
+    await reload();
+    await refused([name], why);
+    await sara.prepare("helpdesk", versionId, "sara");
+    await sara.confirm("helpdesk", versionId, name, "sara");
+    expect((await publish()).body.error).toContain(why);
+  };
+  it("33. a tool analyzed before the inputs were checked cannot be approved or published", async () => {
+    await rt.sql`update proposal set inputs_checked = false where project_slug = 'helpdesk'`;
+    await reload();
+    await everyWay("list_my_tickets", "it has to be analyzed again");
+  });
+  it("34. nor can a sign-in route", async () => {
+    await rt.sql`update proposal set api_path = '/login' where id = ${named("create_ticket").proposalId}`;
+    await rt.sql`update capability_record set api_path = '/login' where version_id = ${versionId} and tool_name = 'create_ticket'`;
+    await reload();
+    expect(named("create_ticket").notSuitable).toContain("Signing in belongs in your own app");
+    expect(named("list_my_tickets").notSuitable).toBeNull();
+    await everyWay("create_ticket", "not suitable as a tool");
+  });
+  it("35. taking the password out of the inputs does not make it one that may", async () => {
+    const drafted = { type: "object", properties: { title: {}, password: { type: "string" } } };
+    await rt.sql`update proposal set input_schema = ${rtJson(drafted)}::jsonb where id = ${named("create_ticket").proposalId}`;
+    await reload();
+    await everyWay("create_ticket", "A password would pass through the AI");
+  });
+});
+
+describe("analyses from before the inputs were checked", () => {
+  const checked = async () =>
+    (
+      await rt.sql`select distinct p.inputs_checked as c from proposal p join job j on j.id = p.job_id
+      where j.project_slug = 'helpdesk' and j.number = ${number}`
+    ).map((r) => r.c);
+  it("36. a new analysis counts, and an older one only when it holds something newer code wrote", async () => {
+    expect(await checked()).toEqual([true]);
+    const forget = () => rt.sql`update proposal set inputs_checked = false where project_slug = 'helpdesk'`;
+    const kept = await rt.sql`select id, needed_inputs from proposal where needed_inputs <> '[]'::jsonb`;
+    await rt.sql`update proposal set needed_inputs = '[]'::jsonb where project_slug = 'helpdesk'`;
+    await forget();
+    await push();
+    expect(await checked()).toEqual([true]); // it knows the app's other addresses
+    await rt.sql`update capability_record set other_addresses = null where project_slug = 'helpdesk'`;
+    for (const k of kept) {
+      await rt.sql`update proposal set needed_inputs = ${rtJson(k.needed_inputs)}::jsonb where id = ${k.id}`;
+    }
+    await forget();
+    await push();
+    expect(await checked()).toEqual([true]); // it knows which inputs the code reads
+    await rt.sql`update proposal set needed_inputs = '[]'::jsonb where project_slug = 'helpdesk'`;
+    await forget();
+    await push();
+    expect(await checked()).toEqual([false]);
   });
 });
 

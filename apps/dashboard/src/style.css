@@ -1430,3 +1430,65 @@ dialog.wide {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+.proposals .what {
+  min-width: 210px;
+  max-width: 340px;
+  white-space: normal;
+}
+.proposals .what small {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.proposals .tickCell input {
+  width: 18px;
+  height: 18px;
+}
+.published {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.published p {
+  margin: 0;
+}
+.endpoint {
+  flex-wrap: wrap;
+}
+.endpoint code {
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.secrets details,
+.secrets .selectAll {
+  margin: 12px 0;
+}
+.secrets summary {
+  cursor: pointer;
+}
+.secrets .selectAll {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.app .badge.warning {
+  margin: 0;
+  padding: 4px 9px;
+  border-radius: 20px;
+}
+.proposals .finding {
+  min-width: 130px;
+  max-width: 210px;
+  white-space: normal;
+}
+.proposals .finding span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.decide.lastLook {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}

@@ -16,14 +16,17 @@ export type Loaded = {
 export function WithAnalyses({
   slug,
   empty,
+  start = 0,
   children,
 }: {
   slug: string;
+  /** The analysis to open. 0 is the newest. */
+  start?: number;
   /** Said while there is no analysis yet. */
   empty: string;
   children: (loaded: Loaded) => ReactNode;
 }) {
-  const [number, setNumber] = useState(0); // 0 is the newest, whichever that is
+  const [number, setNumber] = useState(start); // 0 is the newest, whichever that is
   const query = useQuery<{ analyses: Analysis[] } & Setup>({
     queryKey: ["analyses", slug],
     queryFn: () => api(slug, "analyses"),

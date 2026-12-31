@@ -44,7 +44,7 @@ import { Customers } from "./Customers";
 import { Projects, Settings } from "./Projects";
 import { Proposals } from "./Proposals";
 import { FoundInCode } from "./FoundInCode";
-import { CheckThePass, ChooseFirst } from "./Identity";
+import { CheckThePass } from "./Identity";
 import { LiveTools, McpLink } from "./LiveTools";
 const pages = {
   overview: ["Overview", LayoutDashboard],
@@ -73,8 +73,9 @@ const intros: Partial<Record<Page, string>> = {
   found:
     "The operations in your app’s code, listed without AI. They are not tools, and this list gives nobody access.",
   proposals:
-    "Tools the AI suggests for what was found in the code. You approve or reject each one. Approving does not make it live yet.",
-  versions: "Approved tools wait here in a draft. Publishing a draft makes its tools live.",
+    "Tools the AI suggests for what was found in the code. Tick the ones you want and click Publish. The risk level comes from a fixed rule, not from the AI.",
+  versions:
+    "Every version of your tools. You can go back to the one before. New ones are published on the Proposed tools page.",
   pass: "How your app makes sure who the customer is. For the person who works on your app’s code.",
   tools: "Published tools. A customer can use one only if you gave them access.",
 };
@@ -94,6 +95,8 @@ function App() {
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
     [limit, setLimit] = useState(20);
+  /** The analysis to open on Proposed tools. 0 is the newest. */
+  const [analysis, setAnalysis] = useState(0);
   const [actor, setActor] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -137,6 +140,7 @@ function App() {
   function go(p: string) {
     setModal("");
     setMenu(false);
+    setAnalysis(0);
     navigate({ to: "/" + p });
   }
   function edit(g?: Grant) {
@@ -167,7 +171,6 @@ function App() {
     retry: false,
   });
   const draftTools = data?.tools.filter((t) => t.version_id === version?.id) || [];
-  const stops = tools.map((t) => t.tool_name).filter((name) => !draftTools.some((t) => t.tool_name === name));
   const previous = data?.versions.find((v) => v.status === "old" && v.number < (live?.number || 0));
   /** One of the developer's own projects, or the example when `next` is empty. */
   function open(next: string, made = false) {
@@ -213,20 +216,7 @@ function App() {
           });
         }
       } else if (version) {
-        const action = field("action");
-        const body =
-          action === "rollback"
-            ? { by }
-            : action === "prepare"
-              ? { preparedBy: by }
-              : action === "confirm"
-                ? { changedBy: by, toolName: field("tool") }
-                : { publishedBy: by };
-        await api(
-          slug,
-          action === "rollback" ? action : "versions/" + encodeURIComponent(version.id) + "/" + action,
-          body,
-        );
+        await api(slug, "rollback", { by });
       }
       if (slug) {
         await client.invalidateQueries({ queryKey: ["review", slug] });
@@ -354,18 +344,7 @@ function App() {
                         {live ? "Live · v" + live.number : "Nothing published yet"}
                       </span>
                     </div>
-                    <McpLink
-                      live={!!live}
-                      address={"http://localhost:8420/" + (slug || "helpdesk")}
-                      copy={async (address) => {
-                        try {
-                          await navigator.clipboard.writeText(address);
-                          setMessage("Link copied");
-                        } catch {
-                          setMessage("Select the link to copy it");
-                        }
-                      }}
-                    />
+                    <McpLink live={!!live} address={"http://localhost:8420/" + (slug || "helpdesk")} />
                     <button className="heroButton" onClick={() => go("access")}>
                       <Users size={16} />
                       Manage access
@@ -503,7 +482,8 @@ function App() {
                 <Proposals
                   key={slug}
                   slug={slug}
-                  goToVersions={() => go("versions")}
+                  start={analysis}
+                  goToAccess={() => go("access")}
                   goToSettings={() => go("settings")}
                   goToFound={() => go("found")}
                 />
@@ -523,7 +503,7 @@ function App() {
                     ],
                     [
                       "Review",
-                      "The model drafts one tool from selected evidence. Our checks reject a draft whose evidence does not hold up. On a local connection, a developer approves, edits or rejects each tool on the Proposed tools page. A tool that needs a fix in your app cannot be approved.",
+                      "The model drafts one tool from selected evidence. Our checks reject a draft whose evidence does not hold up. On a local connection, a developer ticks the tools to publish on the Proposed tools page, and can edit or reject each one. A tool that needs a fix in your app, or a sign-in route, cannot be ticked.",
                     ],
                     [
                       "Set access",
@@ -531,11 +511,11 @@ function App() {
                     ],
                     [
                       "Publish",
-                      "Review a prepared draft and confirm changed permissions. Its tools are then on the Live tools page.",
+                      "Click Publish on the Proposed tools page, read the ticked tools once more and confirm the changed ones. They are then on the Live tools page.",
                     ],
                     [
                       "Connect",
-                      "After publishing, the MCP link is on the Overview page. Your app gets a signed pass with every call: see Check the pass. Customer sign-in still uses development passes.",
+                      "After publishing, the MCP link is shown with a Copy button, and stays on the Overview page. Your app gets a signed pass with every call: see Check the pass. Customer sign-in still uses development passes.",
                     ],
                     [
                       "Check each call",
@@ -687,73 +667,41 @@ function App() {
                             : "None")}
                     </p>
                   )}
-                  {t.access_review === "pending" && (
-                    <span className="badge refused">Access review required</span>
-                  )}
                 </div>
               ))}
-              {version.status === "draft" && stops.length > 0 && (
-                <p className="warning">
-                  Live now, but not in this version. Publishing takes them away: {stops.join(", ")}.
-                </p>
-              )}
-              {slug && version.status === "draft" && !data?.project.identity_chosen && (
-                <ChooseFirst go={() => go("settings")} />
-              )}
               {!slug ? (
                 <p>This is example data. Open one of your projects to publish or roll back.</p>
-              ) : !reviewAccess.isSuccess || reviewAccess.isFetching ? (
-                <p>Permissions must load before release actions are available.</p>
-              ) : version.status === "draft" || (version.status === "live" && previous) ? (
+              ) : version.status === "draft" ? (
+                version.analysis ? (
+                  <>
+                    <p>
+                      Not published. Only approved tools are listed here. You choose and publish them on the
+                      Proposed tools page.
+                    </p>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => {
+                        go("proposals");
+                        setAnalysis(version.analysis ?? 0);
+                      }}
+                    >
+                      Go to its tools
+                    </button>
+                  </>
+                ) : (
+                  <p>Not published. It was not made by an analysis, so it cannot be published here.</p>
+                )
+              ) : version.status === "live" && previous ? (
                 <>
                   {actorInput}
                   <label className="flex! items-center">
-                    <input type="checkbox" required className="w-auto!" />I reviewed this version and its
-                    permissions.
+                    <input type="checkbox" required className="w-auto!" />I want to go back to version{" "}
+                    {previous.number}, with its tools and permissions.
                   </label>
-                  {version.status === "live" ? (
-                    <>
-                      <input type="hidden" name="action" value="rollback" />
-                      <button className="primary" disabled={busy}>
-                        Roll back to v{previous?.number}
-                      </button>
-                    </>
-                  ) : !version.access_prepared ? (
-                    <>
-                      <p>
-                        Preparation compares this draft with the live version. An unchanged tool keeps its
-                        permissions; a new or changed one starts with none.
-                      </p>
-                      <input type="hidden" name="action" value="prepare" />
-                      <button className="primary" disabled={busy}>
-                        Prepare access
-                      </button>
-                    </>
-                  ) : draftTools.some((t) => t.access_review === "pending") ? (
-                    <>
-                      <input type="hidden" name="action" value="confirm" />
-                      <select name="tool">
-                        {draftTools
-                          .filter((t) => t.access_review === "pending")
-                          .map((t) => (
-                            <option key={t.tool_name}>{t.tool_name}</option>
-                          ))}
-                      </select>
-                      <button className="primary" disabled={busy}>
-                        Confirm access review
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <input type="hidden" name="action" value="publish" />
-                      <button
-                        className="primary"
-                        disabled={busy || !draftTools.length || !data?.project.identity_chosen}
-                      >
-                        Publish v{version.number}
-                      </button>
-                    </>
-                  )}
+                  <button className="primary" disabled={busy}>
+                    Roll back to v{previous.number}
+                  </button>
                 </>
               ) : null}
             </>

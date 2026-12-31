@@ -1,6 +1,7 @@
 import { Lock } from "lucide-react";
 import { useState } from "react";
 import type { Proposal } from "./analyses";
+import { RiskBadge } from "./Publish";
 import { approval, type DecisionBody, type Review, type ReviewedTool } from "./review";
 
 /** Starts empty when the code did not settle the question: a default here would be a guess. */
@@ -77,6 +78,9 @@ export function Decide({
       }}
     >
       <h3>{locked ? "Your decision" : "Edit and decide"}</h3>
+      <p>
+        Risk: <RiskBadge risk={r.risk} /> {r.risk.why} A fixed rule says this, not the AI.
+      </p>
       {!locked && <p>Change anything that is not right, then approve or reject the tool.</p>}
       {r.decidedBy && (
         <p>
@@ -87,12 +91,16 @@ export function Decide({
       {locked ? (
         <div className="entry blocking">
           <b>
-            <Lock size={14} /> Approval is locked
+            <Lock size={14} /> {r.notSuitable ? "Not suitable as a tool" : "Approval is locked"}
           </b>
-          {r.locks.map((why) => (
+          {(r.notSuitable ? [r.notSuitable.replace(/^not suitable as a tool: /, "")] : r.locks).map((why) => (
             <p key={why}>{why}</p>
           ))}
-          <p>Fix this in the app and analyze again, or reject the tool.</p>
+          <p>
+            {r.notSuitable
+              ? "It can never be published. You can leave it, or reject it to record why."
+              : "Fix this and analyze again, or reject the tool."}
+          </p>
         </div>
       ) : (
         <>
@@ -180,9 +188,7 @@ export function Decide({
           Reject
         </button>
       </div>
-      <small>
-        Approving does not publish. Nobody can use the tool until the version goes live and you give access.
-      </small>
+      <small>Approving ticks the tool. Nobody can use it until you publish and give access.</small>
     </form>
   );
 }

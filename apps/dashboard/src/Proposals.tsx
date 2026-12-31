@@ -16,10 +16,10 @@ import {
   sourceLine,
 } from "./analyses";
 import { Decide } from "./Decide";
-import { ChooseFirst } from "./Identity";
 import { api } from "./data";
-import type { DecisionBody, Review, ReviewedTool } from "./review";
-import { Secrets } from "./Secrets";
+import { canTick, isTicked, PublishPanel, RiskBadge, type Ticks } from "./Publish";
+import type { DecisionBody, PublishBody, Review, ReviewedTool } from "./review";
+import { type NotSecretsBody, Secrets } from "./Secrets";
 import savedRun from "./saved-run.json";
 import { type Loaded, WithAnalyses } from "./WithAnalyses";
 
@@ -34,36 +34,33 @@ const NEEDS_FIX = "Needs a fix";
 const answer = (value: string | null) =>
   value === "true" ? "Yes" : value === "false" ? "No" : "Not settled by the code";
 
+/** To the other pages. */
+type Links = { goToAccess?: () => void; goToSettings?: () => void; goToFound?: () => void };
+
 /** Step 2 of 3: what the AI suggested. The saved run is an example for the preview only. */
 export function Proposals({
   slug,
-  goToVersions,
-  goToSettings,
-  goToFound,
-}: {
+  start,
+  ...links
+}: Links & {
   slug: string;
-  goToVersions?: () => void;
-  goToSettings?: () => void;
-  goToFound?: () => void;
+  /** The analysis to open. The newest when it is not given. */
+  start?: number;
 }) {
   if (!slug) return <AnalysisView analysis={saved.analysis} savedAt={saved.savedAt} />;
   return (
     <WithAnalyses
       slug={slug}
+      start={start}
       empty="Nothing has read this project’s code yet, so there are no proposed tools."
     >
-      {(loaded) => (
-        <Proposed
-          {...loaded}
-          slug={slug}
-          goToVersions={goToVersions}
-          goToSettings={goToSettings}
-          goToFound={goToFound}
-        />
-      )}
+      {(loaded) => <Proposed key={loaded.chosen.id} {...loaded} {...links} slug={slug} />}
     </WithAnalyses>
   );
 }
+
+/** Kept while the website is open, so going to the settings and back does not lose them. */
+const keptTicks = new Map<string, Ticks>();
 
 function Proposed({
   slug,
@@ -71,38 +68,55 @@ function Proposed({
   analyses,
   setup,
   refetch,
-  goToVersions,
-  goToSettings,
   goToFound,
-}: Loaded & { slug: string; goToVersions?: () => void; goToSettings?: () => void; goToFound?: () => void }) {
+  ...links
+}: Loaded & Links & { slug: string }) {
   const client = useQueryClient();
   const [actor, setActor] = useState("");
+  const [ticks, setTicks] = useState<Ticks>(keptTicks.get(chosen.id) ?? {});
+  const keep = (next: Ticks) => {
+    keptTicks.set(chosen.id, next);
+    setTicks(next);
+  };
   const review = useQuery<Review>({
     queryKey: ["analysis-review", slug, chosen.number, chosen.status], // a retry adds tools
     queryFn: () => api(slug, `analyses/${chosen.number}/review`),
     enabled: chosen.status === "ready_for_review" || chosen.status === "incomplete",
     retry: false,
   });
+  const reload = () =>
+    Promise.all([
+      review.refetch(),
+      client.invalidateQueries({ queryKey: ["dashboard", slug] }),
+      client.invalidateQueries({ queryKey: ["review", slug] }),
+    ]);
   const reviewing: Reviewing | undefined = review.data && {
+    ...links,
     review: review.data,
     slug,
     actor,
-    goToVersions,
-    goToSettings,
+    ticks,
+    tick: (proposalId, on) => keep({ ...ticks, [proposalId]: on }),
+    publish: async (body) => {
+      try {
+        await api(slug, `analyses/${chosen.number}/publish`, body);
+        keep({});
+      } finally {
+        await reload(); // also when it was refused: the page may be the thing that is out of date
+      }
+    },
     send: async (proposalId, body) => {
       await api(slug, `proposals/${encodeURIComponent(proposalId)}/decision`, body);
       setActor(body.decidedBy);
-      await Promise.all([
-        review.refetch(),
-        client.invalidateQueries({ queryKey: ["dashboard", slug] }),
-        client.invalidateQueries({ queryKey: ["review", slug] }),
-      ]);
+      // The decision is what counts from here: approved is ticked, rejected is not.
+      const { [proposalId]: _, ...others } = ticks;
+      keep(others);
+      await reload();
     },
   };
   return (
     <>
       <AnalysisView
-        key={chosen.id}
         analysis={chosen}
         reviewing={reviewing}
         workerMissing={!setup.worker}
@@ -135,8 +149,11 @@ export type Reviewing = {
   review: Review;
   slug: string;
   actor: string;
-  goToVersions?: () => void;
+  goToAccess?: () => void;
   goToSettings?: () => void;
+  ticks: Ticks;
+  tick: (proposalId: string, on: boolean) => void;
+  publish: (body: PublishBody) => Promise<void>;
   send: (proposalId: string, body: DecisionBody) => Promise<void>;
 };
 
@@ -145,12 +162,15 @@ export const canEdit = (review?: Review, tool?: ReviewedTool) =>
   review?.version?.status === "draft" && tool?.locks.length === 0;
 /** A sound draft of an operation with a blocking finding: the app needs a change first. */
 const needsFix = (p: Proposal) => p.outcome === "accepted" && p.findings.some((f) => f.level === "blocking");
+const UNSUITABLE = "Not suitable as a tool";
 
 /** A sound draft of an unsafe operation is not a pass: a green badge over that would mislead. */
 function Outcome({ proposal: p, reviewed }: { proposal: Proposal; reviewed?: ReviewedTool }) {
   if (reviewed?.status === "approved") return <span className="badge success">Approved</span>;
   if (reviewed?.status === "rejected") return <span className="badge refused">Rejected by you</span>;
+  if (reviewed?.notSuitable) return <span className="badge refused">{UNSUITABLE}</span>;
   const fix = needsFix(p);
+  if (!fix && reviewed?.locks.length) return <span className="badge warning">Analyze again</span>;
   const tone = fix || p.outcome === "rejected" ? "refused" : p.outcome === "accepted" ? "success" : "";
   if (p.canRetry) return <span className="badge warning notDone">Not done yet</span>;
   return <span className={`badge ${tone}`}>{fix ? NEEDS_FIX : (OUTCOMES[p.outcome] ?? p.outcome)}</span>;
@@ -160,8 +180,13 @@ const NO_AI = ["blocked", "failed", "not_supported", "no_routes"];
 const DemoBadge = () => <span className="badge warning demoLabel">{DEMO_LABEL}</span>;
 
 /** The one line that says most about a proposal: its worst finding, or why there is no tool. */
-const summary = (p: Proposal) =>
-  blockingFirst(p.findings)[0]?.message ?? p.problems[0]?.message ?? p.reasonDismissed ?? p.detail ?? "None";
+const summary = (p: Proposal, reviewed?: ReviewedTool) =>
+  reviewed?.locks[0]?.replace(/^(not suitable as a tool|fix this first): /, "") ??
+  blockingFirst(p.findings)[0]?.message ??
+  p.problems[0]?.message ??
+  p.reasonDismissed ??
+  p.detail ??
+  "None";
 
 /** One analysis. Shared by the saved run and live ones, so neither can lose its label. */
 export function AnalysisView({
@@ -178,7 +203,7 @@ export function AnalysisView({
   /** Nobody is there to run it. Only matters while it is unfinished. */
   workerMissing?: boolean;
   /** Says that what stopped this analysis is not a secret. Absent for the saved run. */
-  notSecrets?: (body: { ids: number[]; decidedBy: string; reason: string }) => Promise<void>;
+  notSecrets?: (body: NotSecretsBody) => Promise<void>;
   /** The button that asks for what is missing. Only for an incomplete analysis. */
   retry?: ReactNode;
   /** To the page that lists what could not be read. */
@@ -191,7 +216,8 @@ export function AnalysisView({
   const action = (p: Proposal) => {
     if (reviewing?.review.version?.status !== "draft" || !decided(p)) return "View";
     if (!editable(p)) return "Review"; // it can only be rejected
-    return decided(p)?.status === "proposed" ? "Review and edit" : "Change";
+    if (decided(p)?.status !== "proposed") return "Change";
+    return decided(p)?.open.length ? "Answer first" : "Review and edit";
   };
   const [open, setOpen] = useState<Proposal>();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -203,15 +229,19 @@ export function AnalysisView({
   const unfinished = isUnfinished(a);
   /** Not when it stopped before the AI. With tools to show it always was, also when no name was kept. */
   const usedAi = !!a.modelId || a.proposals.length > 0 || !(unfinished || NO_AI.includes(a.status));
-  const toFix = a.proposals.filter(needsFix).length;
+  const toFix = a.proposals.filter((p) => needsFix(p) && !decided(p)?.notSuitable).length;
   const waiting = a.proposals.filter((p) => p.canRetry).length;
-  const passed = a.proposals.filter((p) => p.outcome === "accepted").length - toFix;
+  const passed = a.proposals.filter(
+    (p) => p.outcome === "accepted" && !needsFix(p) && !decided(p)?.locks.length,
+  ).length;
+  /** A tool was drafted, and it can never be one, or not before another analysis. */
+  const unusable = a.proposals.some((p) => decided(p)?.locks.length && !needsFix(p));
   const stats = [
     { title: "Operations read", value: a.proposals.length, icon: ScanSearch, color: "#39e1c8" },
     { title: "Passed our checks", value: passed, icon: CheckCircle2, color: "#43d9aa" },
     { title: NEEDS_FIX, value: toFix, icon: ShieldOff, color: "#ffab69" },
     {
-      title: waiting > 0 ? "Not done yet or no tool" : "No tool",
+      title: waiting > 0 ? "Not done yet or no tool" : unusable ? "No usable tool" : "No tool",
       value: a.proposals.length - passed - toFix,
       icon: CircleSlash,
       color: "#a89af8",
@@ -265,7 +295,10 @@ export function AnalysisView({
             <table className="proposals">
               <thead>
                 <tr>
-                  {["Tool", "Operation", "Result", "Main finding", ""].map((t) => (
+                  {(reviewing
+                    ? ["Publish", "Tool", "Risk", "Asks first", "Result", "Main finding", ""]
+                    : ["Tool", "Result", "Main finding", ""]
+                  ).map((t) => (
                     <th key={t}>{t}</th>
                   ))}
                 </tr>
@@ -273,17 +306,25 @@ export function AnalysisView({
               <tbody>
                 {a.proposals.map((p) => (
                   <tr key={p.id} onClick={() => setOpen(p)}>
-                    <td>
-                      <button className="code">{p.toolName ?? "No tool"}</button>
+                    {reviewing && <Tick reviewing={reviewing} tool={decided(p)} />}
+                    <td className="what">
+                      <button className="code">{decided(p)?.tool.toolName ?? p.toolName ?? "No tool"}</button>
+                      <small>{decided(p)?.tool.effect ?? p.effect}</small>
+                      <small>
+                        {p.apiMethod} {p.apiPath}
+                      </small>
                     </td>
-                    <td>
-                      {p.apiMethod} {p.apiPath}
-                    </td>
+                    {reviewing && (
+                      <>
+                        <td>{decided(p) && <RiskBadge risk={decided(p)!.risk} />}</td>
+                        <td>{decided(p) && asksFirst(p, decided(p)!)}</td>
+                      </>
+                    )}
                     <td>
                       <Outcome proposal={p} reviewed={decided(p)} />
                     </td>
-                    <td className="finding" title={summary(p)}>
-                      {summary(p)}
+                    <td className="finding" title={summary(p, decided(p))}>
+                      <span>{summary(p, decided(p))}</span>
                     </td>
                     <td>
                       <button className="open">
@@ -298,7 +339,7 @@ export function AnalysisView({
         )}
       </section>
       {reviewing?.review.version ? (
-        <DraftVersion reviewing={reviewing} />
+        <PublishPanel {...reviewing} link={`http://localhost:8420/${reviewing.slug}`} />
       ) : (
         a.proposals.length > 0 && (
           <small>
@@ -336,37 +377,35 @@ export function AnalysisView({
   );
 }
 
-/** What has been decided so far, and the way to publishing. */
-export function DraftVersion({
-  reviewing: { review, goToVersions, goToSettings },
+/** Not settled by the code, and nobody answered yet, is neither a yes nor a no. */
+const asksFirst = (p: Proposal, t: ReviewedTool) =>
+  t.status === "proposed" && p.needsConfirmation === "unknown"
+    ? "You decide"
+    : t.tool.needsConfirmation
+      ? "Yes"
+      : "No";
+
+/** The box that puts a tool in the version. It cannot be ticked while something is in the way. */
+function Tick({
+  reviewing: { review, ticks, tick },
+  tool: t,
 }: {
   reviewing: Reviewing;
+  tool?: ReviewedTool;
 }) {
-  const count = (status: string) => review.tools.filter((t) => t.status === status).length;
-  const approved = count("approved");
-  const waiting = count("proposed");
-  if (review.version?.status !== "draft") {
-    return (
-      <small>
-        Version {review.version?.number} from this analysis has been published. To propose changes, analyze
-        again.
-      </small>
-    );
-  }
+  if (!t || review.version?.status !== "draft") return <td />;
+  const allowed = canTick(review, t);
   return (
-    <section className="card">
-      <div className="line">
-        <h3>Draft version {review.version.number}</h3>
-        <button className="primary" disabled={approved === 0} onClick={goToVersions}>
-          Review and publish
-        </button>
-      </div>
-      <p>
-        {approved} approved, {count("rejected")} rejected, {waiting} not decided. Only approved tools are
-        published. No customer can use any of this yet.
-      </p>
-      {!review.identityChosen && <ChooseFirst go={goToSettings} />}
-    </section>
+    <td className="tickCell" onClick={(e) => allowed && e.stopPropagation()}>
+      <input
+        type="checkbox"
+        aria-label={`Publish ${t.tool.toolName}`}
+        title={allowed ? undefined : (t.locks[0] ?? `Open it first: ${t.open[0]}`)}
+        disabled={!allowed}
+        checked={isTicked(review, ticks, t)}
+        onChange={(e) => tick(t.proposalId, e.target.checked)}
+      />
+    </td>
   );
 }
 

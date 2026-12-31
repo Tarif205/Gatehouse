@@ -110,7 +110,7 @@ it("a live tool that a free model drafted keeps its label", () => {
 
 it("the MCP link is shown only once something is published", () => {
   const link = (live: boolean) =>
-    renderToStaticMarkup(<McpLink live={live} address="http://localhost:1/shop" copy={() => {}} />);
+    renderToStaticMarkup(<McpLink live={live} address="http://localhost:1/shop" />);
   expect(link(true)).toContain("http://localhost:1/shop");
   expect(link(false)).not.toContain("localhost");
   expect(link(false)).toContain("once you publish");
