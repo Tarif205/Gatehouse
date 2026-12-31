@@ -109,6 +109,11 @@ export function preview(): Snapshot {
     })),
   };
 }
+/** Only the tools of the version that is live. Every other one is a draft, or was replaced. */
+export function liveTools(data: Snapshot): Tool[] {
+  const live = data.versions.find((v) => v.status === "live");
+  return live ? data.tools.filter((t) => t.version_id === live.id) : [];
+}
 export const api = (slug: string, path: string, body?: object) =>
   request("/projects/" + encodeURIComponent(slug) + "/" + path, body);
 /** To the local API. With a body it is a POST. */

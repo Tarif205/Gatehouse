@@ -55,7 +55,7 @@ export function Repository({ slug, source }: { slug: string; source: CodeSource 
             ) : (
               ", the whole repository"
             )}
-            . Gatehouse can only read it. Click Analyze on the Proposals page to get suggested tools.
+            . Gatehouse can only read it. Click Analyze on the Proposed tools page to get suggested tools.
           </p>
           {!changing && (
             <button type="button" className="secondary" onClick={() => setChanging(true)}>

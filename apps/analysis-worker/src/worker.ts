@@ -114,7 +114,7 @@ async function main() {
       current = undefined;
       if (done) {
         say(
-          `analysis ${done.job.number} ${!done.out.ok ? `failed: ${done.out.reason}` : done.out.written?.left ? `is incomplete: ${done.out.written.left} of ${done.out.written.total} tools are missing` : "is ready for review"}`,
+          `analysis ${done.job.number} ${!done.out.ok ? `stopped: ${done.out.reason}` : done.out.written?.left ? `is incomplete: ${done.out.written.left} of ${done.out.written.total} tools are missing` : "is ready for review"}`,
         );
         continue;
       }

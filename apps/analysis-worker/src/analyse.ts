@@ -305,9 +305,9 @@ export async function runOneJob(
 
     // Without this, "nothing was understood" would look like "there is nothing to offer".
     if (read.workList.candidates.length === 0) {
-      const reason = whyNoRoutes(read);
-      await finishJob(sql, job.id, { status: "failed", reason });
-      return { ok: false, reason };
+      const nothing = whyNoRoutes(read);
+      await finishJob(sql, job.id, nothing);
+      return { ok: false, reason: nothing.reason };
     }
 
     if (opts.drafter) {

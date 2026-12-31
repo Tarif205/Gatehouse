@@ -15,11 +15,11 @@ import {
   Users,
   Layers,
   Activity,
+  FileCode2,
   ScanSearch,
   ChevronsUpDown,
   ChevronRight,
   ArrowUpRight,
-  Copy,
   Check,
   Menu,
   X,
@@ -37,24 +37,43 @@ import "@fontsource-variable/inter";
 import "./style.css";
 import Home from "./Home";
 import { Signal, Workspace } from "./Workspace";
-import { preview, load, api, type Call, type Tool, type Grant, type Version } from "./data";
+import { preview, load, api, liveTools, type Call, type Tool, type Grant, type Version } from "./data";
 import { Overview, Calls } from "./Overview";
 import { Customers } from "./Customers";
 import { Projects, Settings } from "./Projects";
 import { Proposals } from "./Proposals";
-import { DEMO_LABEL } from "./analyses";
+import { FoundInCode } from "./FoundInCode";
+import { LiveTools, McpLink } from "./LiveTools";
 const pages = {
   overview: ["Overview", LayoutDashboard],
-  tools: ["Tools", Boxes],
-  access: ["Access control", Users],
-  versions: ["Versions", Layers],
-  activity: ["Activity", Activity],
   settings: ["Project settings", Settings2],
-  proposals: ["Proposals", ScanSearch],
+  found: ["Found in code", FileCode2],
+  proposals: ["Proposed tools", ScanSearch],
+  versions: ["Versions", Layers],
+  tools: ["Live tools", Boxes],
+  access: ["Access control", Users],
+  activity: ["Activity", Activity],
   customers: ["Customer demo", MessagesSquare],
   guide: ["Guide", BookOpen],
 } as const;
 type Page = keyof typeof pages;
+/** The heading above a page in the menu. */
+const groups: Partial<Record<Page, string>> = {
+  overview: "Workspace",
+  found: "From code to live",
+  access: "Customers",
+  customers: "Try it",
+  guide: "Resources",
+};
+/** Said under the title, so that the three lists of tools cannot be taken for one another. */
+const intros: Partial<Record<Page, string>> = {
+  found:
+    "The operations in your app’s code, listed without AI. They are not tools, and this list gives nobody access.",
+  proposals:
+    "Tools the AI suggests for what was found in the code. You approve or reject each one. Approving does not make it live yet.",
+  versions: "Approved tools wait here in a draft. Publishing a draft makes its tools live.",
+  tools: "Published tools. A customer can use one only if you gave them access.",
+};
 const client = new QueryClient();
 const root = createRootRoute();
 const route = createRoute({ getParentRoute: () => root, path: "/$page", component: App });
@@ -90,8 +109,7 @@ function App() {
   });
   const data = slug ? query.data : demo;
   const live = data?.versions.find((v) => v.status === "live");
-  const tools = data?.tools.filter((t) => t.version_id === live?.id) || [];
-  const address = "http://localhost:8420/" + (slug || "helpdesk");
+  const tools = data ? liveTools(data) : [];
   useEffect(() => {
     if (modal) dialog.current?.showModal();
     else dialog.current?.close();
@@ -238,7 +256,9 @@ function App() {
       <Search size={16} />
       <input
         aria-label="Search"
-        placeholder={"Search " + (page === "access" ? "customers or tools" : page) + "…"}
+        placeholder={
+          "Search " + (page === "access" ? "customers or tools" : pages[page][0].toLowerCase()) + "…"
+        }
         value={search}
         onChange={(e) => {
           setSearch(e.target.value);
@@ -251,17 +271,7 @@ function App() {
     const [name, Icon] = pages[k];
     return (
       <React.Fragment key={k}>
-        {(k === "overview" || k === "proposals" || k === "customers" || k === "guide") && (
-          <small className="group">
-            {k === "overview"
-              ? "Workspace"
-              : k === "proposals"
-                ? "Analysis"
-                : k === "customers"
-                  ? "Try it"
-                  : "Resources"}
-          </small>
-        )}
+        {groups[k] && <small className="group">{groups[k]}</small>}
         <button className={page === k ? "active" : ""} onClick={() => go(k)}>
           <Icon size={18} />
           {name}
@@ -335,27 +345,23 @@ function App() {
                     <Signal compact />
                     <div className="flex items-center gap-3">
                       <h1>{data.project.name}</h1>
-                      <span className="live">
-                        <i />
-                        {live ? "Live · v" + live.number : "No live version"}
+                      <span className={live ? "live" : "badge"}>
+                        {live && <i />}
+                        {live ? "Live · v" + live.number : "Nothing published yet"}
                       </span>
                     </div>
-                    <div className="endpoint">
-                      <span>MCP endpoint</span>
-                      <button
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(address);
-                            setMessage("Local endpoint copied");
-                          } catch {
-                            setMessage("Select the endpoint to copy it");
-                          }
-                        }}
-                      >
-                        {address}
-                        <Copy size={14} />
-                      </button>
-                    </div>
+                    <McpLink
+                      live={!!live}
+                      address={"http://localhost:8420/" + (slug || "helpdesk")}
+                      copy={async (address) => {
+                        try {
+                          await navigator.clipboard.writeText(address);
+                          setMessage("Link copied");
+                        } catch {
+                          setMessage("Select the link to copy it");
+                        }
+                      }}
+                    />
                     <button className="heroButton" onClick={() => go("access")}>
                       <Users size={16} />
                       Manage access
@@ -374,34 +380,16 @@ function App() {
                   )}
                 </div>
               )}
+              {intros[page] && <p className="intro">{intros[page]}</p>}
               {page === "tools" && (
                 <>
-                  {find}
-                  <div className="toolgrid">
-                    {tools
-                      .filter((t) => matches(t.tool_name + " " + t.api_path))
-                      .map((t) => (
-                        <button key={t.tool_name} className="card tool" onClick={() => details(t)}>
-                          <div className="line">
-                            <span className="square">
-                              <Boxes />
-                            </span>
-                            <ArrowUpRight size={18} />
-                          </div>
-                          <h3>{t.tool_name}</h3>
-                          <p>{t.description}</p>
-                          {t.drafted_by_ai && t.model_grade !== "evidence" && (
-                            <span className="badge warning demoLabel">{DEMO_LABEL}</span>
-                          )}
-                          <code>
-                            {t.api_method} {t.api_path}
-                          </code>
-                        </button>
-                      ))}
-                  </div>
-                  {!tools.some((t) => matches(t.tool_name + " " + t.api_path)) && (
-                    <p>No matching live tools.</p>
-                  )}
+                  {tools.length > 0 && find}
+                  <LiveTools
+                    tools={tools}
+                    search={search}
+                    open={details}
+                    goToProposed={() => go("proposals")}
+                  />
                 </>
               )}
               {page === "access" && (
@@ -503,7 +491,15 @@ function App() {
                 <Settings key={slug} slug={slug} choose={() => setModal("Your projects")} />
               )}
               {page === "proposals" && (
-                <Proposals key={slug} slug={slug} goToVersions={() => go("versions")} />
+                <Proposals
+                  key={slug}
+                  slug={slug}
+                  goToVersions={() => go("versions")}
+                  goToFound={() => go("found")}
+                />
+              )}
+              {page === "found" && (
+                <FoundInCode key={slug} slug={slug} goToProposed={() => go("proposals")} />
               )}
               {page === "customers" && <Customers key={slug} slug={slug} />}
               {page === "guide" && (
@@ -512,11 +508,11 @@ function App() {
                   {[
                     [
                       "Discover",
-                      "The worker reads a chosen commit and combines documented API operations with code routes. Each operation becomes a candidate.",
+                      "The worker reads a chosen commit and lists every operation of your app, without AI. The list is on the Found in code page.",
                     ],
                     [
                       "Review",
-                      "The model drafts one tool from selected evidence. Our checks reject a draft whose evidence does not hold up. On a local connection, a developer approves, edits or rejects each tool on the Proposals page. A blocking finding locks approval.",
+                      "The model drafts one tool from selected evidence. Our checks reject a draft whose evidence does not hold up. On a local connection, a developer approves, edits or rejects each tool on the Proposed tools page. A tool that needs a fix in your app cannot be approved.",
                     ],
                     [
                       "Set access",
@@ -524,11 +520,11 @@ function App() {
                     ],
                     [
                       "Publish",
-                      "Review a prepared draft and confirm changed permissions. Publishing changes which records the shared runtime serves.",
+                      "Review a prepared draft and confirm changed permissions. Its tools are then on the Live tools page.",
                     ],
                     [
                       "Connect",
-                      "Use the project endpoint with the local MCP runtime. Customer sign-in still uses development passes.",
+                      "After publishing, the MCP link is on the Overview page. Customer sign-in still uses development passes.",
                     ],
                     [
                       "Check each call",

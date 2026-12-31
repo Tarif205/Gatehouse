@@ -109,6 +109,17 @@ it("1. a demo job reaches the API marked as a demo, with its findings and its ev
   expect(a).toMatchObject({ modelId: "free-model", modelGrade: "demo", status: "ready_for_review" });
   expect(a.commitSha).toMatch(/^[0-9a-f]{40}$/);
   expect(a.proposals.length).toBeGreaterThanOrEqual(4);
+  // The list that no AI had a part in, with what only the code has and what is described as well.
+  expect(a.found).toHaveLength(a.proposals.length);
+  expect(a.found).toContainEqual(expect.objectContaining({ path: "/tickets/close", describedIn: null }));
+  expect(a.found).toContainEqual(
+    expect.objectContaining({
+      path: "/tickets",
+      file: "src/server.ts",
+      line: expect.any(Number),
+      describedIn: "src/openapi.json",
+    }),
+  );
   const findings = a.proposals.flatMap((p) => p.findings);
   expect(findings.some((f) => f.level === "blocking")).toBe(true);
   const cited = a.proposals.find((p) => p.evidence.length > 0)?.evidence[0];

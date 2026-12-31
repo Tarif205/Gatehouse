@@ -8,7 +8,7 @@ import {
   ArrowRight,
   CalendarDays,
 } from "lucide-react";
-import { trend, type Call, type Snapshot } from "./data";
+import { liveTools, trend, type Call, type Snapshot } from "./data";
 const colors = ["#39e1c8", "#43d9aa", "#ffab69", "#72baff"];
 export function Calls({ calls, open }: { calls: Call[]; open: (c: Call) => void }) {
   return (
@@ -86,7 +86,7 @@ export function Overview({
   const total = counts.reduce((a, b) => a + b, 0),
     ok = success.reduce((a, b) => a + b, 0),
     no = denied.reduce((a, b) => a + b, 0);
-  const tools = data.tools.filter((t) => t.version_id === data.versions.find((v) => v.status === "live")?.id);
+  const tools = liveTools(data);
   const max = Math.ceil(Math.max(...counts, 1) / 4 / 10) * 40;
   const items = [
     ["Successful", ok, colors[1]],

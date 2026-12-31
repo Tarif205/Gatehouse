@@ -29,6 +29,16 @@ export type Proposal = {
   canRetry: boolean;
   findings: Finding[];
 };
+/** One operation of the app, as ordinary code listed it. No AI had a part in this. */
+export type Found = {
+  method: string;
+  path: string;
+  /** Where in the code. Null when only an openapi.json describes it. */
+  file: string | null;
+  line: number | null;
+  /** The openapi.json that describes it. Null when only the code has it. */
+  describedIn: string | null;
+};
 export type Analysis = {
   id: string;
   number: number;
@@ -49,8 +59,24 @@ export type Analysis = {
   secrets: { id: number; file: string; line: number; type: string; canClear: boolean; cleared: boolean }[];
   /** Routes that are in the code and could not be read. */
   notRead: { file: string; line: number; message: string }[];
+  /** Null when the code was not read, which is not the same as nothing being in it. */
+  found: Found[] | null;
   proposals: Proposal[];
 };
+
+/** The worker's list entry (work-list.ts there), without what the page does not show. */
+const foundOperation = (c: {
+  method: string;
+  path: string;
+  openApiFile?: string;
+  evidence?: { file: string; line: number };
+}): Found => ({
+  method: c.method,
+  path: c.path,
+  file: c.evidence?.file ?? null,
+  line: c.evidence?.line ?? null,
+  describedIn: c.openApiFile ?? null,
+});
 
 /** The latest analyses of one project, newest first. Undefined when there is no such project. */
 export async function listAnalyses(
@@ -83,9 +109,10 @@ export async function listAnalyses(
         and n.fingerprint = s.v->>'fingerprint'
     where i.job_id in ${sql(ids.length > 0 ? ids : [""])} order by i.job_id, s.at`;
 
-  const notes = await sql`
-    select job_id, route_notes from source_index where job_id in ${sql(ids.length > 0 ? ids : [""])}`;
+  const indexes = await sql`
+    select job_id, route_notes, work_list from source_index where job_id in ${sql(ids.length > 0 ? ids : [""])}`;
 
+  const index = (jobId: string) => indexes.find((n) => n.job_id === jobId);
   return jobs.map((j) => ({
     id: j.id,
     number: j.number,
@@ -110,7 +137,8 @@ export async function listAnalyses(
         canClear: s.can_clear,
         cleared: s.cleared,
       })),
-    notRead: notes.find((n) => n.job_id === j.id)?.route_notes ?? [],
+    notRead: index(j.id)?.route_notes ?? [],
+    found: index(j.id)?.work_list.map(foundOperation) ?? null,
     proposals: proposals
       .filter((p) => p.job_id === j.id)
       .map((p) => ({

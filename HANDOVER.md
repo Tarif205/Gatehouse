@@ -1837,3 +1837,62 @@ slice. The tests use a stand-in written from GitHub's documentation, which may b
 - `pnpm install` is needed once after this is merged, because of the new package.
 
 **Next:** slice 9, clearer screens, when the owner says so.
+
+---
+
+## 37. Slice 9: three clear screens, and no link before publishing, 31 Dec 2026
+
+Slice 8 is merged (pull request 8). **The owner checked it with a real GitHub App: all 10 checks passed**, with two public
+Express repositories (forks of `node-rest-api-todo` and `node-express-realworld-example-app`). This was "not verified" in
+section 36. The `.pem` file is deleted. Slice 9 is on `feature/clear-screens`.
+
+**Decided by the owner, for later, not built:**
+- **Slice 10:** addresses such as `/users/{userId}/orders` may be filled in from the customer's pass, under the conditions
+  of section 36.
+- **Slice 11: "not suitable as a tool".** The analysis of the todo app suggested `login`, `create_user` and `logout_user`. A
+  login tool would pass the customer's password through the AI. Sign-in, sign-up, sign-out and password routes are to be
+  flagged with a short reason and cannot be ticked. A fixed rule decides (address and inputs), and the server refuses too.
+
+**Asked by the owner, with a suggested place, not confirmed yet:**
+- **Many false alarms in test files** (6 of 8 findings in one repository, about 20 of 23 in the other). A "select all" box,
+  and one click for "all findings in test files are not secrets", with name and reason. Test files are still scanned and
+  the values still removed. Suggested: slice 11, with its other checkboxes. A fixed rule on the path says what a test file
+  is, and the files are shown before saving, because real keys do end up in tests.
+- **"Connect GitHub" for real developers, without keys or settings.** Suggested: a slice of its own after 17, together with
+  a sign-in for developers.
+  - Can be built for free: the button, GitHub's install page and the way back, and the ownership check. **The installation
+    number that GitHub sends back can be made up**, so it is never trusted alone: the developer also signs in with GitHub on
+    the way back, and GitHub is asked which installations that person can reach. A one-time code ties the way back to the
+    project it was started from.
+  - Must wait for a sign-in for developers: remembering whose connection and whose project it is.
+  - **The app must stay on "Only on this account" until then.** Gatehouse lists the repositories of every installation of
+    the app, so with "Any account" the private ones of other people would be in the list of whoever opens the website.
+    Others can also only come back to a website with a public address.
+
+**Built:**
+- **Found in code** (new page), **Proposed tools** (was "Proposals") and **Live tools** (was "Tools"), under one heading in
+  the menu, each with a line that says what it is. The links `/proposals` and `/tools` did not change.
+- Found in code shows every operation with file and line, and whether an `openapi.json` has it. The list was already saved
+  by the worker; `GET /projects/:slug/analyses` now gives it as `found`. It is there too when a secret stopped the analysis.
+  `null` means the code was not read, which is said differently from "nothing in it".
+- "Routes that could not be read" moved there. Proposed tools says how many there are.
+- **The MCP link is on the Overview only once a version is live.** Before, a line says when it will appear.
+- **"Blocked" is gone from the website.** An analysis is "Stopped: possible secret", and a tool "Needs a fix". A draft that
+  failed our checks is "Failed our checks", so that it is not taken for "Rejected by you". The lock on approval did not
+  change, only its words.
+- **No route read is no longer "Failed".** Two new values of `job.status`: `not_supported` ("Not supported yet – this looks
+  like a Fastify app") and `no_routes` ("No routes found"). Nothing is sent to the AI, as before.
+
+**Verified:** 971 tests pass (363 runtime, 529 worker, 79 dashboard), typecheck clean. 47 rules broken on purpose. One was
+missed at first, and its test was fixed; all are caught now. In a real browser on a copy of the local database, with
+HelpDesk, both samples and the owner's two repositories: desktop and phone, no errors. No question was sent to a real AI.
+
+**Known limits:**
+- An analysis from before this slice keeps what was written then: an old Fastify one still says "Failed". Analyze again.
+- The example with made-up data lists the operations without file and line, because its saved run did not keep them.
+- Whether the link is hidden is about the page only. The runtime already served no tools for a project without a live
+  version.
+- Which analysis is chosen is not remembered between the two pages. Both open on the newest.
+
+**Next:** slice 10, the identity setting that starts empty, the page on checking the pass, and `{userId}` from the pass, when
+the owner says so.
