@@ -10,6 +10,8 @@ export type ReviewedTool = {
   locks: string[];
   /** The parts of its address that are filled in for each call. */
   addressInputs: string[];
+  /** The one of those that says who the customer is. Only the customer's pass can fill it in. */
+  customerInAddress: string | null;
   tool: {
     toolName: string;
     description: string;
@@ -18,14 +20,14 @@ export type ReviewedTool = {
     needsConfirmation: boolean;
     safeToRepeat: boolean;
   };
-  identity: Identity | null;
   decidedBy: string | null;
   decidedAt: string | null;
   reason: string | null;
 };
 export type Review = {
   version: { id: string; number: number; status: string } | null;
-  suggestedIdentity: Identity | null;
+  /** Whether somebody chose how the app learns who the customer is. Nothing is published before. */
+  identityChosen: boolean;
   tools: ReviewedTool[];
 };
 
@@ -48,10 +50,6 @@ export function approval(form: FormData) {
   } catch {
     throw Error("The inputs are not valid JSON. Check for a missing comma, quote or bracket.");
   }
-  const identity: Identity =
-    text("identity") === "forwarded_token"
-      ? { type: "forwarded_token", header: text("header"), scheme: "Bearer" }
-      : { type: "signed_token", header: text("header"), audience: text("audience"), ttlSeconds: 60 };
   return {
     decision: "approve" as const,
     decidedBy: text("actor"),
@@ -63,7 +61,7 @@ export function approval(form: FormData) {
       needsConfirmation: yesNo("confirm", "Ask the customer first?"),
       safeToRepeat: yesNo("repeat", "Safe to do twice?"),
     },
-    identity,
     ...(form.get("ownership") !== null && { ownershipChecked: true }),
+    ...(form.get("fillFromPass") !== null && { fillFromPass: true }),
   };
 }

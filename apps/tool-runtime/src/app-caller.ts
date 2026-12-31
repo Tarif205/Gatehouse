@@ -137,7 +137,10 @@ export async function callApp(args: {
 
   const hasBody = record.apiMethod !== "GET" && record.apiMethod !== "DELETE";
   // Check 4 has refused what cannot be filled in. Asked again, so that nothing is sent without it.
-  const filled = fillAddress(record.apiPath, inputs, record.otherAddresses);
+  const filled = fillAddress(record.apiPath, inputs, record.otherAddresses, {
+    name: record.customerInAddress,
+    customerId,
+  });
   if (!filled.ok) return { kind: "unavailable", detail: `the address: ${filled.reason}` };
   let url: URL;
   try {

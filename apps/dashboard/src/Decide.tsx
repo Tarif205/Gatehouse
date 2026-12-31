@@ -1,7 +1,7 @@
 import { Lock } from "lucide-react";
 import { useState } from "react";
 import type { Proposal } from "./analyses";
-import { approval, type DecisionBody, type Identity, type Review, type ReviewedTool } from "./review";
+import { approval, type DecisionBody, type Review, type ReviewedTool } from "./review";
 
 /** Starts empty when the code did not settle the question: a default here would be a guess. */
 const answered = (fromCode: string | null, tool: ReviewedTool, value: boolean) =>
@@ -12,22 +12,18 @@ export function Decide({
   proposal,
   reviewed: r,
   review,
-  slug,
   actor,
   send,
 }: {
   proposal: Proposal;
   reviewed: ReviewedTool;
   review: Review;
-  slug: string;
   actor: string;
   /** Resolves when it is saved, and rejects with the server's reason. */
   send: (body: DecisionBody) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const start: Identity | null = r.identity ?? review.suggestedIdentity;
-  const [kind, setKind] = useState(start?.type === "forwarded_token" ? "forwarded_token" : "signed_token");
 
   if (review.version?.status !== "draft") {
     return (
@@ -137,46 +133,21 @@ export function Decide({
             )}
             {question("repeat", "Safe to do twice?", answered(proposal.safeToRepeat, r, r.tool.safeToRepeat))}
           </div>
-          <label>
-            How your app learns who the customer is
-            <select name="identity" value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-              <option value="signed_token">A pass signed by Gatehouse (recommended)</option>
-              <option value="forwarded_token">The customer’s own token, passed on</option>
-            </select>
-          </label>
-          <div className="pair" key={kind}>
-            <label>
-              Header
-              <input
-                name="header"
-                required
-                defaultValue={
-                  start?.type === kind && "header" in start
-                    ? start.header
-                    : kind === "signed_token"
-                      ? "X-Platform-Identity"
-                      : "Authorization"
-                }
-              />
+          {r.customerInAddress && (
+            <label className="tick">
+              <input type="checkbox" name="fillFromPass" required defaultChecked={r.status === "approved"} />
+              <span>
+                Fill in {r.customerInAddress} from the customer’s pass. I made sure that my app uses the same
+                ID there as the one in the pass. The AI never gives this ID and never sees it.
+              </span>
             </label>
-            {kind === "signed_token" && (
-              <label>
-                Name of your app in the pass
-                <input
-                  name="audience"
-                  required
-                  defaultValue={start?.type === "signed_token" ? start.audience : slug}
-                />
-              </label>
-            )}
-          </div>
+          )}
           {r.addressInputs.length > 0 && (
             <label className="tick">
               <input type="checkbox" name="ownership" required defaultChecked={r.status === "approved"} />
               <span>
                 I checked my app: it refuses when {r.addressInputs.join(" or ")} belongs to another customer,
-                or it shows the same to everyone. Gatehouse fills in what the assistant asks for and cannot
-                check whose it is.
+                or it shows the same to everyone. Gatehouse fills in the address and cannot check whose it is.
               </span>
             </label>
           )}

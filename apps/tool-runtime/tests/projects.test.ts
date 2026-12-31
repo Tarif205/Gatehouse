@@ -6,6 +6,7 @@
  *     project's own key, and a changed address counts from the next call
  *   - an address the app's key and the customers' passes should not be sent to is refused
  *   - nobody can choose which setting of `.env` a project uses, or share another project's
+ *   - how the app learns who the customer is starts empty, and only a usable choice is saved
  *   - who created and changed a project is recorded
  *   - another website in the developer's browser cannot change anything
  */
@@ -88,6 +89,10 @@ describe("creating", () => {
       keyName: "APP_KEY_MY_SHOP",
       source: null,
       changed: { by: "sara", at: expect.any(String) },
+      identity: null,
+      identityChosen: null,
+      liveIdentity: null,
+      issuer: "https://platform.local",
     });
     const { projects } = (await (await fetch(`${base}/`)).json()) as { projects: unknown[] };
     expect(projects).toEqual([
@@ -264,6 +269,74 @@ describe("changing", () => {
     await post("", NEW);
     expect((await post("/my-shop/settings", { ...ENTERED, slug: "else" })).status).toBe(422);
     expect((await post("/nothing/settings", ENTERED)).status).toBe(404);
+  });
+});
+
+describe("how the app learns who the customer is", () => {
+  const CHOICE = {
+    type: "signed_token",
+    header: "X-Platform-Identity",
+    audience: "my-shop",
+    appChecks: true,
+    by: "tom",
+  };
+  const SAVED = { type: "signed_token", header: "X-Platform-Identity", audience: "my-shop", ttlSeconds: 60 };
+  const isChosen = async (slug = "my-shop") =>
+    ((await (await fetch(`${base}/${slug}/dashboard`)).json()) as { project: { identity_chosen: boolean } })
+      .project.identity_chosen;
+
+  it("starts empty, is saved when chosen, and says who chose it", async () => {
+    await post("", NEW);
+    expect(await isChosen()).toBe(false);
+    expect((await post("/my-shop/identity", CHOICE)).status).toBe(200);
+    expect(await isChosen()).toBe(true);
+    expect(await settings()).toMatchObject({
+      identity: SAVED,
+      identityChosen: { by: "tom", at: expect.any(String) },
+      liveIdentity: null,
+    });
+    await post("/my-shop/identity", { ...CHOICE, header: "X-Who", by: "sara" });
+    const rows =
+      await sql`select changes from project_change where project_slug = 'my-shop' order by id desc`;
+    expect(rows[0]?.changes).toEqual({
+      identity: { from: SAVED, to: { ...SAVED, header: "X-Who" } },
+      appChecks: true,
+    });
+  });
+  it("another change afterwards does not hide who chose it", async () => {
+    await post("", NEW);
+    await post("/my-shop/identity", CHOICE);
+    await post("/my-shop/settings", { ...ENTERED, name: "Else", by: "ann" });
+    expect(await settings()).toMatchObject({ changed: { by: "ann" }, identityChosen: { by: "tom" } });
+  });
+  it.each([
+    ["nothing chosen", { type: undefined }, "Choose how your app learns"],
+    ["the customer's own token", { type: "forwarded_token" }, "does not work yet"],
+    ["the plain header", { type: "header" }, "Choose how your app learns"],
+    ["an unset one", { type: "unset" }, "Choose how your app learns"],
+    ["no word that the app checks", { appChecks: undefined }, "your app checks the pass"],
+    ["no", { appChecks: false }, "your app checks the pass"],
+    ["the header of the app's key", { header: "Authorization" }, "used for something else"],
+    ["another taken header", { header: "idempotency-KEY" }, "used for something else"],
+    ["two headers in one", { header: "X-A\r\nX-B" }, "letters, numbers and hyphens"],
+    ["no header", { header: "" }, "letters, numbers and hyphens"],
+    ["no app name", { audience: " " }, "the name of your app in the pass"],
+    ["no name", { by: "" }, "your name"],
+    ["something extra", { ttlSeconds: 86400 }, ""],
+  ])("refuses %s", async (_name, change, why) => {
+    await post("", NEW);
+    expect(await post("/my-shop/identity", { ...CHOICE, ...change })).toMatchObject({
+      status: 422,
+      error: expect.stringContaining(why),
+    });
+    expect((await settings()).identity).toBeNull();
+  });
+  it("touches no other project, and one that is missing is not found", async () => {
+    await post("", NEW);
+    await post("/my-shop/identity", { ...CHOICE, header: "X-Who" });
+    expect((await settings("helpdesk")).identity).toMatchObject({ header: "X-Platform-Identity" });
+    expect((await settings("helpdesk")).liveIdentity).toMatchObject({ audience: "helpdesk" });
+    expect((await post("/nothing/identity", CHOICE)).status).toBe(404);
   });
 });
 

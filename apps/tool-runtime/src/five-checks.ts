@@ -11,6 +11,7 @@
 import { Ajv } from "@modelcontextprotocol/server/validators/ajv";
 import {
   type CheckOutcome,
+  customerInAddress,
   FORBIDDEN_INPUT_FIELDS,
   fillAddress,
   type IdentityMechanism,
@@ -78,6 +79,14 @@ export async function runFiveChecks(args: {
       "That tool is not set up correctly, so it cannot be used.",
     );
   }
+  // An address that says who the customer is needs a developer's word that the pass may fill it in.
+  const who = customerInAddress(record.apiPath);
+  if (who.refused || who.name !== (record.customerInAddress ?? null)) {
+    return stop(
+      { check: "tool_live", passed: false, reason: who.refused ?? "filling in from the pass is not set up" },
+      "That tool is not set up correctly, so it cannot be used.",
+    );
+  }
   checks.push({ check: "tool_live", passed: true });
 
   // --- 3. customer allowed right now (read fresh) --------------------------
@@ -91,7 +100,11 @@ export async function runFiveChecks(args: {
   checks.push({ check: "customer_allowed", passed: true });
 
   // --- 4. inputs correct; identity is never an input ------------------------
-  const smuggled = FORBIDDEN_INPUT_FIELDS.filter((f) => Object.hasOwn(inputs, f));
+  const smuggled: string[] = FORBIDDEN_INPUT_FIELDS.filter((f) => Object.hasOwn(inputs, f));
+  const fromPass = who.name;
+  if (fromPass && Object.keys(inputs).some((k) => k.toLowerCase() === fromPass.toLowerCase())) {
+    smuggled.push(fromPass);
+  }
   if (smuggled.length > 0) {
     return stop(
       {
@@ -112,7 +125,10 @@ export async function runFiveChecks(args: {
       `Those inputs are not valid: ${why}`,
     );
   }
-  const filled = fillAddress(record.apiPath, inputs, record.otherAddresses);
+  const filled = fillAddress(record.apiPath, inputs, record.otherAddresses, {
+    name: record.customerInAddress,
+    customerId,
+  });
   if (!filled.ok) {
     return stop(
       { check: "inputs_correct", passed: false, reason: `the address: ${filled.reason}` },

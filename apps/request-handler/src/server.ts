@@ -27,7 +27,9 @@ import {
 import { notSecrets, notSecretsSchema } from "./not-secrets.js";
 import {
   changeSettings,
+  chooseIdentity,
   createProject,
+  identitySchema,
   listProjects,
   newProjectSchema,
   readSettings,
@@ -90,6 +92,13 @@ export function createAccessApi(sql: Sql, github: FindGithub = githubFromEnv) {
         return result.ok ? json(res, 200, result) : json(res, 404, { error: result.reason });
       }
 
+      if (parts[2] === "identity" && req.method === "POST") {
+        const parsed = identitySchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await chooseIdentity(sql, projectSlug, parsed.data);
+        return result.ok ? json(res, 200, result) : json(res, 404, { error: result.reason });
+      }
+
       // The one repository a project's code is read from. Developers only, like everything here.
       if (parts[2] === "github" && req.method === "GET" && !parts[3]) {
         return json(res, 200, await githubState(github));
@@ -110,7 +119,8 @@ export function createAccessApi(sql: Sql, github: FindGithub = githubFromEnv) {
       // Only expose the fields the console displays. In particular, omit app keys,
       // request bodies, fingerprints, result payloads and raw check details.
       if (req.method === "GET" && parts[2] === "dashboard") {
-        const [project] = await sql`select name, slug from project where slug = ${projectSlug}`;
+        const [project] = await sql`select name, slug, identity_mechanism is not null as identity_chosen
+          from project where slug = ${projectSlug}`;
         if (!project) return json(res, 404, { error: "Project not found" });
         const versions = await sql`select id, number, status, published_at, published_by,
           access_copied_from, access_prepared from version where project_slug = ${projectSlug} order by number desc`;

@@ -8,6 +8,7 @@
  *
  * Nothing here knows what any app does. Audience and lifetime come from the record.
  */
+import { passIssuer } from "@packages/shared";
 import { type CryptoKey, exportJWK, importJWK, type JWK, type KeyObject, SignJWT } from "jose";
 import { getIdentitySigningJwk } from "./vault.js";
 
@@ -51,7 +52,7 @@ export async function mintIdentityToken(args: {
     .setProtectedHeader({ alg: ALG, kid: publicJwk.kid, typ: "JWT" })
     .setSubject(args.customerId)
     .setAudience(args.audience)
-    .setIssuer(args.issuer ?? process.env.PLATFORM_ISSUER ?? "https://platform.local")
+    .setIssuer(args.issuer ?? passIssuer())
     .setIssuedAt(now)
     .setExpirationTime(now + args.ttlSeconds)
     .sign(priv);

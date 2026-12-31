@@ -5,9 +5,11 @@
  * address, step out of it, or turn it into the address of another operation, which this customer
  * may not be allowed to use.
  *
+ * The part that says who the customer is comes from the checked pass, and from nowhere else.
+ *
  * A filled-in address is never proof that the thing belongs to the customer. The app checks that.
  */
-import { pathParameters } from "./input-schema.js";
+import { customerInAddress, pathParameters } from "./input-schema.js";
 
 const isOpen = (part: string) => part.includes("{");
 const partsOf = (address: string) => address.replace(/\/+$/, "").toLowerCase().split("/");
@@ -55,13 +57,29 @@ export function fillAddress(
   inputs: Record<string, unknown>,
   /** From `addressesToAvoid`. Null when nobody worked it out, and then nothing is filled in. */
   avoid: readonly string[] | null | undefined,
+  /** The customer of the checked pass, and the part a developer said it may fill in. */
+  fromPass: { name: string | null | undefined; customerId: string },
 ): FilledAddress {
   const names = [...new Set(pathParameters(address))];
   if (names.length === 0) return { ok: true, address, rest: inputs };
   if (!avoid) return { ok: false, reason: "the app's other addresses are not known for this tool" };
 
   const values = new Map<string, string>();
+  const who = customerInAddress(address);
+  if (who.refused) return { ok: false, reason: who.refused };
   for (const name of names) {
+    if (name === who.name) {
+      if (fromPass.name !== name) {
+        return {
+          ok: false,
+          reason: `"${name}" can only come from the customer's pass, which is not turned on`,
+        };
+      }
+      const id = asText(fromPass.customerId);
+      if ("wrong" in id) return { ok: false, reason: `"${name}", from the customer's pass, ${id.wrong}` };
+      values.set(name, id.text);
+      continue;
+    }
     const value = Object.hasOwn(inputs, name) ? asText(inputs[name]) : { wrong: "is missing" };
     if ("wrong" in value) return { ok: false, reason: `"${name}" ${value.wrong}` };
     values.set(name, value.text);

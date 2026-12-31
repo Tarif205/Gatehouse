@@ -1344,6 +1344,7 @@ dialog.wide {
   margin: 0;
 }
 .consent label,
+.projectForm .tick,
 .decide .tick {
   display: flex;
   align-items: flex-start;
@@ -1357,7 +1358,9 @@ dialog.wide {
   text-decoration: underline;
 }
 .consent input[type="checkbox"],
+.projectForm .tick input,
 .decide .tick input {
+  flex: none;
   width: auto;
   margin-top: 3px;
 }
@@ -1399,4 +1402,31 @@ dialog.wide {
 .badges .badge,
 .proposals .badge {
   text-transform: none;
+}
+.projectForm > .text {
+  justify-self: start;
+}
+.projectForm .tick {
+  font-weight: 400;
+}
+.projectForm .pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 15px;
+}
+.guide td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.guide td:first-child {
+  white-space: nowrap;
+}
+.sample {
+  margin: 10px 0 0;
+  padding: 14px;
+  overflow-x: auto;
+  font-size: 12.5px;
+  line-height: 1.55;
+  border: 1px solid var(--border);
+  border-radius: 8px;
 }

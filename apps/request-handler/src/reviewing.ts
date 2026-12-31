@@ -12,9 +12,8 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  type IdentityMechanism,
+  customerInAddress,
   identityInputs,
-  identityMechanismSchema,
   inputSchemaProblems,
   missingInputs,
   type NeededInput,
@@ -28,7 +27,7 @@ import type { Sql } from "./db.js";
 const decidedBy = z.string().trim().min(1).max(100);
 
 export const decisionSchema = z.discriminatedUnion("decision", [
-  z.object({
+  z.strictObject({
     decision: z.literal("approve"),
     decidedBy,
     /** The whole tool, as the developer read it. Nothing is filled in for them. */
@@ -40,9 +39,10 @@ export const decisionSchema = z.discriminatedUnion("decision", [
       needsConfirmation: z.boolean(),
       safeToRepeat: z.boolean(),
     }),
-    identity: identityMechanismSchema,
     /** Asked for an address with a part to fill in: the app keeps customers to their own data. */
     ownershipChecked: z.boolean().optional(),
+    /** Asked for an address that says who the customer is: fill that in from the pass, where the ID is the same. */
+    fillFromPass: z.boolean().optional(),
   }),
   z.object({
     decision: z.literal("reject"),
@@ -85,11 +85,19 @@ function ownershipOpen(apiPath: string, checked: unknown): string[] {
   ];
 }
 
+/** Never turned on by itself: only the developer knows whether both are the same ID. */
+function fromPassOpen(apiPath: string, turnedOn: boolean): string[] {
+  const { name } = customerInAddress(apiPath);
+  if (!name || turnedOn) return [];
+  return [
+    `turn on filling in "${name}" from the customer's pass, after making sure that your app uses the same ID there`,
+  ];
+}
+
 /** What is wrong with the tool itself. Asked at approval and again when the version goes live. */
 export function toolProblems(tool: {
   apiPath: string;
   inputSchema: unknown;
-  identity: unknown;
   /** What the app's code reads, as the worker found it. An edit may not take one of those away. */
   needed?: NeededInput[] | null;
 }): string[] {
@@ -100,11 +108,13 @@ export function toolProblems(tool: {
   for (const name of identityInputs(tool.inputSchema)) {
     problems.push(`the input "${name}" asks the caller who they are; that comes from the customer's pass`);
   }
-  // Always by production's rules: a setting that only works on a developer's machine is not
-  // one to approve a tool with.
-  const identity = resolveIdentityMechanism(tool.identity, { production: true });
-  if (!identity.ok) problems.push(identity.reason);
   return problems;
+}
+
+/** Always by production's rules: a setting that only works on a developer's machine is not one to publish. */
+function identityProblems(identity: unknown): string[] {
+  const read = resolveIdentityMechanism(identity, { production: true });
+  return read.ok ? [] : [read.reason];
 }
 
 /** Everything that keeps an approved record from being served. The last look before it is live. */
@@ -113,7 +123,7 @@ export async function whyNotServable(
   versionId: string,
 ): Promise<string[]> {
   const tools = await sql`
-    select r.tool_name, r.api_path, r.other_addresses, r.input_schema, r.identity_mechanism, p.needed_inputs,
+    select r.tool_name, r.api_path, r.other_addresses, r.customer_in_address, r.input_schema, r.identity_mechanism, p.needed_inputs,
       (select d.approved_tool->'ownershipChecked' from review_decision d where d.proposal_id = p.id
         order by d.created_at desc limit 1) as ownership_checked,
       coalesce(array_agg(f.message) filter (where f.level = 'blocking'), '{}') as blocking
@@ -127,12 +137,13 @@ export async function whyNotServable(
     [
       ...locks({ apiPath: t.api_path, otherAddresses: t.other_addresses, blocking: t.blocking }),
       ...ownershipOpen(t.api_path, t.ownership_checked),
+      ...fromPassOpen(t.api_path, t.customer_in_address === customerInAddress(t.api_path).name),
       ...toolProblems({
         apiPath: t.api_path,
         inputSchema: stored(t.input_schema),
-        identity: stored(t.identity_mechanism),
         needed: t.needed_inputs,
       }),
+      ...identityProblems(stored(t.identity_mechanism)),
     ].map((why) => `${t.tool_name}: ${why}`),
   );
 }
@@ -168,10 +179,10 @@ export async function decide(
           blocking: blocking.map((f) => f.message),
         }),
         ...ownershipOpen(p.api_path, d.ownershipChecked),
+        ...fromPassOpen(p.api_path, d.fillFromPass === true),
         ...toolProblems({
           apiPath: p.api_path,
           inputSchema: d.tool.inputSchema,
-          identity: d.identity,
           needed: p.needed_inputs,
         }),
       ];
@@ -186,7 +197,7 @@ export async function decide(
           tool_name = ${d.tool.toolName}, description = ${d.tool.description}, effect = ${d.tool.effect},
           input_schema = ${tx.json(d.tool.inputSchema as Record<string, never>)},
           needs_confirmation = ${d.tool.needsConfirmation}, safe_to_repeat = ${d.tool.safeToRepeat},
-          identity_mechanism = ${tx.json(d.identity)}
+          customer_in_address = ${customerInAddress(p.api_path).name}
         where id = ${p.record_id}`;
     } else {
       await tx`
@@ -203,8 +214,8 @@ export async function decide(
           d.decision === "approve"
             ? tx.json({
                 ...d.tool,
-                identity: d.identity,
                 ...(pathParameters(p.api_path).length > 0 && { ownershipChecked: d.ownershipChecked }),
+                ...(customerInAddress(p.api_path).name && { fillFromPass: d.fillFromPass }),
               } as never)
             : null
         })`;
@@ -219,23 +230,18 @@ export type ReviewedTool = {
   locks: string[];
   /** The parts of its address that are filled in for each call. */
   addressInputs: string[];
+  /** The one of those that says who the customer is, so that only the pass can fill it in. */
+  customerInAddress: string | null;
   tool: Extract<Decision, { decision: "approve" }>["tool"];
-  /** Null until a developer chooses. */
-  identity: IdentityMechanism | null;
   decidedBy: string | null;
   decidedAt: string | null;
   reason: string | null;
 };
 export type Review = {
   version: { id: string; number: number; status: string } | null;
-  /** How the live version tells the app who the customer is, to start from. */
-  suggestedIdentity: IdentityMechanism | null;
+  /** Whether somebody chose how the app learns who the customer is. Nothing is published before. */
+  identityChosen: boolean;
   tools: ReviewedTool[];
-};
-
-const parsedIdentity = (raw: unknown) => {
-  const parsed = identityMechanismSchema.safeParse(stored(raw));
-  return parsed.success ? parsed.data : null;
 };
 
 /** One analysis as the developer reviews it. Undefined when there is no such analysis. */
@@ -252,20 +258,19 @@ export async function readReview(sql: Sql, projectSlug: string, number: number):
       left join lateral (select * from review_decision where proposal_id = p.id
         order by created_at desc limit 1) d on true
     where p.job_id = ${job.id} order by p.api_path, p.api_method`;
-  const [live] = await sql`
-    select identity_mechanism from capability_record r join version v on v.id = r.version_id
-    where v.project_slug = ${projectSlug} and v.status = 'live' and r.status = 'approved' limit 1`;
+  const [project] = await sql`select identity_mechanism from project where slug = ${projectSlug}`;
   const first = rows[0];
   return {
     version: first
       ? { id: first.version_id, number: first.version_number, status: first.version_status }
       : null,
-    suggestedIdentity: parsedIdentity(live?.identity_mechanism),
+    identityChosen: project?.identity_mechanism != null,
     tools: rows.map((r) => ({
       proposalId: r.proposal_id,
       status: r.status,
       locks: locks({ apiPath: r.api_path, otherAddresses: r.other_addresses, blocking: r.blocking }),
       addressInputs: pathParameters(r.api_path),
+      customerInAddress: customerInAddress(r.api_path).name,
       tool: {
         toolName: r.tool_name,
         description: r.description,
@@ -274,7 +279,6 @@ export async function readReview(sql: Sql, projectSlug: string, number: number):
         needsConfirmation: r.needs_confirmation,
         safeToRepeat: r.safe_to_repeat,
       },
-      identity: parsedIdentity(r.identity_mechanism),
       decidedBy: r.decided_by,
       decidedAt: r.decided_at?.toISOString() ?? null,
       reason: r.reason,

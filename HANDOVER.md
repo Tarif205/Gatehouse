@@ -1896,3 +1896,66 @@ HelpDesk, both samples and the owner's two repositories: desktop and phone, no e
 
 **Next:** slice 10, the identity setting that starts empty, the page on checking the pass, and `{userId}` from the pass, when
 the owner says so.
+
+---
+
+## 38. Slice 10: the developer chooses how the app learns who the customer is, 31 Dec 2026
+
+Slice 9 is merged (pull request 9), and the owner's 8 checks passed. Slice 10 is on `feature/identity-setting`.
+
+**Confirmed by the owner** (these were suggestions in section 37):
+- **Slice 11:** the "select all" box, and the one click for findings in test files, as described there.
+- **After slice 17:** "Connect GitHub" for real developers, together with a sign-in for developers. Asked which parts could
+  come earlier for free: the button, the way to GitHub and back, and the ownership check could. "Any account" is only a free
+  setting, but not safe before Gatehouse knows which developer owns which project and connection, and it needs a public web
+  address. The sign-in with GitHub can itself become the sign-in for developers, so building both together avoids doing it
+  twice. **The app stays on "Only on this account" until then.**
+
+**Built:**
+- **One setting per project, empty at first** (`project.identity_mechanism`, null = not chosen), on Project settings. It is
+  no longer asked for each tool, and the server refuses a decision that carries it. Existing projects start empty too.
+- **Publishing is refused until it is chosen.** `publish()` checks, and the website turns the button off and says why.
+  Publishing writes the setting into the tools of that version, so **a later change counts from the next version** and never
+  changes what is live. The runtime still reads it from the tool's record, as before.
+- The choice is the signed pass, with its header and the app's name in it. The developer also has to tick that the app
+  checks the pass on every call. Name and time are recorded in `project_change`. Headers that carry something else, such as
+  `Authorization`, are refused.
+- **"The customer's own token, passed on" is shown but cannot be chosen yet**, and the server refuses it. Today it would pass
+  on a test pass that is of no use to an app, and with the header `Authorization` it would replace the app's key. The
+  runtime can still do it. It needs the customers' real sign-in first.
+- **"Check the pass"** (`/pass`): what the app gets, what it must check, and code to copy with the project's own values. A
+  test runs those very lines against a pass the runtime signs (`check-the-pass.test.ts`), so do not change one without the
+  other.
+- **`/users/{userId}/orders`, with the owner's conditions** (section 36). `customerInAddress()` in `packages/shared` knows
+  which part says who the customer is: customer, user, account or member, with or without "id", also `uid` and `username`.
+  - The value comes from the checked pass at the moment of the call. It is no input: the validator refuses a draft that has
+    it, and check 4 refuses an assistant that sends it, whatever the capitals.
+  - A developer turns it on for each such tool with a tick that says the ID is the same one the app uses there
+    (`capability_record.customer_in_address`). Approval, publishing and check 2 each look again.
+  - The value goes through the same address checks as any other. The app still gets the signed pass, and the developer still
+    has to tick that the app checks ownership.
+  - An organisation, a token, an email, or two people in one address stay refused: the pass does not have those.
+  - The AI is told that the platform fills it in, and to report a blocking finding if the code does not compare it with the
+    signed-in customer. This changes the question for such addresses only. They were not sent at all before.
+- `express-shop` has a seventh operation, `GET /api/customers/{customerId}/orders`, which does compare the two.
+
+**Verified:** 1038 tests pass (420 runtime, 533 worker, 85 dashboard), typecheck clean. 49 rules broken on purpose, all
+caught. In a real browser on a copy of the local database: the setting starts empty, Publish is off with a link to the
+setting, and after choosing it a version was published with the setting in its tool. Desktop and phone, no errors.
+One real run of `express-shop` on the free model (demo, not evidence): 7 operations, 6 passed. The new one came back with no
+inputs and passed, and the missing ownership check of `GET /api/orders/{orderId}` was found.
+
+**Found on the way:** the server ignored fields it did not know in an approval. It refuses them now.
+
+**Known limits:**
+- **Gatehouse cannot check that the app looks at the pass, or that the two IDs are the same.** Both are the developer's word,
+  recorded with a name. The page says how to check.
+- The address of the public key is on this computer (`localhost:8420`), so an app on the internet cannot reach it yet. The
+  page says so.
+- `/users/{id}/orders` is an ordinary input: the name `id` does not say whose it is, so only the ownership tick and the
+  app's own check protect it.
+- An older analysis that said such an address "cannot be a tool" keeps saying so. Analyze again.
+- HelpDesk's live version keeps working, but the setting has to be chosen before its next version. `pnpm seed`
+  sets it, because it puts HelpDesk back to its start.
+
+**Next:** slice 11, when the owner says so.

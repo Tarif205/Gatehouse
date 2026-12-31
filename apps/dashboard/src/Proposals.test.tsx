@@ -263,35 +263,53 @@ describe("deciding", () => {
     status: "proposed",
     locks: [],
     addressInputs: [],
+    customerInAddress: null,
     tool,
-    identity: null,
     decidedBy: null,
     decidedAt: null,
     reason: null,
     ...over,
   });
-  const review = (tools: ReviewedTool[], status = "draft"): Review => ({
+  const review = (tools: ReviewedTool[], status = "draft", identityChosen = true): Review => ({
     version: { id: "v", number: 7, status },
-    suggestedIdentity: null,
+    identityChosen,
     tools,
   });
   const form = (r: ReviewedTool, proposal: Proposal = passed, status = "draft") =>
     renderToStaticMarkup(
-      <Decide
-        proposal={proposal}
-        reviewed={r}
-        review={review([r], status)}
-        slug="shop"
-        actor=""
-        send={async () => {}}
-      />,
+      <Decide proposal={proposal} reviewed={r} review={review([r], status)} actor="" send={async () => {}} />,
     );
 
-  it("offers approval, starting from the recommended identity", () => {
+  it("offers approval, and does not ask per tool how the app learns who the customer is", () => {
     const html = form(reviewed());
     expect(html).toContain('value="approve"');
-    expect(html).toContain('value="X-Platform-Identity"');
-    expect(html).toContain('value="shop"');
+    expect(html).not.toContain('name="header"');
+  });
+
+  it("asks to fill in the customer's ID only where the address has it, and never by itself", () => {
+    const html = form(reviewed({ addressInputs: ["userId"], customerInAddress: "userId" }));
+    const tick = html.match(/<input[^>]*name="fillFromPass"[^>]*>/)?.[0];
+    expect(tick).toContain('required=""');
+    expect(tick).not.toContain("checked");
+    expect(html).toContain("Fill in userId from the customer’s pass");
+    expect(form(reviewed({ addressInputs: ["orderId"] }))).not.toContain("fillFromPass");
+  });
+
+  it("says on the way to publishing that identity is not chosen yet", () => {
+    const page = (chosen: boolean) =>
+      renderToStaticMarkup(
+        <AnalysisView
+          analysis={saved.analysis}
+          reviewing={{
+            review: review([reviewed({ status: "approved" })], "draft", chosen),
+            slug: "shop",
+            actor: "",
+            send: async () => {},
+          }}
+        />,
+      );
+    expect(page(false)).toContain("choose how your app learns who the customer is");
+    expect(page(true)).not.toContain("choose how your app learns who the customer is");
   });
 
   it("asks who checks ownership only when the address has a part to fill in", () => {
@@ -392,9 +410,6 @@ describe("deciding", () => {
         inputs: '{"type":"object","properties":{}}',
         confirm: "no",
         repeat: "yes",
-        identity: "signed_token",
-        header: "X-Id",
-        audience: "shop",
         actor: "sara",
         ...over,
       };
@@ -412,14 +427,10 @@ describe("deciding", () => {
         needsConfirmation: false,
         safeToRepeat: true,
       },
-      identity: { type: "signed_token", header: "X-Id", audience: "shop", ttlSeconds: 60 },
     });
     expect(approval(fields({ ownership: "on" }))).toMatchObject({ ownershipChecked: true });
-    expect(approval(fields({ identity: "forwarded_token" })).identity).toEqual({
-      type: "forwarded_token",
-      header: "X-Id",
-      scheme: "Bearer",
-    });
+    expect(approval(fields())).not.toHaveProperty("fillFromPass");
+    expect(approval(fields({ fillFromPass: "on" }))).toMatchObject({ fillFromPass: true });
     expect(() => approval(fields({ confirm: "" }))).toThrow("Ask the customer first?");
     expect(() => approval(fields({ inputs: "{" }))).toThrow("not valid JSON");
   });

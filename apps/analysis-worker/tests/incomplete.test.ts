@@ -120,8 +120,7 @@ it("2. a retry asks only for what is missing, and leaves tools and decisions as 
   const listed = before.tools.find((t) => t.tool.toolName === "list_my_tickets");
   // Renamed by the developer to what the AI will call the next one: that must be noticed.
   const tool = { ...listed?.tool, toolName: "create_ticket" };
-  const identity = { type: "signed_token", header: "X-Id", audience: "helpdesk", ttlSeconds: 60 };
-  const decision = { decision: "approve", decidedBy: "tom", tool, identity };
+  const decision = { decision: "approve", decidedBy: "tom", tool };
   expect((await post(`proposals/${listed?.proposalId}/decision`, decision)).status).toBe(200);
   await sql`update version set access_prepared = true where id = ${before.version?.id as string}`;
 

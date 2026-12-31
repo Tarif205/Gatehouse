@@ -158,6 +158,7 @@ export async function seed(url = process.env.DATABASE_URL) {
     source_ref: s.project.sourceRef,
     source_subpath: s.project.sourceSubpath,
     source_policy: s.project.sourcePolicy,
+    identity_mechanism: JSON.stringify(s.records[0]?.identityMechanism),
   })}`;
   await sql`INSERT INTO version ${sql({
     id: s.version.id,

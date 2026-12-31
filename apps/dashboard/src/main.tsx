@@ -16,6 +16,7 @@ import {
   Layers,
   Activity,
   FileCode2,
+  BadgeCheck,
   ScanSearch,
   ChevronsUpDown,
   ChevronRight,
@@ -43,6 +44,7 @@ import { Customers } from "./Customers";
 import { Projects, Settings } from "./Projects";
 import { Proposals } from "./Proposals";
 import { FoundInCode } from "./FoundInCode";
+import { CheckThePass, ChooseFirst } from "./Identity";
 import { LiveTools, McpLink } from "./LiveTools";
 const pages = {
   overview: ["Overview", LayoutDashboard],
@@ -55,6 +57,7 @@ const pages = {
   activity: ["Activity", Activity],
   customers: ["Customer demo", MessagesSquare],
   guide: ["Guide", BookOpen],
+  pass: ["Check the pass", BadgeCheck],
 } as const;
 type Page = keyof typeof pages;
 /** The heading above a page in the menu. */
@@ -72,6 +75,7 @@ const intros: Partial<Record<Page, string>> = {
   proposals:
     "Tools the AI suggests for what was found in the code. You approve or reject each one. Approving does not make it live yet.",
   versions: "Approved tools wait here in a draft. Publishing a draft makes its tools live.",
+  pass: "How your app makes sure who the customer is. For the person who works on your app’s code.",
   tools: "Published tools. A customer can use one only if you gave them access.",
 };
 const client = new QueryClient();
@@ -488,13 +492,19 @@ function App() {
                 </section>
               )}
               {page === "settings" && (
-                <Settings key={slug} slug={slug} choose={() => setModal("Your projects")} />
+                <Settings
+                  key={slug}
+                  slug={slug}
+                  choose={() => setModal("Your projects")}
+                  learn={() => go("pass")}
+                />
               )}
               {page === "proposals" && (
                 <Proposals
                   key={slug}
                   slug={slug}
                   goToVersions={() => go("versions")}
+                  goToSettings={() => go("settings")}
                   goToFound={() => go("found")}
                 />
               )}
@@ -502,6 +512,7 @@ function App() {
                 <FoundInCode key={slug} slug={slug} goToProposed={() => go("proposals")} />
               )}
               {page === "customers" && <Customers key={slug} slug={slug} />}
+              {page === "pass" && <CheckThePass key={slug} slug={slug} />}
               {page === "guide" && (
                 <section className="card guide">
                   <h3>How Gatehouse works</h3>
@@ -524,7 +535,7 @@ function App() {
                     ],
                     [
                       "Connect",
-                      "After publishing, the MCP link is on the Overview page. Customer sign-in still uses development passes.",
+                      "After publishing, the MCP link is on the Overview page. Your app gets a signed pass with every call: see Check the pass. Customer sign-in still uses development passes.",
                     ],
                     [
                       "Check each call",
@@ -686,6 +697,9 @@ function App() {
                   Live now, but not in this version. Publishing takes them away: {stops.join(", ")}.
                 </p>
               )}
+              {slug && version.status === "draft" && !data?.project.identity_chosen && (
+                <ChooseFirst go={() => go("settings")} />
+              )}
               {!slug ? (
                 <p>This is example data. Open one of your projects to publish or roll back.</p>
               ) : !reviewAccess.isSuccess || reviewAccess.isFetching ? (
@@ -732,7 +746,10 @@ function App() {
                   ) : (
                     <>
                       <input type="hidden" name="action" value="publish" />
-                      <button className="primary" disabled={busy || !draftTools.length}>
+                      <button
+                        className="primary"
+                        disabled={busy || !draftTools.length || !data?.project.identity_chosen}
+                      >
                         Publish v{version.number}
                       </button>
                     </>
