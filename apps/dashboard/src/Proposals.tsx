@@ -15,6 +15,7 @@ import {
   STATUSES,
   sourceLine,
 } from "./analyses";
+import { Changes } from "./Changes";
 import { Decide } from "./Decide";
 import { api } from "./data";
 import { canTick, isTicked, PublishPanel, RiskBadge, type Ticks } from "./Publish";
@@ -289,7 +290,7 @@ export function AnalysisView({
             </button>
           </p>
         )}
-        {retry}
+        {retry && <div>{retry}</div>}
         {a.proposals.length > 0 && (
           <div className="scroll">
             <table className="proposals">
@@ -338,6 +339,7 @@ export function AnalysisView({
           </div>
         )}
       </section>
+      {reviewing && <Changes review={reviewing.review} />}
       {reviewing?.review.version ? (
         <PublishPanel {...reviewing} link={`http://localhost:8420/${reviewing.slug}`} />
       ) : (

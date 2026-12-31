@@ -3,9 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { type Analysis, DEMO_LABEL, inputs, isDemo, type Proposal, type SavedRun } from "./analyses";
 import { Decide } from "./Decide";
+import { Changes } from "./Changes";
 import { AnalysisView, canEdit, Details, Proposals, type Reviewing } from "./Proposals";
 import { canTick, ConfirmPublish, isTicked, PublishPanel } from "./Publish";
-import { approval, type Review, type ReviewedTool } from "./review";
+import { approval, type Fate, type Review, type ReviewedTool } from "./review";
 import savedRun from "./saved-run.json";
 import { Picker } from "./WithAnalyses";
 
@@ -267,6 +268,8 @@ describe("deciding", () => {
     open: [],
     risk: { level: "medium", why: "It adds or changes something." },
     comparison: "new",
+    insteadOf: null,
+    differences: [],
     addressInputs: [],
     customerInAddress: null,
     tool,
@@ -280,6 +283,14 @@ describe("deciding", () => {
     identityChosen,
     live: null,
     tools,
+  });
+  /** Live tools. One that is not named otherwise is gone from the code. */
+  const live = (names: string[], fates: Record<string, Fate> = {}): NonNullable<Review["live"]> => ({
+    id: "v3",
+    number: 3,
+    toolNames: names,
+    tools: names.map((toolName) => ({ toolName, fate: fates[toolName] ?? { kind: "gone" } })),
+    sameCode: false,
   });
   const reviewing = (over: Partial<Reviewing> & { review: Review }): Reviewing => ({
     slug: "shop",
@@ -453,7 +464,7 @@ describe("deciding", () => {
         more("same", { comparison: "unchanged", risk: danger.risk }),
         more("skipped", { status: "approved" }),
       ]),
-      live: { id: "v3", number: 3, toolNames: ["end_it", "same", "old_one"] },
+      live: live(["end_it", "same", "old_one", "late"], { late: { kind: "not_done" } }),
     };
     const html = renderToStaticMarkup(
       <QueryClientProvider client={new QueryClient()}>
@@ -466,13 +477,109 @@ describe("deciding", () => {
       </QueryClientProvider>,
     );
     expect(html).toContain("left out: skipped.");
-    expect(html).toContain("takes them away: old_one.");
+    expect(html).toContain("<code>old_one</code> No longer in your code.");
+    expect(html).toContain("<code>late</code> Still in your code. This analysis has not finished it.");
+    expect(html).toContain("finish the analysis with Retry first");
+    expect(html).toMatch(/<input[^>]*required=""[^>]*name="takenAway"[^>]*>/);
+    expect(html).toContain("nobody can use old_one, late after this");
     expect(html.match(/name="changed:[^"]*"/g)).toEqual(['name="changed:end_it"']);
     expect(html).toMatch(/<input[^>]*required=""[^>]*name="changed:end_it"/);
     expect(html.split("it runs without asking the customer")).toHaveLength(2);
     expect(html).toContain("New. Nobody has access yet.");
     expect(html).toContain("Its customers keep their access.");
     expect(html).toContain("Publish 3 tools");
+  });
+
+  it("the last look says that a renamed tool is a new one, and asks nothing when nothing stops", () => {
+    const now = reviewed({ insteadOf: "old_one" });
+    const look = (l: Review["live"], ticked: ReviewedTool[]) =>
+      renderToStaticMarkup(
+        <QueryClientProvider client={new QueryClient()}>
+          <ConfirmPublish
+            review={{ ...review([now]), live: l }}
+            ticked={ticked}
+            publish={async () => {}}
+            close={() => {}}
+          />
+        </QueryClientProvider>,
+      );
+    const html = look(live(["old_one"], { old_one: { kind: "proposed", as: tool.toolName } }), [now]);
+    expect(html).toContain("Takes the place of old_one. New. Nobody has access yet.");
+    expect(html).toContain(`Now called ${tool.toolName}. For your customers that is a new tool.`);
+    expect(html).not.toContain("Retry first");
+    const mine = live([tool.toolName], { [tool.toolName]: { kind: "proposed", as: tool.toolName } });
+    expect(look(mine, [])).toContain("You did not tick it.");
+    expect(look(mine, [reviewed({ comparison: "unchanged" })])).not.toContain("takenAway");
+  });
+
+  describe("compared with the live version", () => {
+    const difference = { what: "What it does", before: "Adds one.", after: "Adds two." };
+    const named = (name: string, over: Partial<ReviewedTool>) =>
+      reviewed({ proposalId: name, tool: { ...tool, toolName: name }, ...over });
+    const all = [
+      named("edited", { comparison: "changed", differences: [difference] }),
+      named("renamed", { insteadOf: "old_name", differences: [{ ...difference, what: "Name" }] }),
+      named("fresh", {}),
+      named("same", { comparison: "unchanged" }),
+      named("reworded", { comparison: "unchanged", differences: [difference] }),
+    ];
+    const lives = live(["edited", "old_name", "same", "reworded", "missed", "odd", "lost", "dropped"], {
+      edited: { kind: "proposed", as: "edited" },
+      same: { kind: "proposed", as: "same" },
+      reworded: { kind: "proposed", as: "reworded" },
+      old_name: { kind: "proposed", as: "renamed" },
+      missed: { kind: "not_done" },
+      odd: { kind: "no_tool", why: "it failed" },
+      lost: { kind: "unsure", why: "some files could not be read" },
+    });
+    const card = (over: Partial<Review> = {}, status = "draft") =>
+      renderToStaticMarkup(<Changes review={{ ...review(all, status), live: lives, ...over }} />);
+
+    it("puts each tool in one place, with what is different", () => {
+      const part = (title: string) =>
+        card()
+          .split('<div class="entry">')
+          .find((p) => p.startsWith(`<b>${title}`)) ?? "";
+      expect(part("Changed (2)")).toContain("edited");
+      expect(part("Changed (2)")).toContain("<del>Adds one.</del> <ins>Adds two.</ins>");
+      expect(part("Changed (2)")).toContain("was old_name");
+      expect(part("New (1)")).toContain("fresh");
+      expect(part("New (1)")).not.toContain("renamed");
+      expect(part("Not changed (2)")).toContain("only other words or inputs");
+      const without = part("Live, but without a tool in this analysis (3)");
+      expect(without).toContain("<code>missed</code> Still in your code. This analysis has not finished it.");
+      expect(without).toContain("no tool came of it this time: it failed.");
+      expect(without).toContain("it may still be there: some files could not be read.");
+      expect(part("Removed from your code (1)")).toContain("dropped");
+      expect(part("Removed from your code (1)")).not.toMatch(/missed|odd|lost|old_name/);
+    });
+
+    it("is on the page of an analysis that can be published", () => {
+      const html = renderToStaticMarkup(
+        <AnalysisView
+          analysis={saved.analysis}
+          reviewing={reviewing({ review: { ...review(all), live: lives } })}
+        />,
+      );
+      expect(html).toContain("Compared with version 3, which is live now");
+    });
+
+    it("says when the code is the same, and leaves out what is empty", () => {
+      expect(card()).not.toContain("The code is the same");
+      expect(card({ live: { ...lives, sameCode: true } })).toContain("The code is the same");
+      const quiet = card({
+        tools: [all[3] as ReviewedTool],
+        live: live(["same"], { same: { kind: "proposed", as: "same" } }),
+      });
+      expect(quiet.match(/<b>/g)).toHaveLength(1);
+    });
+
+    it("is not there without a live version, or once this one is published", () => {
+      expect(card({ live: null })).toBe("");
+      expect(card({}, "live")).toBe("");
+      expect(card({}, "old")).toBe("");
+      expect(card({ version: null, tools: [] })).toContain("Removed from your code");
+    });
   });
 
   it("after publishing, the link with a Copy button is there, and not a moment before", () => {
