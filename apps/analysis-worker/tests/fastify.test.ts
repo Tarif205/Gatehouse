@@ -202,6 +202,12 @@ describe("a plugin", () => {
       "GET /v1/b/a",
     ],
     ["awaited", `await app.register(orders, { prefix: "/v1" });`, "GET /v1/a"],
+    [
+      "five deep",
+      `const in1 = async (x) => x.register(in2, at); const in2 = async (x) => x.register(in3, at); const at = { prefix: "/x" };
+const in3 = async (x) => x.register(in4, at); const in4 = async (x) => x.register(orders, at); app.register(in1, at);`,
+      "GET /x/x/x/x/x/a",
+    ],
   ])("%s", (_name, code, route) => {
     expect(read(APP + PLUGIN + code)).toEqual(only(route));
   });

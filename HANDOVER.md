@@ -2139,3 +2139,72 @@ was published through the window with the new tick. Desktop and phone, no errors
 - An analysis that finds no route at all ends before this page, so it does not list what is gone.
 
 **Next:** slice 15, Fastify, when the owner says so.
+
+---
+
+## 43. Slice 15: Fastify routes, and "Keep the live wording", 31 Dec 2026
+
+Slice 14 is merged (pull request 14), and the owner says the comparison is clear. Slice 15 is on `feature/fastify`.
+
+**Decided by the owner:** the button "Keep the live wording" is only offered when **all** of these are the same as in the live
+version: the address, the inputs, "Asks the customer first", "Safe to repeat", and the tool's code itself (the route and the
+helpers). If the code changed, there is no button. Who clicked it is recorded.
+
+**Built, the button:**
+- Each analysis keeps a mark of each tool's code (`proposal.code_hash`, made by `codeHash` in `route-code.ts`). It is a hash,
+  so no code is stored. It covers the route, the checks in front of it and every helper, also those that were too long to
+  send. Line numbers and other code do not count.
+- **There is no mark when a part of the code could not be followed.** A change in there would go unseen, so then there is no
+  button either.
+- The button (`Changes.tsx`, `keep-wording.ts`) takes a name and puts the live name, effect and description back. The server
+  works out again whether it may, and refuses otherwise. It approves and publishes nothing. The new table `kept_wording` has
+  who, when, and the words before and after.
+
+**Built, Fastify** (`fastify.ts`, `fastify-autoload.ts`). Read by parsing, never run, and shared with Express where the rules
+are the same (`values.ts`):
+- Routes in plugins in plugins with their prefixes, `route({ ... })`, lists that are written out, folders of plugins
+  (`@fastify/autoload`), and apps that are started with `fastify start app.js`.
+- **Every hook that runs for a route is sent with it,** wherever it is written, also from another file. A hook of a plugin
+  beside it is not, unless `fastify-plugin` takes that wall away.
+- A check that is kept on the app (`app.decorate("signedIn", ...)`) comes along when it is used by name.
+- What the route's `schema` requires is a needed input (JSON, Zod and TypeBox), because Fastify refuses a call without it.
+- **What may be a check and cannot be followed is named to the AI and to the developer:** something used on the app or the
+  request that no code adds, a plugin of the app's own that cannot be followed (then every route behind it says so), and a
+  package that signs people in, or that nobody knows, is shown with its options.
+
+**Gaps closed that Express had since slice 6** (found while building this):
+- A check that `setup(app)` adds was not sent to the AI, and nobody was told.
+- A check that is handed in from another file was not sent either: `ordersRouter({ checkOwner })`, `setup(app, checkOwner)`,
+  `new Routes(app, guard)`, and one that a loop adds. Only the part that is used comes along.
+- **An Express app that is written like this should be analyzed again.**
+
+**Samples:** `fastify-shop` has 7 operations now, and its `/pictures/*` address is a pattern, so it is the one line that is
+reported. **Planted in it: `GET /api/orders/{orderId}/delivery` does not check whose order it is.** The code and its README do
+not say so, because an AI reads the code. `nest-shop` is new and takes over as the framework that cannot be read yet.
+
+**Tried on five public Fastify projects from GitHub**, read only, nothing was run or sent to an AI: the official
+`fastify/demo` 14 of 14 routes, `delvedor/fastify-example` 8 with 2 lines reported, `fastify-example-todo` 7,
+`fastify-api-typescript-boilerplate` 4, and `FlowForge` 43 with 1 line reported. Before folders and `fastify start` were
+understood, the first three gave none.
+
+**Verified:** 1417 tests pass (494 runtime, 812 worker, 111 dashboard), typecheck clean. 150 rules broken on purpose: 10 were
+missed at first, the tests were made sharper, and all but one are caught now. That one changes nothing: it is a second
+safeguard behind another. One test makes real commits and analyzes them, to prove that only a change in the tool's own code
+changes its mark.
+In a real browser on a copy of the local database, with a stand-in for Groq: the Fastify sample gave 7 operations and the one
+line that could not be read. After a second analysis, `show_orders was list_my_orders` had the button, one click brought the
+live name back, and the page said who kept it. `list_products`, where "Asks the customer first" was different too, had no
+button. Desktop and phone, no errors.
+
+**Known limits:**
+- **The button needs a live version that was published from an analysis made after this slice.** Older ones have no mark. An
+  update of Gatehouse that reads more code also changes the marks once.
+- The inputs have to be the same in full, with their descriptions, which the AI also words anew each time. A tool with
+  inputs will therefore get the button less often than one without.
+- Not read, and reported: addresses with `*`, routes with `constraints`, `.all()`, folders that are filtered by a pattern, and
+  routes that a package finds by itself.
+- A check inside another package of the same repository is named and not read, as with Express.
+- A large app can have more code in front of a route than one question may hold. What did not fit is named.
+- **No real analysis was run on the AI for this slice.** How well the free model reads Fastify code is not known yet.
+
+**Next:** slice 16, NestJS, when the owner says so.
