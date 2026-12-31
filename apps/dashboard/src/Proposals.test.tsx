@@ -3,9 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { type Analysis, DEMO_LABEL, inputs, isDemo, type Proposal, type SavedRun } from "./analyses";
 import { Decide } from "./Decide";
-import { AnalysisView, canEdit, Details, Picker, Proposals } from "./Proposals";
+import { AnalysisView, canEdit, Details, Proposals } from "./Proposals";
 import { approval, type Review, type ReviewedTool } from "./review";
 import savedRun from "./saved-run.json";
+import { Picker } from "./WithAnalyses";
 
 const saved = savedRun as SavedRun;
 const proposal = (over: Partial<Proposal> = {}): Proposal => ({
@@ -129,25 +130,30 @@ it("the example says that it cannot be edited", () => {
   expect(html).not.toContain("Review and edit");
 });
 
-it("lists the routes that could not be read, unless nothing was", () => {
+it("says how many routes could not be read, and leaves the list to Found in code", () => {
   const notRead = [{ file: "src/app.ts", line: 11, message: "This address is a pattern" }];
-  expect(show(analysis({ notRead }))).toContain("Routes that could not be read");
-  expect(show(analysis({ notRead }))).toContain("src/app.ts:11");
-  expect(show(analysis({ notRead: [] }))).not.toContain("Routes that could not be read");
-  // Then the reason for the failure has said it.
-  const failed = show(
-    analysis({
-      notRead,
-      status: "failed",
-      failureReason: "No routes were understood",
-      proposals: [],
-      modelId: null,
-    }),
-  );
-  expect(failed).toContain("No routes were understood");
-  expect(failed).not.toContain("Routes that could not be read");
-  expect(failed).not.toContain("The model behind this was not recorded"); // no model was asked
-  // With tools in it, it is never without the label.
+  expect(show(analysis({ notRead }))).toContain("1 route could not be read");
+  expect(show(analysis({ notRead: [...notRead, ...notRead] }))).toContain("2 routes could not be read");
+  expect(show(analysis({ notRead }))).not.toContain("src/app.ts:11");
+  expect(show(analysis({ notRead: [] }))).not.toContain("could not be read");
+});
+
+it("does not call it a failure when no route was read, and says what the app looks like", () => {
+  const stopped = (status: string, failureReason: string, over: Partial<Analysis> = {}) =>
+    show(analysis({ status, failureReason, proposals: [], modelId: null, modelGrade: null, ...over }));
+  const notRead = [{ file: "package.json", line: 4, message: "uses Fastify" }];
+  const fastify = stopped("not_supported", "Not supported yet – this looks like a Fastify app.", { notRead });
+  expect(fastify).toContain('<span class="badge">Not supported yet</span>');
+  expect(fastify).toContain("this looks like a Fastify app");
+  const none = stopped("no_routes", "No routes found. It is empty.");
+  expect(none).toContain('<span class="badge">No routes found</span>');
+  for (const html of [fastify, none]) {
+    expect(html).not.toMatch(/Failed|class="warning"|class="run"/);
+    expect(html).not.toContain("The model behind this was not recorded"); // no model was asked
+  }
+  expect(fastify).not.toContain("could not be read"); // its reason has said so
+  // Something that did break is still called that, and with tools it is never without the label.
+  expect(stopped("failed", "the code was not found")).toMatch(/>Failed<[^]*class="warning">the code was not/);
   expect(show(analysis({ status: "failed", modelId: null }))).toContain(
     "The model behind this was not recorded",
   );
@@ -178,7 +184,8 @@ describe("a proposal", () => {
     expect(html.indexOf("big thing")).toBeLessThan(html.indexOf("small thing"));
     expect(html).toContain("a.ts:9");
     expect(html).toContain('title="big thing"'); // the one the table shows
-    expect(html).toContain('refused">Blocked');
+    expect(html).toContain('refused">Needs a fix<');
+    expect(html).not.toContain("Blocked"); // an analysis that a secret stopped was called that too
     expect(html).not.toContain('success">Passed');
     expect(show(analysis())).toContain('success">Passed');
   });
@@ -298,7 +305,7 @@ describe("deciding", () => {
   });
 
   it("offers only rejection when approval is locked, and says why", () => {
-    const html = form(reviewed({ locks: ["blocking problem: anyone can read it"] }));
+    const html = form(reviewed({ locks: ["fix this first: anyone can read it"] }));
     expect(html).toContain("anyone can read it");
     expect(html).not.toContain('value="approve"');
     expect(html).toContain('value="reject"');

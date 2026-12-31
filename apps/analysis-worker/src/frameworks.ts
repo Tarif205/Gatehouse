@@ -84,26 +84,29 @@ export function whyNoRoutes(args: {
   files: readonly EvidenceFile[];
   notes: readonly RouteNote[];
   openapiProblem?: string;
-}): string {
+}): { status: "not_supported" | "no_routes"; reason: string } {
   const seen = frameworksSeen(args.files).map((s) => s.framework);
   const others = seen.filter((f) => f !== "Express");
   const language = otherLanguage(args.files);
   const [note] = args.notes;
-  const why =
-    others.length > 0
-      ? `This code uses ${others.join(" and ")}, which Gatehouse cannot read yet.`
-      : language
-        ? `This code is written in ${language}, which Gatehouse cannot read. It reads TypeScript and JavaScript.`
-        : note
-          ? `This code uses Express, but its routes could not be followed. ${note.file} line ${note.line}: ${note.message}`
-          : seen.length > 0
-            ? "This code uses Express, but no route was found in it."
-            : "No web framework that Gatehouse knows was found in it.";
+  /** Known, and not read yet. Nothing broke, so it is not called a failure. */
+  const unsupported = others.length > 0 ? others.join(" and ") : language;
+  const why = unsupported
+    ? `Not supported yet – this looks like ${/^[AEIOU]/.test(unsupported) ? "an" : "a"} ${unsupported} app.` +
+      (others.length > 0 ? "" : " Gatehouse reads TypeScript and JavaScript.")
+    : note
+      ? `No routes found. This code uses Express, but its routes could not be followed. ${note.file} line ${note.line}: ${note.message}`
+      : seen.length > 0
+        ? "No routes found. This code uses Express, but no route is in it."
+        : "No routes found. No web framework that Gatehouse knows is in this code.";
   const has = args.files.some((f) => /(^|\/)openapi\.json$/i.test(f.path));
   const next = !has
     ? "You can add a file named openapi.json that describes your API, commit it, and analyze again."
     : args.openapiProblem
       ? `Your openapi.json did not help: ${args.openapiProblem}.`
       : "Your openapi.json has no operations in it.";
-  return `No routes were understood, so nothing was sent to the AI. ${why} ${next}`;
+  return {
+    status: unsupported ? "not_supported" : "no_routes",
+    reason: `${why} Nothing was sent to the AI. ${next}`,
+  };
 }

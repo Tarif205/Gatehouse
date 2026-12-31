@@ -23,6 +23,14 @@ export type Proposal = {
   canRetry?: boolean;
   findings: Finding[];
 };
+/** `file` is where it is in the code, `describedIn` the openapi.json that has it. */
+export type Found = {
+  method: string;
+  path: string;
+  file?: string | null;
+  line?: number | null;
+  describedIn?: string | null;
+};
 export type Analysis = {
   id: string;
   number: number;
@@ -40,6 +48,8 @@ export type Analysis = {
   finishedAt: string | null;
   /** What stopped a "blocked" analysis. Missing from a saved run, which was never blocked. */
   secrets?: PossibleSecret[];
+  /** Every operation in the code, listed without AI. Null when the code was not read; missing from a saved run. */
+  found?: Found[] | null;
   /** Routes that are in the code and could not be read. Missing from a saved run. */
   notRead?: { file: string; line: number; message: string }[];
   proposals: Proposal[];
@@ -63,6 +73,28 @@ export type Setup = {
   agreed: { service: string; by: string; at: string } | null;
 };
 export type SavedRun = { savedAt: string; project: string; analysis: Analysis };
+
+/** An analysis that a secret stopped, and a tool with a problem, must not be called the same. */
+export const STATUSES: Record<string, string> = {
+  submitted: "Waiting to start",
+  running: "Running",
+  ready_for_review: "Ready for review",
+  incomplete: "Incomplete",
+  failed: "Failed",
+  blocked: "Stopped: possible secret",
+  not_supported: "Not supported yet",
+  no_routes: "No routes found",
+};
+export const isUnfinished = (a: Analysis) => a.status === "running" || a.status === "submitted";
+/** No route was read, so there is nothing to do here. That is not a failure. */
+export const nothingBroke = (a: Analysis) => a.status === "not_supported" || a.status === "no_routes";
+export const when = (iso: string) => new Date(iso).toLocaleString();
+
+/** Which analysis this is, and what it read. */
+export const sourceLine = (a: Analysis, isSaved = false) =>
+  `${isSaved ? "Saved copy of run" : "Analysis"} ${a.number}, ${when(a.createdAt)}. Read ` +
+  `${a.sourceRepository ? `${a.sourceRepository}, ` : ""}${a.sourceSubpath || "the whole repository"}` +
+  `${a.commitSha ? ` at commit ${a.commitSha.slice(0, 7)}` : ""}.`;
 
 export const NO_WORKER =
   "No analysis worker is running, so this would only wait. Start one with: pnpm dev:worker";

@@ -239,7 +239,7 @@ describe("what cannot be approved", () => {
         findings: [{ level: "blocking", message: "Creates for anyone.", file: "src/server.ts", line: 150 }],
       },
     });
-    expect(named("create_ticket").locks).toEqual(["blocking problem: Creates for anyone."]);
+    expect(named("create_ticket").locks).toEqual(["fix this first: Creates for anyone."]);
     const out = await approve("create_ticket", { description: "Edited to look fine." });
     expect(out).toMatchObject({
       status: 409,

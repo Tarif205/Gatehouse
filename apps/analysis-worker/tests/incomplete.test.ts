@@ -22,7 +22,7 @@ import { push } from "../../tool-runtime/src/db/push.js";
 import { seed } from "../../tool-runtime/src/db/seed-helpdesk.js";
 import { connect } from "../src/db.js";
 import { paced } from "../src/groq-free.js";
-import { failLostJobs, StopAsking, WORKER_SILENT_SECONDS } from "../src/job-runner.js";
+import { failLostJobs, finishJob, StopAsking, WORKER_SILENT_SECONDS } from "../src/job-runner.js";
 import { writeProposals } from "../src/proposal.js";
 import { workOnce } from "../src/worker.js";
 import { agree, RECORDED, recordedModel } from "./recorded-model.js";
@@ -199,6 +199,13 @@ it("7. a retry that goes wrong keeps what was there, and gives the reason", asyn
   expect(await newest()).toMatchObject({ status: "incomplete" });
   expect((await newest()).failureReason).toContain("nobody has agreed yet");
   expect((await review()).tools).toHaveLength(2);
+
+  // However it stops, also when a newer worker reads no route in the same code.
+  for (const status of ["failed", "blocked", "not_supported", "no_routes"] as const) {
+    await sql`update job set status = 'running'`;
+    await finishJob(sql, (await newest()).id, { status, reason: "x" });
+    expect((await newest()).status).toBe("incomplete");
+  }
 
   await agree(sql);
   await post("analyses/1/retry");

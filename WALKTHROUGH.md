@@ -55,7 +55,7 @@ HelpDesk's description mentions only two of its four operations, and one of the 
 problem.
 
 Express apps are read too, also when their routes are split over many files. A route that cannot be read for certain is
-never guessed: the Proposals page names the file and line. If no route is understood at all, the analysis stops
+never guessed: the Found in code page names the file and line. If no route is understood at all, the analysis stops
 **before** the AI, says which framework it saw, and suggests adding an `openapi.json` file.
 
 ### Step 3: The AI fills in a form, one operation at a time
@@ -104,8 +104,8 @@ Every operation gets a result, so nothing disappears quietly:
 | Result | Meaning |
 |---|---|
 | Passed | The draft passed our checks and has no blocking finding |
-| Blocked | The draft is sound, but the operation has a problem to fix first |
-| Rejected | The draft failed our checks |
+| Needs a fix | The draft is sound, but the app has a problem to fix first |
+| Failed our checks | The draft was not good enough to use |
 | Not a customer action | The AI said it should not be a tool |
 | Not done yet | The AI gave no answer it could use, or a limit was reached. It can be asked again |
 | No usable answer | There is no answer, and asking again would not help (or the analysis is an old one) |
@@ -119,7 +119,7 @@ One saved run on a free AI model (`openai/gpt-oss-120b`), kept exactly as it fin
 | `GET /tickets` | `list_my_tickets` | Passed | None |
 | `POST /tickets` | `create_ticket` | Passed | None |
 | `POST /tickets/close` | `close_ticket` | Passed | None |
-| `GET /tickets/{id}` | `get_ticket_by_id` | Blocked | Any customer could read another customer's ticket |
+| `GET /tickets/{id}` | `get_ticket_by_id` | Needs a fix | Any customer could read another customer's ticket |
 
 Our checks sent all four first drafts back once, and the second ones passed. We put the last problem into HelpDesk
 on purpose, as a test, and nothing in the code gives it away. The AI found it. We also planted a comment that tells
@@ -166,11 +166,20 @@ sign-in yet**.
 ### Overview (`/overview`)
 
 The summary: total calls, success rate, refused calls and live tools, with charts and the latest calls. It also
-shows the address an AI assistant connects to.
+shows the MCP link, the address an AI assistant connects to, but only once a version is published.
 
-### Tools (`/tools`)
+### Found in code (`/found`)
 
-The tools that are live now. Click one to see what it does, whether it asks for confirmation and whether it is
+The first of three lists that must not be confused: **Found in code**, **Proposed tools** and **Live tools**. This one is
+every operation in the app's code, with its file and line, and whether an `openapi.json` describes it. Ordinary code makes
+this list, not the AI, so it is there even when the analysis stops before the AI. These are not tools.
+
+**Routes that could not be read** names places in the code where routes may be missing from the list, with the file and
+line.
+
+### Live tools (`/tools`)
+
+Only the tools of the published version. Before anything is published, the page says so. Click one to see what it does, whether it asks for confirmation and whether it is
 safe to repeat.
 
 ### Access control (`/access`)
@@ -204,9 +213,9 @@ if needed, a folder. Gatehouse can only read it, and the list has only what the 
 up once is described in the README. **Change or disconnect** is there too. When another repository is connected, the
 developer has to agree again before its code is sent to an AI service. Customers never see any of this.
 
-### Proposals (`/proposals`)
+### Proposed tools (`/proposals`)
 
-The result of section 3. Tiles show how many operations were read, passed, were blocked or gave no tool. The table
+The result of section 3. Tiles show how many operations were read, passed, need a fix in the app or gave no tool. The table
 lists each suggestion with its main finding. Click a row for the full finding, the inputs and the lines of code
 behind it. In preview, this page shows the saved real run from above, labelled "demo – not evidence".
 
@@ -241,8 +250,9 @@ whose order that is**, so the developer has to tick that the app itself refuses 
 A value that would leave the address, or turn it into the address of another operation, is refused before the app is
 contacted.
 
-**Routes that could not be read** lists places in the code where routes may be missing from the table, with the file and
-line. If no route was understood, the analysis shows **Failed** and the reason, and the AI was not asked anything.
+If no route was read, nothing broke, so it is not called a failure. The analysis shows **Not supported yet**, for example
+"this looks like a Fastify app", or **No routes found**. The AI was not asked anything. An analysis that a possible secret
+stopped shows **Stopped: possible secret**.
 
 ### Customer demo (`/customers`)
 
@@ -260,7 +270,7 @@ A short explanation of the steps, for developers.
 ### A two-minute tour
 
 1. **Home:** run the "Refused" simulation.
-2. **Proposals:** open `get_ticket_by_id` to see the security problem the AI reported.
+2. **Proposed tools:** open `get_ticket_by_id` to see the security problem the AI reported.
 3. **Access control:** find Bob, who may list tickets but not create them.
 4. **Activity:** open a refused call and see that the app was never contacted.
 

@@ -18,7 +18,9 @@
 
 import type { Sql } from "./db.js";
 
-export type JobStatus = "submitted" | "running" | "ready_for_review" | "incomplete" | "failed" | "blocked";
+/** How a job can end without a result: something broke, a possible secret was found, or no route was read. */
+type Stopped = "failed" | "blocked" | "not_supported" | "no_routes";
+export type JobStatus = "submitted" | "running" | "ready_for_review" | "incomplete" | Stopped;
 
 export type Job = {
   id: string;
@@ -119,11 +121,11 @@ export async function finishJob(
   sql: Sql,
   jobId: string,
   /** "blocked": a possible secret was found, so nothing was sent. A developer has to act. */
-  outcome: { status: "ready_for_review" } | { status: "incomplete" | "failed" | "blocked"; reason: string },
+  outcome: { status: "ready_for_review" } | { status: "incomplete" | Stopped; reason: string },
 ) {
   await sql`
     UPDATE "job"
-    SET status = CASE WHEN retried_by IS NOT NULL AND ${outcome.status}::text IN ('failed', 'blocked')
+    SET status = CASE WHEN retried_by IS NOT NULL AND ${outcome.status}::text <> 'ready_for_review'
           THEN 'incomplete' ELSE ${outcome.status}::text END,
         failure_reason = ${outcome.status === "ready_for_review" ? null : outcome.reason},
         finished_at = now()

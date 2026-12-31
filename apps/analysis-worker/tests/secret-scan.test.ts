@@ -205,6 +205,7 @@ describe("what happens then", () => {
     expect(sent).toEqual([]);
     expect(analysis).toMatchObject({ status: "blocked", proposals: [] });
     expect(analysis.failureReason).toContain("nothing was sent to the AI");
+    expect(analysis.found).toHaveLength(1); // the list needs no AI
     expect(analysis.secrets).toEqual([
       { id: 0, file: "src/config.ts", line: 2, type, canClear: true, cleared: false },
     ]);

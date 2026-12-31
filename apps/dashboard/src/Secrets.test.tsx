@@ -35,7 +35,8 @@ it("says that nothing was sent, and which file, line and kind to fix", () => {
   expect(html).toContain("Nothing was sent to the AI");
   expect(html).toContain("src/config.ts:12");
   expect(html).toContain("<span>password</span>");
-  expect(html).toContain(">Blocked<");
+  expect(html).toContain(">Stopped: possible secret<");
+  expect(html).not.toContain("Blocked"); // a tool with a problem was called that too
   expect(html).not.toContain("The model behind this was not recorded"); // no model was asked
 });
 

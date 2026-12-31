@@ -1055,7 +1055,7 @@ form select {
   cursor: pointer;
 }
 .proposals .finding {
-  max-width: 330px;
+  max-width: 250px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1390,4 +1390,13 @@ dialog.wide {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+.app .intro {
+  margin: -8px 0 0;
+  color: var(--muted);
+}
+.line > .badge,
+.badges .badge,
+.proposals .badge {
+  text-transform: none;
 }

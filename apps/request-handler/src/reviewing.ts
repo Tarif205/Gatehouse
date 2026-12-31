@@ -66,7 +66,7 @@ type Outcome<T = object> = ({ ok: true } & T) | { ok: false; reason: string };
 
 /** What the developer cannot fix by editing. Empty when approval is possible. */
 function locks(p: { apiPath: string; otherAddresses: unknown; blocking: string[] }): string[] {
-  const reasons = p.blocking.map((m) => `blocking problem: ${m}`);
+  const reasons = p.blocking.map((m) => `fix this first: ${m}`);
   // Without them, a value could turn this address into one the customer may not use.
   if (pathParameters(p.apiPath).length > 0 && !Array.isArray(p.otherAddresses)) {
     reasons.push(

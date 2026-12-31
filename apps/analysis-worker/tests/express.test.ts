@@ -726,29 +726,53 @@ describe("together with an API description", () => {
 });
 
 describe("when nothing is understood", () => {
-  const why = (files: Record<string, string>, openapiProblem?: string) =>
+  const why = (files: Record<string, string>, openapiProblem?: string) => said(files, openapiProblem).reason;
+  const said = (files: Record<string, string>, openapiProblem?: string) =>
     whyNoRoutes({ files: asFiles(files), notes: expressApp(asFiles(files)).notes, openapiProblem });
   const pkg = (...names: string[]) =>
     JSON.stringify({ dependencies: Object.fromEntries(names.map((n) => [n, "1"])) }, null, 1);
   it.each([
-    ["the framework", { "package.json": pkg("fastify") }, "uses Fastify, which Gatehouse cannot read yet"],
+    [
+      "the framework",
+      { "package.json": pkg("fastify") },
+      "Not supported yet – this looks like a Fastify app.",
+    ],
     [
       "NestJS, which has Express in it",
       { "package.json": pkg("express", "@nestjs/core") },
-      "uses NestJS, which",
+      "this looks like a NestJS app.",
     ],
-    ["two of them", { "a/package.json": pkg("next"), "b/package.json": pkg("koa") }, "uses Next.js and Koa"],
-    ["the language", { "main.py": "", "b.py": "", "x.js": "" }, "written in Python"],
+    [
+      "two of them",
+      { "a/package.json": pkg("next"), "b/package.json": pkg("koa") },
+      "looks like a Next.js and Koa app.",
+    ],
+    [
+      "the language",
+      { "main.py": "", "b.py": "", "x.js": "" },
+      "Not supported yet – this looks like a Python app. Gatehouse reads TypeScript and JavaScript.",
+    ],
     [
       "Express, and the first thing in the way",
       { "package.json": pkg("express"), "app.js": `${APP}app.get("/a*", h);` },
       "app.js line 3: This address is a pattern",
     ],
-    ["Express without a route", { "package.json": pkg("express") }, "uses Express, but no route was found"],
-    ["that it knows nothing", { "package.json": "not json" }, "No web framework that Gatehouse knows"],
+    [
+      "Express without a route",
+      { "package.json": pkg("express") },
+      "No routes found. This code uses Express, but no route is in it.",
+    ],
+    [
+      "that it knows nothing",
+      { "package.json": "not json" },
+      "No routes found. No web framework that Gatehouse knows",
+    ],
+    ["an, where it belongs", { "package.json": pkg("elysia") }, "looks like an Elysia app."],
   ])("says %s", (_, files, text) => {
     expect(why(files)).toContain(text);
-    expect(why(files)).toContain("nothing was sent to the AI");
+    expect(why(files)).toContain("Nothing was sent to the AI");
+    const unsupported = why(files).startsWith("Not supported yet");
+    expect(said(files).status).toBe(unsupported ? "not_supported" : "no_routes");
     expect(why(files)).toContain("add a file named openapi.json");
   });
   it("does not ask for an openapi.json that is there", () => {
@@ -833,13 +857,21 @@ describe("the sample apps, from the button to the answer", () => {
       true,
     );
     expect(analysis?.notRead).toMatchObject([{ file: "src/app.ts", line: 11 }]);
+    expect(analysis?.found).toHaveLength(6);
+    expect(analysis?.found?.[0]).toEqual({
+      method: "GET",
+      path: "/api/orders",
+      file: "src/routes/orders.ts",
+      line: 6,
+      describedIn: null,
+    });
   });
 
   it("Fastify: nothing is sent, and the reason is on the analysis", async () => {
     const { analysis, sent } = await analyse("fastify-shop");
     expect(sent).toEqual([]);
-    expect(analysis).toMatchObject({ status: "failed", proposals: [], modelId: null });
-    expect(analysis?.failureReason).toContain("uses Fastify, which Gatehouse cannot read yet");
+    expect(analysis).toMatchObject({ status: "not_supported", proposals: [], modelId: null, found: [] });
+    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a Fastify app.");
     // Kept with it too, so that it is also said when an openapi.json gives some of the routes.
     expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("Fastify") }]);
   });

@@ -455,7 +455,7 @@ describe("an analysis", () => {
     expect(sent).toBe(0);
     expect(out).toMatchObject({ reason: expect.stringContaining("does not let Gatehouse read sara/shop") });
     expect(github.seen).toEqual(["GET /repos/sara/shop/installation"]);
-    expect((await analyses()).analyses[0]).toMatchObject({ status: "failed" });
+    expect((await analyses()).analyses[0]).toMatchObject({ status: "failed", found: null });
   });
 
   it("says so when the GitHub App or the repository's number is missing", async () => {
