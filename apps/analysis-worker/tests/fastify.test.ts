@@ -185,6 +185,11 @@ describe("a plugin", () => {
       `[{ p: orders, at: "/v1" }].forEach((x) => app.register(x.p, { prefix: x.at }));`,
       "GET /v1/a",
     ],
+    [
+      "in a plugin, each with its slash",
+      `app.register(async (x) => { x.register(orders, { prefix: "/b/" }); }, { prefix: "/v1/" });`,
+      "GET /v1/b/a",
+    ],
     ["awaited", `await app.register(orders, { prefix: "/v1" });`, "GET /v1/a"],
   ])("%s", (_name, code, route) => {
     expect(read(APP + PLUGIN + code)).toEqual(only(route));
@@ -222,6 +227,10 @@ app.register(async (x) => { x.addHook("onRequest", check); x.register(orders, { 
     ["options that may have a prefix", "app.register(orders, options());"],
     ["a rest that may have a prefix", `app.register(orders, { prefix: "/v1", ...rest() });`],
     ["a prefix that is a pattern", `app.register(orders, { prefix: "/*" });`],
+    [
+      "one known by its type only",
+      `const x = (q: FastifyInstance) => q.route({ method: "GET", url: "/x", handler: h });`,
+    ],
     ["a plugin that is never registered", `const x = (q) => q.get("/x", () => 1);`],
     ["one from the program's own list", "for (const p of load()) app.register(p);"],
     ["one that is not there", `import p from "./gone.js"; app.register(p);`],
@@ -500,7 +509,7 @@ describe("the inputs in a schema", () => {
   it.each([
     ["a schema kept elsewhere", `{ body: { $ref: "order#" } }`],
     ["one that is worked out", "make()"],
-    ["one put together", `{ body: { allOf: [] } }`],
+    ["one put together", `{ body: { properties: { a: {} }, allOf: [{ required: ["b"] }] } }`],
   ])("%s is unclear, and said", (_name, schema) => {
     expect(inputs(schema, "async () => 1").unclear).toBe(true);
   });

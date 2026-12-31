@@ -90,7 +90,10 @@ type Route = {
   at: { file: Parsed; line: number };
   options?: Found;
 };
-/** Something that adds to an app from another place. `isSame`: it adds to this very app. */
+/**
+ * Something that adds to an app from another place. `isSame`: it adds to this very app, as with
+ * fastify-plugin. Fastify ignores the prefix then, and so does `walk`.
+ */
 type Child = { node: ts.Node; step?: Step; prefix: string | undefined; isSame: boolean };
 type Instance = {
   file: Parsed;
@@ -518,7 +521,7 @@ class Reader extends Values {
       }
       const node = l.plugin?.fn.parameters[0];
       const isSame = l.plugin?.isSame ?? false;
-      if (node) into.children.push({ node, step, prefix: isSame ? "" : l.prefix(), isSame });
+      if (node) into.children.push({ node, step, prefix: l.prefix(), isSame });
       if (l.route) {
         const holder = this.madeUp(l.route.file, false);
         this.addObject(holder, l.route, [], step);
@@ -677,8 +680,7 @@ class Reader extends Values {
     if (!node) return;
     const inline = contains(call, p.fn) && isFunction(p.fn) ? p.fn.body : undefined;
     const step: Step = { file, call, args: options ? [options] : [], ...(inline && { leaveOut: inline }) };
-    // fastify-plugin takes the wall away, and the prefix with it: Fastify ignores it then.
-    const prefix = p.isSame || !options ? "" : this.prefix(options, file);
+    const prefix = !options ? "" : this.prefix(options, file);
     app.children.push({ node, step, prefix, isSame: p.isSame });
   }
   /** `register(cors())`, or a plugin made by a package. */
