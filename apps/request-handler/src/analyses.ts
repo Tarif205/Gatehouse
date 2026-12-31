@@ -37,6 +37,8 @@ export type Analysis = {
   failureReason: string | null;
   commitSha: string | null;
   sourceSubpath: string | null;
+  /** On GitHub, as owner/name. Null for code on this computer. */
+  sourceRepository: string | null;
   /** Null when it was not recorded. A reader must treat that as not evidence. */
   modelId: string | null;
   modelGrade: "evidence" | "demo" | null;
@@ -59,7 +61,7 @@ export async function listAnalyses(
   const [project] = await sql`select 1 from project where slug = ${projectSlug}`;
   if (!project) return undefined;
   const jobs = await sql`
-    select id, number, status, progress, failure_reason, commit_sha, source_subpath, model_id,
+    select id, number, status, progress, failure_reason, commit_sha, source_subpath, source_repo, model_id,
       model_grade, requested_by, created_at, finished_at
     from job where project_slug = ${projectSlug}
       ${opts.number === undefined ? sql`` : sql`and number = ${opts.number}`}
@@ -92,6 +94,7 @@ export async function listAnalyses(
     failureReason: j.failure_reason,
     commitSha: j.commit_sha,
     sourceSubpath: j.source_subpath,
+    sourceRepository: j.source_repo,
     modelId: j.model_id,
     modelGrade: j.model_grade,
     requestedBy: j.requested_by,

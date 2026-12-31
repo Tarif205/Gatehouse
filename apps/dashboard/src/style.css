@@ -1370,3 +1370,24 @@ dialog.wide {
   gap: 15px;
   margin: 12px 0;
 }
+.setup {
+  display: grid;
+  gap: 8px;
+  padding-left: 20px;
+  list-style: decimal;
+}
+.setup code {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.setup a,
+.card p > a,
+.projectForm small a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}

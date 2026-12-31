@@ -5,3 +5,5 @@ dist/
 .turbo/
 .codex/
 ~$*
+# temporary copies, made while testing
+.tmp/

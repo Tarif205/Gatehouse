@@ -8,11 +8,12 @@
 
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
+import type { GithubPlaces } from "@packages/github";
 import { AI_SERVICES, covers } from "@packages/shared";
 import type { LanguageModel } from "ai";
 import type { Sql } from "./db.js";
 import { expressApp, type RouteNote } from "./express.js";
-import { fetchCode } from "./fetcher.js";
+import { type CodeSource, fetchCode } from "./fetcher.js";
 import { unreadFrameworks, whyNoRoutes } from "./frameworks.js";
 import { inputNotes, inputsRead } from "./inputs-read.js";
 import { finishJob, type Job, type Limits, LimitWatch, saveProgress, stillRunning } from "./job-runner.js";
@@ -189,6 +190,20 @@ async function readPolicy(
   return scan.text;
 }
 
+/** Where the code of a job is. It is the job's own copy: the project may point elsewhere by now. */
+function sourceOf(job: Job, repoPath: string): CodeSource {
+  const which = {
+    // The missing tools come from the same version of the code as the ones that are there.
+    ref: (job.retriedBy && job.commitSha) || job.sourceRef,
+    subpath: job.sourceSubpath ?? undefined,
+  };
+  if (job.sourceKind === "local-git") return { kind: "local-git", repoPath, ...which };
+  if (job.sourceKind === "github" && job.sourceRepo && job.sourceRepoId) {
+    return { kind: "github", repository: job.sourceRepo, repositoryId: job.sourceRepoId, ...which };
+  }
+  throw new Error("this analysis does not say where its code is");
+}
+
 export const DEFAULT_LIMITS: Limits = { maxSeconds: 600, maxCostUsd: 2 };
 
 /**
@@ -213,19 +228,15 @@ export async function runOneJob(
     /** See ReviewArgs. For demos only. */
     askAgainIfUnusable?: boolean;
     pricePerMTok?: { input: number; output: number };
+    /** Another GitHub, for tests. */
+    github?: GithubPlaces;
   },
 ): Promise<{ ok: true; read: ReadResult; written?: WriteResult } | { ok: false; reason: string }> {
   const watch = new LimitWatch(opts.limits ?? DEFAULT_LIMITS);
   let code: Awaited<ReturnType<typeof fetchCode>> | undefined;
   try {
     await saveProgress(sql, job.id, { step: "fetching code" });
-    code = await fetchCode({
-      kind: "local-git",
-      repoPath: opts.repoPath,
-      // The missing tools come from the same version of the code as the ones that are there.
-      ref: (job.retriedBy && job.commitSha) || job.sourceRef,
-      subpath: job.sourceSubpath ?? undefined,
-    });
+    code = await fetchCode(sourceOf(job, opts.repoPath), opts.github);
     await sql`UPDATE "job" SET commit_sha = ${code.commitSha} WHERE id = ${job.id}`;
 
     const stop = watch.exceeded();
@@ -267,9 +278,9 @@ export async function runOneJob(
 
     // The website asks too, but only the worker knows where it is really about to send the code.
     const [agreement] = await sql`
-      SELECT provider, notice FROM "ai_consent" WHERE project_slug = ${job.projectSlug}
+      SELECT provider, notice, source_repo_id AS "repositoryId" FROM "ai_consent" WHERE project_slug = ${job.projectSlug}
       ORDER BY id DESC LIMIT 1`;
-    if (!opts.provider || !covers(agreement, opts.provider)) {
+    if (!opts.provider || !covers(agreement, opts.provider, job.sourceRepoId ?? null)) {
       const reason =
         `nobody has agreed yet that this app's code may be sent to ` +
         `${opts.provider ? AI_SERVICES[opts.provider].name : "this AI service"}, so nothing was sent; ` +

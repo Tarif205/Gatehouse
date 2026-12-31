@@ -60,7 +60,7 @@ export async function workOnce(
 }
 
 async function main() {
-  guardOutput([process.env.ANTHROPIC_API_KEY, process.env.GROQ_API_KEY]);
+  guardOutput([process.env.ANTHROPIC_API_KEY, process.env.GROQ_API_KEY, process.env.GITHUB_APP_PRIVATE_KEY]);
   const say = (line: string) => console.log(`[worker, ${DEMO_LABEL}] ${line}`);
   const chosen = chooseModel(process.env, {
     onWait: (ms) => say(`waiting ${Math.ceil(ms / 1000)}s, to stay inside Groq's free limit`),

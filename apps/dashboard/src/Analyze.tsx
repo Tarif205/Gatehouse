@@ -23,7 +23,7 @@ export function Analyze({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const start = useMutation({
-    mutationFn: (body: { requestedBy: string; agreedNotice?: string }) => 
+    mutationFn: (body: { requestedBy: string; agreedNotice?: string; agreedRepository?: string | null }) =>
       api(slug, retry ? `analyses/${retry.number}/retry` : "analyses", body),
     onSuccess: async () => {
       await started();
@@ -61,18 +61,28 @@ export function Analyze({
               requestedBy: String(form.get("actor") ?? "").trim(),
               // The words on the screen, so the server can tell whether they are still the current ones.
               agreedNotice: form.has("agree") ? setup.service?.notice.join("\n") : undefined,
+              agreedRepository: setup.source?.repositoryId,
             });
           }}
         >
           {retry && (
             <p>
-              Asks again about the {retry.missing} {retry.missing === 1 ? "operation" : "operations"} without an
-              answer. The tools you already have, and your decisions about them, stay as they are.
+              Asks again about the {retry.missing} {retry.missing === 1 ? "operation" : "operations"} without
+              an answer. The tools you already have, and your decisions about them, stay as they are.
             </p>
           )}
           <p hidden={!!retry}>
-            Reads {setup.source?.subpath ? <code>{setup.source.subpath}</code> : "the whole repository"} as
-            last committed and suggests tools. The code is read, never run, and nothing is published.
+            Reads {setup.source?.subpath ? <code>{setup.source.subpath}</code> : "the whole repository"}
+            {setup.source?.repository ? (
+              <>
+                {" "}
+                of <b>{setup.source.repository}</b> on GitHub, the newest version of{" "}
+                <code>{setup.source.ref}</code>,
+              </>
+            ) : (
+              " as last committed"
+            )}{" "}
+            and suggests tools. The code is read, never run, and nothing is published.
           </p>
           {setup.worker ? (
             <p>

@@ -51,8 +51,15 @@ export const isAiProvider = (p: unknown): p is AiProvider =>
 /** The notice as one text: what is stored, and what an agreement is compared with. */
 export const noticeText = (provider: AiProvider) => AI_SERVICES[provider].notice.join("\n");
 
-/** Whether the newest agreement of a project is for this service, and for what it says today. */
+/**
+ * Whether the newest agreement of a project is for this service, for what it says today, and for this
+ * code: the GitHub repository with this number, or null for code on this computer.
+ */
 export const covers = (
-  newest: { provider?: unknown; notice?: unknown } | undefined,
+  newest: { provider?: unknown; notice?: unknown; repositoryId?: unknown } | undefined,
   provider: AiProvider,
-): boolean => newest?.provider === provider && newest.notice === noticeText(provider);
+  repositoryId: string | null,
+): boolean =>
+  newest?.provider === provider &&
+  newest.notice === noticeText(provider) &&
+  (newest.repositoryId ?? null) === repositoryId;

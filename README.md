@@ -75,6 +75,8 @@ read yet) to the local database. They appear under **Your projects**:
 pnpm samples                  # adds what is missing, changes nothing else
 ```
 
+To analyze a repository on GitHub, see [Connecting GitHub](#connecting-github).
+
 Or start the programs yourself, each in its own terminal:
 
 ```bash
@@ -89,6 +91,36 @@ Then mint a pass and point an MCP client at `http://localhost:8420/helpdesk`:
 ```bash
 pnpm --filter @fixtures/dev-pass mint alice helpdesk
 ```
+
+### Connecting GitHub
+
+Gatehouse reads code through a GitHub App that you own. It is free, it can only read, and it sees only the repositories
+you choose. You make it once, for all your projects.
+
+1. On GitHub, open **Settings → Developer settings → GitHub Apps → New GitHub App**
+   (<https://github.com/settings/apps/new>).
+2. **GitHub App name**: anything nobody else uses, such as `gatehouse-yourname`. **Homepage URL**: any address, such as
+   `http://localhost:5173`.
+3. Under **Webhook**, untick **Active**.
+4. Under **Permissions → Repository permissions**, set **Contents** to **Read-only**. GitHub sets **Metadata** to
+   Read-only by itself. Leave everything else alone: Gatehouse refuses an app that may do more.
+5. Leave **Only on this account** chosen, and click **Create GitHub App**.
+6. Note the **App ID** near the top of the next page. Further down, click **Generate a private key**. A `.pem` file is
+   downloaded.
+7. In the Gatehouse folder, run this with your own number and file. It asks GitHub whether they work and writes them to
+   `.env`. The key is never shown.
+
+   ```bash
+   pnpm github:key 123456 "C:\Users\you\Downloads\gatehouse-yourname.private-key.pem"
+   ```
+
+8. Open the link that the command shows, choose **Only select repositories**, pick the repository, and click **Install**.
+9. Stop and start Gatehouse and the worker again, and delete the `.pem` file.
+
+Then open **Your projects**, make a new project, and choose the repository under **Project settings → Your code**.
+Each project reads one repository. Before the code of another one is sent to an AI service, you are asked again.
+
+To take the permission away, open **Settings → Applications** on GitHub and uninstall the app, or remove the repository.
 
 ### Ports
 

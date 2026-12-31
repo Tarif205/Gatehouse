@@ -113,6 +113,24 @@ export async function createProject(
   });
 }
 
+export type CodeSource = {
+  /** The branch or tag. */
+  ref: string;
+  subpath: string | null;
+  /** On GitHub, as owner/name, with GitHub's number for it. Null for code on this computer. */
+  repository: string | null;
+  repositoryId: string | null;
+};
+export const sourceOf = (p: Record<string, unknown> | undefined): CodeSource | null =>
+  p?.source_ref
+    ? {
+        ref: p.source_ref as string,
+        subpath: p.source_subpath as string | null,
+        repository: p.source_repo as string | null,
+        repositoryId: p.source_repo_id as string | null,
+      }
+    : null;
+
 export type ProjectSettings = {
   slug: string;
   name: string;
@@ -121,8 +139,8 @@ export type ProjectSettings = {
   policy: string | null;
   /** The name of the setting in `.env` that holds the app's key. Never the key. */
   keyName: string;
-  /** Whether there is code for an analysis to read. */
-  hasCode: boolean;
+  /** The code an analysis reads. Null when none is connected. */
+  source: CodeSource | null;
   changed: { by: string; at: string } | null;
 };
 export async function readSettings(sql: Sql, slug: string): Promise<ProjectSettings | undefined> {
@@ -137,7 +155,7 @@ export async function readSettings(sql: Sql, slug: string): Promise<ProjectSetti
     contact: p.owner_contact,
     policy: p.source_policy,
     keyName: p.app_key_secret_name,
-    hasCode: !!p.source_ref,
+    source: sourceOf(p),
     changed: last ? { by: last.changed_by, at: last.created_at.toISOString() } : null,
   };
 }

@@ -180,8 +180,8 @@ it("8. the worker sends nothing to a service that was not agreed to, however the
 });
 
 it("9. an agreement has to name the service and carry its words, both", () => {
-  expect(covers({ provider: "groq", notice: noticeText("groq") }, "groq")).toBe(true);
-  expect(covers({ provider: "ollama", notice: noticeText("groq") }, "groq")).toBe(false);
-  expect(covers({ provider: "groq", notice: noticeText("ollama") }, "groq")).toBe(false);
-  expect(covers(undefined, "groq")).toBe(false);
+  expect(covers({ provider: "groq", notice: noticeText("groq") }, "groq", null)).toBe(true);
+  expect(covers({ provider: "ollama", notice: noticeText("groq") }, "groq", null)).toBe(false);
+  expect(covers({ provider: "groq", notice: noticeText("ollama") }, "groq", null)).toBe(false);
+  expect(covers(undefined, "groq", null)).toBe(false);
 });

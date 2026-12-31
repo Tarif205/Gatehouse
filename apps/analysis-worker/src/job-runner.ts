@@ -27,6 +27,9 @@ export type Job = {
   sourceKind: string;
   sourceRef: string;
   sourceSubpath: string | null;
+  /** For code from GitHub: the repository's name when the job was made, and its number. */
+  sourceRepo?: string | null;
+  sourceRepoId?: string | null;
   commitSha: string | null;
   policies: Record<string, unknown>;
   status: JobStatus;
@@ -44,6 +47,8 @@ const asJob = (r: Record<string, unknown>): Job => ({
   sourceKind: r.source_kind as string,
   sourceRef: r.source_ref as string,
   sourceSubpath: (r.source_subpath as string) ?? null,
+  sourceRepo: (r.source_repo as string) ?? null,
+  sourceRepoId: (r.source_repo_id as string) ?? null,
   commitSha: (r.commit_sha as string) ?? null,
   policies: (r.policies ?? {}) as Record<string, unknown>,
   status: r.status as JobStatus,

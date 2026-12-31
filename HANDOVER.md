@@ -1778,3 +1778,62 @@ was reported as blocking, and the delivery operation came without a finding, at 
 - The samples do not run, so a real call to one cannot be seen in the browser.
 
 **Next:** slice 8, connect GitHub, when the owner says so. Ask for consent again when another repository is connected.
+
+---
+
+## 36. Slice 8: connect a repository on GitHub, 31 Dec 2026
+
+Slice 7 is merged (pull request 7), and the owner's checks passed. Slice 8 is on `feature/connect-github`.
+
+**Asked by the owner:**
+- Temporary copies go in the system's temporary folder or in an ignored folder of the project (`.tmp/`, now in `.gitignore`),
+  never in new folders on `G:\`. `G:\gh_mut` is left from slice 7: nothing in it is needed, and the owner deletes it.
+- **For later:** addresses such as `/users/{userId}/orders`, where the developer says "fill `userId` from the customer's
+  pass". The advice given, not decided: it is safe, and belongs in slice 10 (the identity setting), under these conditions.
+  The value comes only from the checked pass, at the moment of the call. It is no input of the tool, and the AI neither
+  gives nor sees it. The developer turns it on for each address, and confirms that the id in the pass is the id the app
+  uses there. The value goes through the same checks as any other part of an address. The app still gets the signed
+  identity and must still check it: an id in an address is not proof. Until then these addresses stay refused (§35).
+
+**Built:**
+- `packages/github`, used by the request handler and the worker, and never by the runtime (an architecture test). The
+  dashboard does not import it either.
+- The owner makes a GitHub App of their own (README, "Connecting GitHub"). `pnpm github:key APP_ID FILE` asks GitHub whether
+  the number and key work, and only then writes `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` to `.env`. It never prints the
+  key. Gatehouse refuses an app that may do more than read code.
+- **Project settings → Your code**: pick a repository from the ones the app may read, a branch, and a folder if needed. The
+  browser sends only GitHub's number of the repository. Who connected what is in `project_change`. Changing and
+  disconnecting are there too. A project that reads this computer (HelpDesk, the samples) cannot be switched over.
+- The pass for reading is asked for one repository and for reading code only. It is checked to be exactly that, and handed
+  back afterwards. The pass that lists repositories cannot read code. No key or pass is in a row, a message or a command.
+- The worker copies one commit with git, still the only program it starts. No filter, hook or link from the repository or
+  from this computer's git settings takes effect, and the copy is deleted afterwards. A repository above 1 GB is refused.
+- **Consent is for one repository.** Another one asks again, also when it was connected while the page was open. The worker
+  checks it once more for the repository of the job. Another folder or branch of the same repository does not ask again.
+- A repository is known by GitHub's number, not its name: another one that took the name is never read.
+- A retry is refused once another repository is connected.
+- New columns: `source_kind`, `source_repo`, `source_repo_id` on `project`, the last two on `job`, and `source_repo_id` on
+  `ai_consent`. The secret scan, and what is sent, did not change.
+
+**Verified:** 959 tests pass (363 runtime, 528 worker, 68 dashboard), typecheck clean. 53 rules broken on purpose. 5 were
+missed at first: 4 got a test, and 1 turned out to be unneeded and was taken out. All others are caught.
+In a real browser on a copy of the local database, with stand-ins for GitHub and Groq: setup steps, no repository yet, a
+wrong folder, connecting, an analysis of 6 operations, another repository asking again, disconnecting. Desktop and phone,
+no errors.
+Against the real GitHub: only that it answers a made-up app with a clear refusal, that the commit and folder questions
+work on a public repository, and that git copies one commit of it with nearly the same settings.
+
+**Not verified:** a real GitHub App from start to end. That needs the owner's own app, and is the owner's check of this
+slice. The tests use a stand-in written from GitHub's documentation, which may be wrong where that was misread.
+
+**Known limits:**
+- **Before anybody but the owner can open the website:** it has no sign-in for developers, and it lists every repository the
+  app may read. The list must then be limited to what that developer may see.
+- The blueprint has a job wait when access is taken away, and go on when it is given back. Here it fails, says what to do,
+  and is started again by hand.
+- What was marked "not a secret" is kept by project, file and value. The same value in the same file of another repository
+  counts as marked too.
+- Submodules and Git LFS files are not fetched. A file name that Windows cannot write stops the analysis with git's message.
+- `pnpm install` is needed once after this is merged, because of the new package.
+
+**Next:** slice 9, clearer screens, when the owner says so.

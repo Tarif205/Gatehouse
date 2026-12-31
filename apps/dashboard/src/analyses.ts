@@ -1,3 +1,5 @@
+import type { CodeSource } from "./Repository";
+
 /** The shape GET /projects/:slug/analyses returns. The request handler owns it (analyses.ts). */
 export type Finding = { level: string; message: string; file: string; line: number };
 export type Proposal = {
@@ -29,6 +31,8 @@ export type Analysis = {
   failureReason: string | null;
   commitSha: string | null;
   sourceSubpath: string | null;
+  /** On GitHub, as owner/name. Null for code on this computer, and missing from a saved run. */
+  sourceRepository?: string | null;
   modelId: string | null;
   modelGrade: string | null;
   requestedBy: string;
@@ -51,7 +55,7 @@ export type PossibleSecret = {
 };
 /** What an analysis would read, and whether a worker is there to run it (analysis-jobs.ts). */
 export type Setup = {
-  source: { ref: string; subpath: string | null } | null;
+  source: CodeSource | null;
   worker: { modelId: string; modelGrade: string } | null;
   /** Where the worker sends the code, and what to tell the developer about it. */
   service: { name: string; notice: readonly string[]; link?: string } | null;

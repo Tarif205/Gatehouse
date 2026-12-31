@@ -16,13 +16,14 @@ import { listAnalyses } from "./analyses.js";
 import { analysisSetup, retryAnalysis, startAnalysis, startAnalysisSchema } from "./analysis-jobs.js";
 import { makeSql, type Sql } from "./db.js";
 import {
-  confirmTool,
-  confirmToolSchema,
-  prepareAccess,
-  publish,
-  reviewVersion,
-  rollback,
-} from "./publishing.js";
+  connectRepository,
+  connectSchema,
+  disconnectRepository,
+  disconnectSchema,
+  type FindGithub,
+  githubFromEnv,
+  githubState,
+} from "./github-source.js";
 import { notSecrets, notSecretsSchema } from "./not-secrets.js";
 import {
   changeSettings,
@@ -33,6 +34,14 @@ import {
   reasons,
   settingsSchema,
 } from "./projects.js";
+import {
+  confirmTool,
+  confirmToolSchema,
+  prepareAccess,
+  publish,
+  reviewVersion,
+  rollback,
+} from "./publishing.js";
 import { decide, decisionSchema, readReview } from "./reviewing.js";
 
 const json = (res: import("node:http").ServerResponse, status: number, body: unknown) => {
@@ -40,7 +49,7 @@ const json = (res: import("node:http").ServerResponse, status: number, body: unk
   res.end(JSON.stringify(body));
 };
 
-export function createAccessApi(sql: Sql) {
+export function createAccessApi(sql: Sql, github: FindGithub = githubFromEnv) {
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -81,6 +90,23 @@ export function createAccessApi(sql: Sql) {
         return result.ok ? json(res, 200, result) : json(res, 404, { error: result.reason });
       }
 
+      // The one repository a project's code is read from. Developers only, like everything here.
+      if (parts[2] === "github" && req.method === "GET" && !parts[3]) {
+        return json(res, 200, await githubState(github));
+      }
+      if (parts[2] === "github" && req.method === "POST" && parts[3] === "connect") {
+        const parsed = connectSchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await connectRepository(sql, projectSlug, parsed.data, github);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+      }
+      if (parts[2] === "github" && req.method === "POST" && parts[3] === "disconnect") {
+        const parsed = disconnectSchema.safeParse(await readBody());
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await disconnectRepository(sql, projectSlug, parsed.data.by);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+      }
+
       // Only expose the fields the console displays. In particular, omit app keys,
       // request bodies, fingerprints, result payloads and raw check details.
       if (req.method === "GET" && parts[2] === "dashboard") {
@@ -116,12 +142,12 @@ export function createAccessApi(sql: Sql) {
         const parsed = startAnalysisSchema.safeParse(await readBody());
         if (!parsed.success)
           return json(res, 422, {
-            error: "Give your name (requestedBy), and nothing but the notice you agreed to",
+            error: "Give your name (requestedBy), and nothing but what you agreed to",
           });
-        const { requestedBy, agreedNotice } = parsed.data;
+        const { requestedBy, ...agreed } = parsed.data;
         const result = isRetry
-          ? await retryAnalysis(sql, projectSlug, Number(parts[3]) || 0, requestedBy, agreedNotice)
-          : await startAnalysis(sql, projectSlug, requestedBy, agreedNotice);
+          ? await retryAnalysis(sql, projectSlug, Number(parts[3]) || 0, requestedBy, agreed)
+          : await startAnalysis(sql, projectSlug, requestedBy, agreed);
         return result.ok ? json(res, 202, result) : json(res, 409, { error: result.reason });
       }
 

@@ -209,6 +209,9 @@ importers:
       '@ai-sdk/provider':
         specifier: ^4.0.43
         version: 4.0.43
+      '@packages/github':
+        specifier: workspace:*
+        version: link:../../packages/github
       '@packages/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -289,6 +292,9 @@ importers:
 
   apps/request-handler:
     dependencies:
+      '@packages/github':
+        specifier: workspace:*
+        version: link:../../packages/github
       '@packages/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -375,6 +381,8 @@ importers:
       tsx:
         specifier: ^4.20.0
         version: 4.23.16
+
+  packages/github: {}
 
   packages/shared:
     dependencies:
