@@ -54,7 +54,7 @@ Ordinary code builds the list from two places: the app's own API description and
 HelpDesk's description mentions only two of its four operations, and one of the missing two has a security
 problem.
 
-Express and Fastify apps are read too, also when their routes are split over many files. A route that cannot be read for
+Express, Fastify and NestJS apps are read too, also when their routes are split over many files. A route that cannot be read for
 certain is never guessed: the Found in code page names the file and line. If no route is understood at all, the analysis
 stops **before** the AI, says which framework it saw, and suggests adding an `openapi.json` file.
 
@@ -274,7 +274,8 @@ tests too.
 
 For each operation, the AI is sent only the code that operation uses: the route, the checks that run before it, and the
 helpers it calls, also from other files. Everything else stays behind. If a helper could not be read, the AI is told, and
-the proposal shows a warning, "The AI was not shown …", so that a check nobody saw is not taken for granted.
+the proposal shows a warning, "The AI was not shown …", so that a check nobody saw is not taken for granted. In a big app
+one warning can name many helpers, because together they are too long for one question.
 
 If some tools got no answer, for example because the free AI service allows no more questions today, the analysis is
 **Incomplete**. It says how many tools are done, and why the rest is not. The finished ones can be reviewed already.
@@ -293,7 +294,7 @@ A value that would leave the address, or turn it into the address of another ope
 contacted.
 
 If no route was read, nothing broke, so it is not called a failure. The analysis shows **Not supported yet**, for example
-"this looks like a NestJS app", or **No routes found**. The AI was not asked anything. An analysis that a possible secret
+"this looks like a Next.js app", or **No routes found**. The AI was not asked anything. An analysis that a possible secret
 stopped shows **Stopped: possible secret**.
 
 ### Customer demo (`/customers`)

@@ -4,6 +4,8 @@
 A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27).
 Alice and Bob use the published tools on a demo page (§28). The work now follows the 17-slice plan in §29. No budget for paid services until funding: do not plan or run anything paid.**
 
+**The newest state is always in the last section. That is §44 now: slice 16, NestJS, 1 Jan 2027.**
+
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
 file — fix it here rather than working around it.
@@ -1461,7 +1463,8 @@ Slice 1 is merged (pull request 1). Slice 2 is on `feature/send-only-route-code`
   other files. Real line numbers are kept and gaps are marked. Other routes and unrelated code stay behind.
 - A check before the route is left out only when its condition can be true for another operation alone. In doubt, it is sent.
 - A helper that cannot be shown is named to the AI, and the worker itself adds a warning to the proposal: not found, a
-  path alias, another package of the same app, a data file, a file left out for safety, or too long (12,000 characters).
+  path alias, another package of the same app, a data file, a file left out for safety, or too long (10,500 characters.
+  Corrected in slice 16: it was 12,000, and not everything was counted. See section 44).
 - If the route cannot be picked out, or is too long, nothing is sent. The whole file is never sent instead.
 - For an operation found only in `openapi.json`: that operation and the shared pieces it points at.
 - The validator rejects a citation of a line the AI was not shown (`link-not-shown`).
@@ -2208,3 +2211,120 @@ button. Desktop and phone, no errors.
 - **No real analysis was run on the AI for this slice.** How well the free model reads Fastify code is not known yet.
 
 **Next:** slice 16, NestJS, when the owner says so.
+
+---
+
+## 44. Slice 16: NestJS routes, and reworded input descriptions, 31 Dec 2026 and 1 Jan 2027
+
+Slice 15 is merged (pull request 15). **The owner ran the real Groq analysis on the Fastify sample:** 7 operations, and the AI
+checked the ownership of the delivery route. The owner will analyze Express projects again before publishing from them.
+Slice 16 is on `feature/nestjs`.
+
+**Decided by the owner:**
+- Reworded input descriptions count as "only wording", but only when every input's name, type and required status are the same.
+- No folders on `G:\` outside the project any more. Temporary copies go to the system temp folder or the ignored `.tmp`, and
+  whoever makes them removes them. The owner deleted `G:\gh_mut`.
+
+**Built, the wording** (`changes.ts`, `keep-wording.ts`): the button "Keep the live wording" now also comes when only the
+sentences that explain an input differ, and puts the live ones back. A different name, type, limit or required status is
+still a change, also deep inside an object or a list.
+
+**Built, NestJS** (`nest.ts`, `nest-parts.ts`, `nest-address.ts`, `nest-links.ts`, `nest-inputs.ts`), read by parsing, never run.
+`picker.ts` is the part of `route-code.ts` that takes the pieces of code, in a file of its own now:
+- From `NestFactory.create(...)` through the modules to the controllers. A controller that no module names has no routes, and
+  that is reported.
+- An address is put together as Nest does it: the start of all addresses and what is left out of it, the version, the
+  `RouterModule`, the class and the method. **What is only known while the program runs is never guessed.** The page names the
+  line and the routes are missing.
+- **Every guard, pipe, interceptor and middleware that runs for a route is sent with it, or named when it does not fit:** on the
+  method, the class, a class above it, a module, the app, or the server under the app. A strategy (`AuthGuard("jwt")`), a class behind a name
+  (`@Inject("ORDERS")`) and what carries out a command are looked up in the whole app. What cannot be found is named.
+- **A second look for guards that are for all routes** (`APP_GUARD`): one that is written somewhere in the code, but that no
+  app was seen to use, is named to the AI and to the developer. So is a provider of the app's own that cannot be read,
+  because it may be such a guard. None of the eight public apps below has one, so it is no noise.
+- For `this.orders.close(id)` only the `close` of that class is sent. Before, everything with that name was.
+- The inputs come from the types, `class-validator`, Zod and the pipes. Without a pipe that checks them they are a promise
+  that nobody keeps, so then they are `expected` and not `needed`.
+
+**A gap closed that Express had since slice 6 and Fastify since slice 15** (`conditions.ts`):
+- The AI was sent a check **without the line that decides whether it runs at all**. For `if (LIVE) app.use(check)` it saw only
+  `app.use(check)`, and nobody was told that the check can be off.
+- Now that line is sent too: `if`, `else`, `&&`, `||`, `??`, `? :`, `switch`, `try` with its `catch`, and a `return`, `break`
+  or `continue` in front of the check, also a `return` without a condition, because then the check never runs. The same for a
+  call that leads to it, such as `if (LIVE) protect(app)`, or a plugin that is only registered at times. In NestJS it also
+  holds for a module, a list, a provider or a function that is used by its name, in any file: `providers: LIVE ? checks : []`,
+  and for what a module is given: `AuthModule.forRoot({ enabled: LIVE })`.
+- **A check in a variable that gets another value later** was sent with its first value only. Now `if (LIVE) auth = check` and
+  `checks.push(check)` come along, each with what decides about it. What other routes do with the shop's data does not.
+- What the condition is about, such as a function or a setting, is sent when there is room, and named when there is not. When
+  a condition changes, the tool's code counts as changed.
+- **An Express or Fastify app with such a line should be analyzed again.** In the public project FlowForge it was so for 9 of
+  43 routes: `if (deps.auth && sessions) {` decides whether they exist.
+
+**Changed for all frameworks:**
+- **A question may carry 10,500 characters of code, counted as they are sent.** Before it was 12,000, and line numbers, indents,
+  parts of tables, constructors and import lines did not count, so up to 12,475 were sent. Section 30 is corrected. The free
+  plan allows 8,000 tokens a minute for a question with its answer (2,500), and the longest question measured on the public
+  apps has about 4,900.
+- What is nearest to the route goes first, then what a condition is about, and last what only describes data. Everything that
+  does not fit is named, except what only describes data: no check is in there.
+- When two or more helpers did not fit, there is one warning that names them all. The AI gets the first 30 names.
+- The code is shown with less white space. The instructions to the AI did not change.
+- **Because of that, nearly every mark from section 43 changes once:** for 42 of the 51 Express and Fastify routes that have
+  one. So the button "Keep the live wording" is missing until a version is live that was analyzed after this update.
+- An own path that starts with `src/`, and a `tsconfig.json` that `extends` another, are understood.
+
+**Samples:** `nest-shop` is a whole app now with 7 operations, and one line that is reported (`pictures/*path`). **Planted in it:
+`POST /api/orders/cancel` does not check whose order it is.** The code and the README do not say so, because an AI reads
+them. `next-shop` is new and takes over as the framework that cannot be read yet.
+
+**Tried on eight public NestJS projects from GitHub**, read only, nothing was run or sent to an AI: `immich` 320 routes with 11
+lines reported, `ghostfolio` 156, `nestjs-realworld-example-app` 21, `awesome-nest-boilerplate` 12, `domain-driven-hexagon` 3,
+`nestjs-prisma-starter` 2, and the two `nestjs-boilerplate` projects of `brocoders` and `vndevteam` none, with the line that
+is the reason (see the known limits). The five Fastify projects of section 43 give the same routes as before.
+
+**Found by reading those projects, and by breaking the code on purpose:**
+- Everything with the name of a called method was sent, also of another class. One route seemed to need inputs that belong to
+  another method, such as `accessRepository`. Now the class decides.
+- An app that is set up inside `NestFactory.create(...).then((app) => ...)` lost its start and its guards without a word.
+- A module with a part that cannot be read (`...common`) stopped the whole analysis.
+- **A route whose checks filled the room almost exactly was refused as "too long to send"**, also in Express and Fastify. The
+  size of a check was counted a few characters too small. A test now lets a check grow one character at a time past the limit.
+- The Express reader took ten times longer for each function that calls all the others: 21 seconds for eleven. It stops after
+  10,000 ways through the app now, and says so on the page.
+- A check in the `configure` of a class above the module, and a second strategy that is missing, were not reported.
+- A list that gets its items later, such as `parts.providers.push(...)` or one that another file fills, was read as empty
+  without a word. Now everything that is put into a list is looked for in the whole app, before anything is read.
+- A guard that is one of two (`const auth = LIVE ? loginGuard : openGuard`) was lost without a word. Both are sent now.
+- An address in a variable that changes later (`let base = "/a"; if (V2) base = "/b"`) was read as its first value, also in
+  Express and Fastify. That was a guess. Now the line is reported. A list of routes that gets more later is read in full.
+- A public app keeps its ways to sign in in a list and adds `public` to it later. That one, with which nobody has to sign in,
+  was missed for 9 of its 12 routes.
+- Code that is made of itself, such as `const r = { ...r }` or two functions that give each other's list, stopped the whole
+  analysis with "Maximum call stack", also in Fastify. It is read once now.
+- Whether something is inside of something else was decided by its position, also for two different files. By chance a
+  `return` in front of a check could be missed. Now the code itself decides.
+
+**Verified:** 2111 tests pass (513 runtime, 1487 worker, 111 dashboard), typecheck clean. 901 rules of the new code were
+broken on purpose, one at a time. More than 100 of them no test noticed at first. Now each has a test, or it did nothing and
+was taken out. Three are left that make no difference in any app. 13 counted as noticed for a wrong reason at first: their
+copies could not start. They were run again.
+In a real browser on a copy of the local database, with a stand-in for Groq: the NestJS sample gave 7 operations and the one
+line that could not be read, and the Next.js sample said "Not supported yet". After a second analysis that described two
+inputs in other words, `place_order` had the button "Keep the live wording". One click brought the live words back, and the
+page said who kept them. A warning with forty names can be read on a phone. No errors.
+
+**Known limits:**
+- Not read, and reported: a version that is not in the address, a controller for one host name, `@All()`, `@Sse()`, addresses
+  with `*`, GraphQL, and packages that make routes by themselves.
+- **An app that takes the start of all addresses from its settings has no operations yet**, such as
+  `setGlobalPrefix(config.get("prefix"))`. The page says why. Two of the eight public projects do that.
+- What an event or a queue sets off is not followed. Routes that are added to the server under Nest are not seen.
+- A route that takes a file, or that reads its inputs from a type of a package such as Prisma's, says "compare the inputs".
+- In a big app most guards and services fit, and not what those call. Everything that did not fit is named.
+- A condition is not shown when it is about a call in another file, to a function that takes the app from around itself.
+- A list that a function fills which is given that list, `add(providers)`, is read without what the function adds. A guard for
+  all routes in there is named, and not shown.
+- **No real analysis was run on the AI for this slice.** How well the free model reads NestJS code is not known yet.
+
+**Next:** slice 17, Next.js, when the owner says so.
