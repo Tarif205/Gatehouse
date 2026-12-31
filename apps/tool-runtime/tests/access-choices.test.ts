@@ -204,7 +204,7 @@ describe("the four choices, in real calls", () => {
 
     await group("Pro", ["erin"], { id: pro.id, was: ["carol"] });
     expect(await call("carol")).toBe("no");
-    expect(await listed("carol")).toEqual([]);
+    expect(await listed("carol")).toEqual(["check_my_access"]);
     expect(await call("erin")).toBe("yes");
   });
 
@@ -218,7 +218,7 @@ describe("the four choices, in real calls", () => {
       expect((await choose(state)).status).toBe(200);
       expect(await now()).toEqual(state);
       expect(await call("bob"), state.choice).toBe("no");
-      expect(await listed("bob"), state.choice).toEqual([]);
+      expect(await listed("bob"), state.choice).not.toContain(TOOL);
       expect(await call("carol"), state.choice).toBe("yes");
     }
   });
@@ -409,6 +409,53 @@ describe("a new version", () => {
     expect((await sara.rollback("helpdesk", "sara")).status).toBe(200);
     expect(await now()).toEqual(to("everyone"));
     expect(await call("carol")).toBe("yes");
+  });
+
+  it("rolling back keeps every denial, and writes down where it came from", async () => {
+    await choose(to("everyone"));
+    await choose(to("everyone"), "close_my_ticket");
+    const v2 = await draft();
+    await rt.sql`update capability_record set tool_name = 'brand_new'
+      where version_id = ${v2} and tool_name = 'create_ticket'`;
+    await sara.prepare("helpdesk", v2, "sara");
+    await sara.publish("helpdesk", v2, "sara");
+    await choose(to("everyone", { denied: ["bob", "new-face"] }));
+    await choose(to("nobody", { denied: ["bob"] }), "brand_new");
+    expect((await sara.rollback("helpdesk", "omar")).status).toBe(200);
+
+    expect(await now()).toEqual(to("everyone", { denied: ["bob", "new-face"] }));
+    expect(await call("bob")).toBe("no");
+    expect(await call("new-face")).toBe("no");
+    expect(await call("carol")).toBe("yes");
+    expect(await now("close_my_ticket")).toEqual(to("everyone")); // denied there for nothing
+    const rows = await rt.sql`select customer_id, previous, changed_by, reason from access_change
+      where version_id = ${V1} and tool_name = ${TOOL} and customer_id in ('bob', 'new-face') order by customer_id`;
+    const from = { changed_by: "omar", reason: "still denied, from v2", previous: null };
+    expect(rows.map((r) => ({ ...r }))).toEqual([
+      { customer_id: "bob", ...from },
+      { customer_id: "new-face", ...from },
+    ]);
+
+    // Version 1 has no brand_new. When it comes back in a later version, Bob is still denied.
+    await rt.sql`update version set status = 'draft' where id = ${v2}`;
+    await sara.prepare("helpdesk", v2, "sara");
+    await sara.publish("helpdesk", v2, "sara");
+    expect(await now("brand_new")).toEqual(to("nobody", { denied: ["bob"] }));
+  });
+
+  it("rolling back changes nothing for anybody else, and records only what it changed", async () => {
+    const v2 = await draft();
+    await sara.prepare("helpdesk", v2, "sara");
+    await sara.publish("helpdesk", v2, "sara");
+    await choose(to("named", { customers: ["bob"], denied: ["alice"] }));
+    await sara.rollback("helpdesk", "sara");
+    expect(await now()).toEqual(to("named", { customers: ["bob"], denied: ["alice"] }));
+    expect(await now("create_ticket")).toEqual(to("named", { customers: ["alice"], denied: ["bob"] }));
+    expect(await call("alice")).toBe("no");
+    expect(await call("bob")).toBe("yes");
+    const rows =
+      await rt.sql`select customer_id, tool_name, previous from access_change where version_id = ${V1}`;
+    expect(rows.map((r) => ({ ...r }))).toEqual([{ customer_id: "alice", tool_name: TOOL, previous: true }]);
   });
 
   it("access removed while a version is being published is not lost", async () => {

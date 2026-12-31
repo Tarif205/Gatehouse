@@ -28,6 +28,13 @@ import { z } from "zod";
 import { startAbandonedCheck } from "./abandoned-check.js";
 import { type AppCallResult, appCallTimeoutMs, callApp, positive } from "./app-caller.js";
 import {
+  BUILT_IN_META,
+  builtInDescription,
+  builtInName,
+  hasAccessMessage,
+  noAccessMessage,
+} from "./check-my-access.js";
+import {
   type ConfirmationPayload,
   checkConfirmation,
   checkDecision,
@@ -626,6 +633,57 @@ export function createRuntime(deps = { db: makeDb().db }) {
       );
     }
 
+    const usableNow = async () => {
+      const usable = [];
+      for (const record of records) {
+        if (await isAllowedNow(db, record.versionId, customerId, record.toolName)) usable.push(record);
+      }
+      return usable;
+    };
+
+    // For a customer who may use nothing. Registered for everyone, because an assistant can call it
+    // from a list it read before access was given; only listed when there is nothing else to list.
+    const builtIn = builtInName(records.map((r) => r.toolName));
+    if (project) {
+      server.registerTool(
+        builtIn,
+        {
+          description: builtInDescription(project.name),
+          inputSchema: fromJsonSchema<Record<string, unknown>>(
+            { type: "object" } as never,
+            jsonSchemaValidator,
+          ),
+        },
+        async () => {
+          const allowed = (await usableNow()).length > 0;
+          const text = allowed ? hasAccessMessage(project.name) : noAccessMessage(project);
+          // Written down like every attempt, so the developer sees who is waiting for access.
+          await saveActionRecord(
+            db,
+            {
+              projectSlug: appSlug,
+              customerId,
+              toolName: builtIn,
+              versionId: version?.id ?? null,
+              checks: [
+                { check: "pass_valid", passed: true },
+                allowed
+                  ? { check: "customer_allowed", passed: true }
+                  : { check: "customer_allowed", passed: false, reason: "no access to any tool yet" },
+              ],
+              outcome: allowed ? "success" : "refused",
+              detail: allowed ? "asked about access, and has it" : "asked about access, and has none yet",
+              appCalled: false,
+              requestId: randomUUID(),
+              safeToRepeat: true,
+            },
+            null,
+          );
+          return { content: [{ type: "text" as const, text }] };
+        },
+      );
+    }
+
     // Blueprint C5: the list shows only what this customer is allowed RIGHT NOW, read
     // fresh like check 3. Registering the tool above is what keeps a call to a tool that
     // is NOT in this list arriving at the five checks, so it is refused in words and
@@ -635,17 +693,24 @@ export function createRuntime(deps = { db: makeDb().db }) {
     // `setRequestHandler` overwrites by design; `assertCanSetRequestHandler` is a separate
     // opt-in guard the SDK uses internally, and we are deliberately not using it.
     server.server.setRequestHandler("tools/list", async () => {
-      const tools = [];
-      for (const record of records) {
-        if (!(await isAllowedNow(db, record.versionId, customerId, record.toolName))) continue;
-        tools.push({
-          name: record.toolName,
-          description: record.description,
-          // The record's own JSON Schema, which is what the SDK would have emitted.
-          inputSchema: record.inputSchema as { [k: string]: unknown; type: "object" },
-        });
-      }
-      return { tools };
+      const tools = (await usableNow()).map((record) => ({
+        name: record.toolName,
+        description: record.description,
+        // The record's own JSON Schema, which is what the SDK would have emitted.
+        inputSchema: record.inputSchema as { [k: string]: unknown; type: "object" },
+      }));
+      if (tools.length > 0 || !project) return { tools };
+      return {
+        tools: [
+          {
+            name: builtIn,
+            description: builtInDescription(project.name),
+            inputSchema: { type: "object" as const, properties: {} },
+            annotations: { readOnlyHint: true, openWorldHint: false },
+            _meta: BUILT_IN_META,
+          },
+        ],
+      };
     });
 
     return server;

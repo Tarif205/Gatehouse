@@ -12,7 +12,13 @@ if (process.env.NODE_ENV === "production") {
 
 const VERSION = "2026-07-28";
 
-export type Tool = { name: string; description?: string; inputSchema: Record<string, unknown> };
+export type Tool = {
+  name: string;
+  description?: string;
+  inputSchema: Record<string, unknown>;
+  /** Says when a tool is Gatehouse's own and not the app's. */
+  _meta?: Record<string, unknown>;
+};
 export type Question = {
   key: string;
   message: string;

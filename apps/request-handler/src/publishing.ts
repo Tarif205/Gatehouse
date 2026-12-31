@@ -10,7 +10,7 @@
  *
  *   unchanged tool  -> copy its access forward
  *   changed tool    -> NO access, flagged, until the developer confirms. Who was denied stays denied
- *   new tool        -> no access
+ *   new tool        -> no access. Who was denied before a rollback took it away stays denied
  *   removed tool    -> its access ends with its version
  *
  * A tool can keep its name while its operation changes from "read one ticket" to "delete
@@ -118,7 +118,7 @@ export async function prepareIn(
 
     let access: ToolReview["access"] = [];
     let stillDenied: string[] | undefined;
-    if (comparison !== "new" && previous) {
+    if (previous) {
       const unchanged = comparison === "unchanged";
       const carried = await tx<{ customer_id: string; allowed: boolean }[]>`
           select customer_id, allowed from access_setting
@@ -294,9 +294,10 @@ export async function publishIn(
 /**
  * Back to the version that was live before this one.
  *
- * Access belongs to a version, so that version's own settings come back with it, exactly
- * as they were - there is nothing to restore separately. Rollback restores a state; it
- * does not merge one.
+ * Access belongs to a version, so that version's own settings come back with it, as they
+ * were. One thing is kept from now: a customer who is denied stays denied (owner, 31 Dec).
+ * That holds for a tool the earlier version does not have, too: the row waits there, and
+ * prepareIn carries it when the tool comes back.
  */
 export async function rollback(
   sql: Sql,
@@ -315,6 +316,23 @@ export async function rollback(
       where project_slug = ${projectSlug} and status = 'old' and number < ${current[0].number}
       order by number desc limit 1`;
     if (!previous[0]) return { ok: false as const, reason: "there is no earlier version to go back to" };
+
+    const denied = await tx<{ customer_id: string; tool_name: string; previous: boolean | null }[]>`
+      select a.customer_id, a.tool_name, b.allowed as previous
+      from access_setting a left join access_setting b on b.version_id = ${previous[0].id}
+        and b.customer_id = a.customer_id and b.tool_name = a.tool_name
+      where a.version_id = ${current[0].id} and not a.allowed and b.allowed is distinct from false`;
+    for (const d of denied) {
+      await tx`
+        insert into access_setting (id, version_id, customer_id, tool_name, allowed)
+        values (${randomUUID()}, ${previous[0].id}, ${d.customer_id}, ${d.tool_name}, false)
+        on conflict (version_id, customer_id, tool_name) do update set allowed = false`;
+      await tx`
+        insert into access_change
+          (id, version_id, customer_id, tool_name, allowed, previous, changed_by, reason)
+        values (${randomUUID()}, ${previous[0].id}, ${d.customer_id}, ${d.tool_name}, false,
+                ${d.previous}, ${by}, ${`still denied, from v${current[0].number}`})`;
+    }
 
     // The order matters: the one-live-version index would reject the other way round.
     await tx`update version set status = 'old' where id = ${current[0].id}`;

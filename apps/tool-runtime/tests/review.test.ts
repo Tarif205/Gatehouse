@@ -494,7 +494,7 @@ describe("the one Publish button", () => {
     expect(named("list_my_tickets").decidedBy).toBe("sara");
     expect(review.version?.status).toBe("live");
     // Changed tools start with nobody, whoever had them before.
-    expect(await visible(alice)).toEqual([]);
+    expect(await visible(alice)).toEqual(["check_my_access"]);
     await sara.set("helpdesk", {
       customerId: "alice",
       toolName: "list_my_tickets",
@@ -548,7 +548,7 @@ describe("the one Publish button", () => {
     expect(named("shut_ticket").comparison).toBe("new");
     expect((await button(["create_ticket", "shut_ticket"], { confirmedChanges: [] })).status).toBe(200);
     expect(await visible(alice)).toEqual(["create_ticket"]); // kept hers, and the new one starts with nobody
-    expect(await visible(bob)).toEqual([]);
+    expect(await visible(bob)).toEqual(["check_my_access"]);
   });
 
   it("27. it is compared with the version that is live now, not the one from before", async () => {
@@ -564,7 +564,7 @@ describe("the one Publish button", () => {
     const off = { customerId: "alice", toolName: "create_ticket", allowed: false, changedBy: "sara" };
     expect((await sara.setDraftAccess("helpdesk", versionId, off)).status).toBe(200);
     expect((await button(["create_ticket"])).status).toBe(200);
-    expect(await visible(alice)).toEqual([]);
+    expect(await visible(alice)).toEqual(["check_my_access"]);
   });
 
   it("29. nothing is decided while identity is not chosen, and nothing is published twice", async () => {

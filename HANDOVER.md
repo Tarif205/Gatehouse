@@ -2059,3 +2059,44 @@ No analysis was run on the AI.
 - The choice is made after publishing, on the Access control page, not in the publishing window.
 
 **Next:** slice 13, the "You have no access yet" message, when the owner says so.
+
+---
+
+## 41. Slice 13: "You have no access yet", and denials that survive a rollback, 31 Dec 2026
+
+Slice 12 is merged (pull request 12), and the owner's 10 checks passed. Slice 13 is on `feature/no-access-message`.
+
+**New in the plan, asked by the owner, for later (no slice named yet):** to help with typing mistakes in customer IDs, show a
+warning when an ID has never made a call through Gatehouse, for example "No customer 'Bob' has used this app yet – check the
+spelling". **Never change an ID automatically:** some apps treat Bob and bob as different people.
+
+**Built:**
+- **`check_my_access`** (`check-my-access.ts`), a built-in tool that is listed only for a customer who may use no tool. It
+  says "You have no access yet to the tools of X. To ask for access, contact the owner of X: ..." with the Owner contact of
+  Project settings. It never contacts the app, takes no inputs, and names no tool the customer may not use.
+  - It goes away from the list with the first access and comes back when the last is taken. An assistant that still holds
+    the old list and calls it after access was given is told to connect again.
+  - Each use is an action record, so Activity shows who is waiting: refused at `customer_allowed`, or success when there is
+    access by now. The app was not contacted in either case.
+  - A developer's own tool of that name keeps it, and ours is then `gatehouse_check_my_access`. The list marks ours with
+    `_meta["com.gatehouse/built-in"]`.
+- The Customer demo shows it in the card of a customer who may use nothing, also when nobody may use anything.
+- **A customer who is denied stays denied after a rollback** (owner's decision). This changes blueprint 8.8, which has a note
+  about it, and it solves the first known limit of section 40. Each one is written down with "still denied, from vN". If the
+  earlier version does not have that tool, the denial waits and counts when the tool comes back in a later version.
+- Test 8 of `slice5.test.ts` proved the old rule (a denied customer got in again). It now proves the new one.
+- `pnpm seed` gives HelpDesk the contact `support@example.com`.
+
+**Verified:** 1171 tests pass (467 runtime, 600 worker, 104 dashboard), typecheck clean. 23 rules broken on purpose: 4 were
+missed at first, a test was added, and all are caught now. In a real browser on a copy of the local database: Bob without
+access sees the message with the contact, and Activity lists it. Desktop and phone, no errors.
+
+**Known limits:**
+- A project from before slice 5 can have no contact. The message then says "contact the owner of X", without an address.
+- What the customer reads is up to their assistant, which may put it in its own words. No real assistant was tried, only the
+  demo page and tool calls in the tests.
+- A customer who may use some tools, and is refused another, still gets the short "You do not have permission to use that
+  tool", without the contact.
+- Only denials survive a rollback. A tool that was set back to "Nobody yet" gets the older version's choice again.
+
+**Next:** slice 14, changes after a re-analysis, when the owner says so.

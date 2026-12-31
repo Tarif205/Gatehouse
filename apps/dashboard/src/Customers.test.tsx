@@ -59,6 +59,30 @@ it("lets you write only when there is a model to read it", () => {
   expect(page(state({ model: "m" }))).toContain("Write as Bob");
 });
 
+it("a customer who may use nothing has only Gatehouse's own tool, and it is no tool of the app", () => {
+  const own = { name: "check_my_access", inputSchema: {}, _meta: { "com.gatehouse/built-in": true } };
+  const [, alice, bob] = page(
+    state({
+      customers: [
+        { id: "alice", tools: [tool("look")] },
+        { id: "bob", tools: [own] },
+      ],
+    }),
+  ).split("<section");
+  expect(alice).toContain("may use 1 of 1 tool<");
+  expect(alice).not.toContain("check_my_access");
+  expect(bob).toContain("may use 0 of 1 tool<");
+  expect(bob).toContain("Bob may use nothing yet");
+  expect(bob).toMatch(/<button[^>]*>(?:(?!<\/button>).)*check_my_access<\/button>/);
+  // With nothing for anybody, what the customers see can still be tried.
+  const none = page(state({ customers: [{ id: "bob", tools: [own] }] }));
+  expect(none).toContain("No tool to use yet");
+  expect(none).toContain("Bob may use nothing yet");
+  // The mark counts, not the name.
+  const theirs = page(state({ customers: [{ id: "bob", tools: [{ ...own, _meta: undefined }] }] }));
+  expect(theirs).toContain("may use 1 of 1 tool<");
+});
+
 it("says so when there is nothing to use, and in preview, where nothing can run", () => {
   const none = state({ customers: [{ id: "alice", tools: [] }] });
   expect(page(none)).toContain("No tool to use yet");

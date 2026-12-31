@@ -185,7 +185,7 @@ export function ProjectForm({
           defaultValue={settings?.contact ?? ""}
         />
         <small>
-          An email address or an https:// link. It is meant for customers who need help or access.
+          An email address or an https:// link. Customers who have no access yet are told to ask here.
         </small>
       </label>
       <label>

@@ -1047,6 +1047,8 @@ Access settings belong to a **version**, not to a project (section 11). So publi
 
 **Rolling back** marks the previous version live again. Because access belongs to a version, that version's own settings come back with it, exactly as they were. Rollback restores a state; it does not merge one.
 
+**One exception (31 Dec, decided by the owner):** a customer who is denied a tool in the version that is rolled back stays denied in the version that comes back. Losing access is the safe direction. Each one is written to the access change records with a reason ("still denied, from v2").
+
 **Why not simply copy everything:** a tool can keep its name while its operation changes from "read one ticket" to "delete one ticket". Copying by name alone would hand every existing customer a permission nobody granted them. Comparing the operation and the risk is what makes carrying access forward safe at all.
 
 **Open question for Phase 2 (section 15):** whether a developer should be able to copy access from a version that is *not* the previous live one, for example when rolling forward past a version that was live only briefly.

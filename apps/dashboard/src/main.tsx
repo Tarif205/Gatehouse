@@ -556,8 +556,8 @@ function App() {
                   {actorInput}
                   <label className="flex! items-center">
                     <input type="checkbox" required className="w-auto!" />I want to go back to version{" "}
-                    {previous.number}, with its tools and permissions as they were then. A customer denied
-                    since then may be allowed again.
+                    {previous.number}, with its tools and permissions as they were then. Whoever is denied now
+                    stays denied.
                   </label>
                   <button className="primary" disabled={busy}>
                     Roll back to v{previous.number}
