@@ -243,9 +243,15 @@ function render(text: string, ranges: Range[]): { text: string; lines: Set<numbe
   if (gap && out.length > 0) out.push(GAP);
   return { text: out.join("\n"), lines, kept: all };
 }
+/** What is left out in front leaves the indent of the line, and in the middle one space. */
 function maskLine(line: string, keep: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < line.length; i++) out += keep[i] ? line[i] : " ";
+  const first = keep.indexOf(1);
+  if (first < 0) return "";
+  let out = line.slice(0, Math.min(first, line.search(/\S|$/)));
+  for (let i = first; i < line.length; i++) {
+    if (keep[i]) out += line[i];
+    else if (keep[i - 1]) out += " ";
+  }
   return out.trimEnd();
 }
 

@@ -34,7 +34,15 @@ const HANDLES = /^(Command|Query|Events)Handler$/;
 /** What a class asks for: another class, or a name that a module gives a meaning. */
 type Token = { raw: ts.Expression; file: Parsed };
 type Provider = { file: Parsed; node: ts.ObjectLiteralExpression; token: Token };
-type Gathered = { steps: Step[]; missing: Missing[]; of: Map<ts.Node, readonly ts.Node[]> };
+type Gathered = {
+  steps: Step[];
+  missing: Missing[];
+  of: Map<ts.Node, readonly ts.Node[]>;
+  docs: Set<ts.Node>;
+};
+/** Which classes a member with this name can be of, for something of which it is known what it is. */
+type Classes = (name: string) => readonly ts.Node[];
+const NONE: Classes = () => [];
 
 export class NestLinks extends Parts {
   private allProviders: Provider[] | undefined;
@@ -48,21 +56,35 @@ export class NestLinks extends Parts {
   protected linksOf(file: Parsed, code: ts.Node): Linked {
     const known = this.known.get(code);
     if (known) return known;
-    const out: Gathered = { steps: [], missing: [], of: new Map() };
+    const out: Gathered = { steps: [], missing: [], of: new Map(), docs: new Set() };
     const visit = (n: ts.Node) => {
+      if (out.docs.has(n)) return;
+      this.docsOn(n, file, out);
       if ((ts.isParameter(n) && ts.isConstructorDeclaration(n.parent)) || ts.isPropertyDeclaration(n)) {
         this.injected(n, file, out);
       } else if (ts.isNewExpression(n)) this.handledBy(n, file, out);
       else if (ts.isCallExpression(n)) this.strategyOf(n, file, out);
       else if (ts.isPropertyAccessExpression(n)) {
         const of = this.classesOf(n.expression, file);
-        if (of) out.of.set(n, of);
+        if (of) out.of.set(n, of(n.name.text));
       }
       n.forEachChild(visit);
     };
     visit(code);
     this.known.set(code, out);
     return out;
+  }
+
+  /** `@ApiResponse({ type: Order })`, also when one of the app's own decorators is made of nothing else. */
+  private docsOn(on: ts.Node, file: Parsed, out: Gathered) {
+    const others = new Set<ts.Node>();
+    this.eachDecorator(on, file, ({ name, from, isFollowed }, at) => {
+      if (from === "@nestjs/swagger") out.docs.add(at);
+      // `list.push(...)` and `applyDecorators(...)` in one of the app's own do nothing by themselves.
+      else if (name !== "applyDecorators" && !isFollowed && !/^(?!Reflect\b)\w+\??\.\w+$/.test(name))
+        others.add(at);
+    });
+    for (const at of others) out.docs.delete(at);
   }
 
   // --- what a class asks Nest for -----------------------------------------------------------
@@ -186,12 +208,11 @@ export class NestLinks extends Parts {
   // --- which class a member is of -----------------------------------------------------------
 
   /** The classes that something can be of. None for one of a package, undefined when nobody can say. */
-  private classesOf(raw: ts.Expression, file: Parsed): readonly ts.Node[] | undefined {
+  private classesOf(raw: ts.Expression, file: Parsed): Classes | undefined {
     const n = plain(raw);
     const around = ts.findAncestor(n, ts.isClassLike);
-    if (n.kind === ts.SyntaxKind.ThisKeyword || n.kind === ts.SyntaxKind.SuperKeyword) {
-      return around && this.kinOf(around);
-    }
+    if (n.kind === ts.SyntaxKind.ThisKeyword) return around && this.kinOf(around);
+    if (n.kind === ts.SyntaxKind.SuperKeyword) return around && this.kinOf(around, "above");
     if (ts.isPropertyAccessExpression(n) && n.expression.kind === ts.SyntaxKind.ThisKeyword && around) {
       for (const { node, file: f } of this.withBases({ file, node: around })) {
         const given = node.members.find(ts.isConstructorDeclaration)?.parameters ?? [];
@@ -203,7 +224,8 @@ export class NestLinks extends Parts {
     }
     if (!ts.isIdentifier(n)) return undefined;
     const d = this.lookup(n.text, n);
-    if (d?.imported || (d?.node && ts.isClassLike(d.node))) return this.classesNamed(n, file); // Orders.find()
+    // Orders.find()
+    if (d?.imported || (d?.node && ts.isClassLike(d.node))) return this.classesNamed(n, file, "itself");
     const at = d?.node;
     return at && (ts.isVariableDeclaration(at) || ts.isParameter(at)) && ts.isIdentifier(at.name)
       ? this.classesAt(at, file)
@@ -213,23 +235,30 @@ export class NestLinks extends Parts {
   private classesAt(
     { type, initializer }: ts.ParameterDeclaration | ts.PropertyDeclaration | ts.VariableDeclaration,
     file: Parsed,
-  ): readonly ts.Node[] | undefined {
+  ): Classes | undefined {
     const made = initializer && plain(initializer);
     if (!type) return made && ts.isNewExpression(made) ? this.classesNamed(made.expression, file) : undefined;
     if (ts.isTypeReferenceNode(type)) {
       const name = nameIn(type);
       // Prisma.OrderDelegate
-      return name ? this.classesNamed(name, file) : this.isOwn(leftOf(type.typeName), file) ? undefined : [];
+      return name
+        ? this.classesNamed(name, file)
+        : this.isOwn(leftOf(type.typeName), file)
+          ? undefined
+          : NONE;
     }
-    return /^(string|number|boolean|bigint|void)(\[\])?$/.test(type.getText()) ? [] : undefined;
+    return /^(string|number|boolean|bigint|void)(\[\])?$/.test(type.getText()) ? NONE : undefined;
   }
-  private classesNamed(name: ts.Expression, file: Parsed): readonly ts.Node[] | undefined {
+  private classesNamed(name: ts.Expression, file: Parsed, how?: "itself"): Classes | undefined {
     const c = this.classOf(name, file);
-    return c ? this.kinOf(c.node) : this.isOwn(name, file) ? undefined : [];
+    return c ? this.kinOf(c.node, how) : this.isOwn(name, file) ? undefined : NONE;
   }
 
-  /** The class, those it extends, and those that stand in for it. Undefined when one of those is not known. */
-  private kinOf(node: ts.Node): readonly ts.Node[] | undefined {
+  /**
+   * The class, those it extends, and those that stand in for it. Undefined when one of those is not known.
+   * Of what several have, the nearest one counts: `create` of `Orders` hides that of what it extends.
+   */
+  private kinOf(node: ts.Node, how?: "itself" | "above"): Classes | undefined {
     if (!this.kin) {
       const kin: NestLinks["kin"] = { above: new Map(), below: new Map(), unknown: new Set() };
       const add = (to: Map<ts.Node, ts.Node[]>, a: ts.Node, b: ts.Node) =>
@@ -256,8 +285,14 @@ export class NestLinks extends Parts {
       return out;
     };
     const { above, below, unknown } = this.kin;
-    const its = [...all(above), ...all(below)];
-    return its.some((n) => unknown.has(n)) ? undefined : [...new Set(its)];
+    const up = [...all(above)].filter((n) => how !== "above" || n !== node);
+    const down = how ? [] : [...all(below)].filter((n) => n !== node);
+    if ([...up, ...down].some((n) => unknown.has(n))) return undefined;
+    return (name) => {
+      const has = (c: ts.Node) => hasMember(c, name, how === "itself");
+      const nearest = up.find(has);
+      return [...(nearest ? [nearest] : []), ...down.filter(has)];
+    };
   }
   /** The class that `{ provide: Orders, useClass: SqlOrders }` puts there, also when a function makes it. */
   private givenBy({ node, file }: Provider): ts.Node | undefined {
@@ -273,6 +308,16 @@ export class NestLinks extends Parts {
   }
 }
 
+/** Also what its constructor keeps: `constructor(private orders: OrdersService)`. */
+function hasMember(c: ts.Node, name: string, isStatic: boolean): boolean {
+  if (!ts.isClassLike(c)) return false;
+  const kept = isStatic ? [] : (c.members.find(ts.isConstructorDeclaration)?.parameters ?? []);
+  const isIt = (m: ts.NamedDeclaration) => m.name?.getText() === name;
+  const isOne = (m: ts.ClassElement) =>
+    isStatic ===
+    !!(ts.canHaveModifiers(m) && ts.getModifiers(m)?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword));
+  return c.members.some((m) => isIt(m) && isOne(m)) || kept.some((p) => isIt(p) && !!p.modifiers?.length);
+}
 /** The name in `orders: OrdersService`, as something that can be looked up. */
 const nameIn = (type: ts.TypeNode): ts.Expression | undefined =>
   ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) ? type.typeName : undefined;

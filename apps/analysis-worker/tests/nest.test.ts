@@ -653,9 +653,21 @@ describe("what Nest puts in the place of a name", () => {
   it("a class: only the method that is called, and not one with that name of another class", () => {
     const code = `@Injectable() class Orders { constructor(private db: Db, private mail: Mail) {} find(id) { return this.db.one("FOUND", id); } close() { return "NOT_ASKED"; } }\n@Injectable() class Db { one() { return "ONE"; } find() { return "NOT_THIS"; } }\n@Injectable() class Users { find() { return "NOT_THIS"; } }\n${route}`;
     const { sent, notShown } = codeOf(app(code), at);
-    expect(sent).toMatch(/FOUND[\s\S]*ONE/);
+    expect(sent).toMatch(/constructor\(private db: Db, \) \{\}[\s\S]*FOUND[\s\S]*ONE/);
     expect(sent).not.toMatch(/NOT_ASKED|NOT_THIS|Mail/);
     expect(notShown).toEqual([]);
+  });
+  it.each<[string, string, string[]]>([
+    ["its own", "this.orders.find()", ["OWN_FIND"]],
+    ["the one it extends, when it has none", "this.orders.check()", ["BASE_CHECK"]],
+    ["the one above", "this.orders.up()", ["OWN_UP", "BASE_UP"]],
+    ["not a static one", "this.orders.make()", ["BASE_MAKE"]],
+    ["only a static one, for the class itself", "Orders.make()", ["OWN_MAKE"]],
+    ["a static one that is further up", "Later.make()", ["OWN_MAKE"]],
+  ])("of what several classes have, the nearest: %s", (_name, call, are) => {
+    const code = `class Base { static find() { return "BASE_STATIC"; } find() { return "BASE_FIND"; } check() { return "BASE_CHECK"; } up() { return "BASE_UP"; } make() { return "BASE_MAKE"; } }\n@Injectable() class Orders extends Base { find() { return "OWN_FIND"; } up() { return ["OWN_UP", super.up()]; } static make() { return "OWN_MAKE"; } }\nclass Later extends Orders { find() { return "BELOW_FIND"; } }\n@Controller("a") class A { constructor(private orders: Orders) {} @Get() a() { return ${call}; } }`;
+    const { sent } = codeOf(app(code));
+    expect([...sent.matchAll(/"([A-Z]+_[A-Z]+)"/g)].map((m) => m[1]).sort()).toEqual(are.sort());
   });
   it.each<[string, string, string]>([
     ["a word", `@Inject("ORDERS") private orders: Shop`, `{ provide: "ORDERS", useClass: SqlOrders }`],
@@ -763,6 +775,28 @@ describe("only the code of this route", () => {
     expect(sent).toContain("OWN");
     expect(sent).not.toMatch(/a_long_field|NOT_THIS/);
     expect(notShown).toEqual([]);
+  });
+  it.each<[string, string, boolean]>([
+    ["only of Swagger's", "applyDecorators(ApiResponse({ type: Documented }), ApiTags(words.join()))", false],
+    ["also of a guard", "applyDecorators(ApiTags(), UseGuards(G))", true],
+    ["also of what is not there", "applyDecorators(ApiTags(), gone())", true],
+    ["also of a mark that it leaves by hand", "[ApiTags(), Reflect.defineMetadata(1, 2, G)][0]", true],
+  ])("one of the app's own decorators that is made %s", (_name, made, isShown) => {
+    const code = `const words = ["DOCS"];\nclass Documented {}\nclass G { canActivate() { return 1; } }\nfunction Own() { return ${made}; }\n@Controller("a") class A { @Own() @Get() a() {} }`;
+    const { sent } = codeOf(app(code, { head: `import { ApiResponse, ApiTags } from "@nestjs/swagger";` }));
+    expect(sent).toContain("@Own()");
+    expect(sent.includes("function Own")).toBe(isShown);
+    expect(sent).not.toMatch(/DOCS|class Documented/);
+  });
+  it("what a class does when the app starts comes after the check that is as near", () => {
+    const long = `/* ${"x".repeat(3400)} */`;
+    const code = (made: string) =>
+      `class Base { constructor(private repo: Repo) { ${made} } owns() { ${long} return "OWNS"; } }\n@Injectable() class Orders extends Base { find() { ${long} return this.owns(); } }\n@Controller("a") class A { constructor(private orders: Orders) {} @Get() a() { return this.orders.find(); } }`;
+    const { sent, notShown } = codeOf(app(code(`setup(${long});`)));
+    expect(sent).toContain("OWNS");
+    expect(notShown).toEqual(["constructor of Base"]);
+    // One that does nothing is not worth a word.
+    expect(codeOf(app(code(""))).sent).not.toContain("Repo");
   });
   it("of a table not what it is related to", () => {
     const code = `@Entity() class Order { @Column() total; @ManyToOne(() => User) user: User; }\n@Entity() class User { @Column() secret; }\n@Controller("a") class A { constructor(@InjectRepository(Order) private repo: Repository<Order>) {} @Get() a() { return this.repo.find(); } }`;
@@ -1000,6 +1034,10 @@ describe("what a route asks for", () => {
       "status optional",
     ]);
     expect(unclear).toBeUndefined();
+  });
+  it("does not read what a method takes that has the same name in the class it extends", () => {
+    const code = `class Base { static create(made, from) { return new made(from.repo); } }\n@Injectable() class Orders extends Base { create(who, order) { return order.note; } }\n@Controller("a") class A { constructor(private orders: Orders) {} @Post() a(@Body() body: any) { return this.orders.create(1, body); } }`;
+    expect(codeOf(app(code), "/a", "POST").inputs.inputs.map((i) => i.name)).toEqual(["note"]);
   });
 });
 

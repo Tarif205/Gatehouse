@@ -49,6 +49,8 @@ export type Linked = {
   missing: Missing[];
   /** For `this.orders.close(id)`, the classes that `close` can be of. None when it is a package's. */
   of?: ReadonlyMap<ts.Node, readonly ts.Node[]>;
+  /** The parts of it that only write a page with documentation. What they name is not used. */
+  docs?: ReadonlySet<ts.Node>;
 };
 export type Links = (file: Parsed, code: ts.Node) => Linked;
 /** `before` is what runs before it: that is where a sign-in check usually is. */

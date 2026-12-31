@@ -24,6 +24,8 @@ export type Decorator = {
   file: Parsed;
   /** It is inside one of the app's own, so a condition may decide whether it counts. */
   isInner: boolean;
+  /** One of the app's own of which the code was found. What it is made of comes next. */
+  isFollowed?: boolean;
 };
 export type Item = { raw: ts.Expression; file: Parsed };
 /** `unread`: a part of the list that could not be followed. */
@@ -54,8 +56,9 @@ export class Parts extends Shapes {
     if (of && !this.modules.isOwn(file.path, of.from)) {
       return visit({ name: of.name ?? callee.getText(file.sf), from: of.from, args, file, isInner });
     }
-    visit({ name: callee.getText(file.sf), args, file, isInner });
     const fn = this.value(callee, file);
+    const isFollowed = fn !== undefined && isFunction(fn.node) && fn.node.body !== undefined;
+    visit({ name: callee.getText(file.sf), args, file, isInner, isFollowed });
     if (!fn || !isFunction(fn.node) || !fn.node.body) return;
     const { body } = fn.node;
     this.bound(fn.node, fn.file, args, file, () => {

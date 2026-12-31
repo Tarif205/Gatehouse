@@ -64,6 +64,13 @@ describe("what is left out", () => {
     expect([...(shown.get("app.ts") ?? [])]).toEqual([3, 4, 6]);
   });
 
+  it("of a line that holds more, what is left out does not become a row of spaces", () => {
+    const line = `  serve([${"1, ".repeat(MAX_CODE / 3)}], (path, method) => { if (path === "/mine" && method === "GET") { a(); } else { other(); } done(); });`;
+    const { all } = pick({ "app.ts": `function start() {\n${line}\n}` });
+    const kept = 'if (path === "/mine" && method === "GET") { a(); } done();';
+    expect(all).toContain(`\n2 |   (path, method) => { ${kept}`);
+  });
+
   it("every line shown keeps the number it has in the file", () => {
     const text = app("if (!req.user) return deny();", "send(1);", "function deny() {}");
     const { all } = pick({ "app.ts": text });
@@ -279,6 +286,47 @@ describe("what cannot be shown is named", () => {
     expect(missing).toEqual(["big"]);
     expect(all).toContain("SMALL");
     expect(all).not.toContain("xxxx");
+  });
+
+  it("nothing makes it longer than the limit, not even the lines that say which package a name is from", () => {
+    const from = Array.from(
+      { length: 200 },
+      (_, i) => `import { p${i} } from "a-package-with-a-long-name-${i}";`,
+    );
+    const calls = from.map((_, i) => `p${i}();`).join(" ");
+    const { files, all } = pick({ "app.ts": `${from.join("\n")}\n${app("", calls)}` });
+    expect(all).toContain("import { p0 }");
+    expect(files.map((f) => f.text).join("\n").length).toBeLessThanOrEqual(MAX_CODE);
+  });
+
+  const long = `"${"x".repeat(MAX_CODE)}"`;
+  it.each([
+    [
+      "one of a table of values",
+      "use(rules.big); small();",
+      `const rules = { big: [${long}], other: 1 };`,
+      "rules.big",
+    ],
+    [
+      "a constructor, and not what it is given",
+      "new Shop(1).open(); small();",
+      `class Shop {\n  constructor(private guard: Guard) { log(${long}); }\n  open() { return this.guard; }\n}\nclass Guard { check() {} }`,
+      "constructor of Shop",
+    ],
+    [
+      "the list of a loop",
+      "",
+      `for (const rule of [${long}]) serve((path, method) => {\n  if (path === "/mine" && method === "GET") { rule(); small(); }\n});`,
+      "rule",
+    ],
+  ])("so is %s", (_what, inside, others, name) => {
+    const { all, missing } = pick({
+      "app.ts": `${inside && app("", inside)}\nfunction small() { return SMALL; }\n${others}`,
+    });
+    expect(missing).toEqual([name]);
+    expect(all).toContain("SMALL");
+    expect(all).not.toContain("xxxx");
+    expect(all.includes("private guard: Guard")).toBe(name.endsWith("Shop"));
   });
 });
 

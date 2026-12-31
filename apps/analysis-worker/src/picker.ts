@@ -51,10 +51,12 @@ export function startOf(sf: ts.SourceFile, n: ts.Node): number {
   return start;
 }
 
-/** What a piece takes up in the question: its text, the number of each line, and a mark for the gap. */
+/** What a piece takes up in the question: its text and indent, the number of each line, and a mark for the gap. */
 function sizeOf({ sf }: Parsed, from: number, to: number): number {
   const [a, b] = [sf.getLineAndCharacterOfPosition(from), sf.getLineAndCharacterOfPosition(to)];
-  return a.character + to - from + (b.line - a.line + 1) * 7 + 6;
+  const indent = sf.text.slice(from - a.character, from).search(/\S|$/);
+  const number = `${b.line + 1} | \n`.length;
+  return indent + to - from + (b.line - a.line + 1) * number + " ... |\n".length;
 }
 
 const isFunction = (n: ts.Node) =>
@@ -167,10 +169,9 @@ export class Picker {
   /** After those, what only says how data looks, and what writes a log. */
   private readonly last: { file: Parsed; use: Use }[] = [];
   private readonly shapes: { file: Parsed; node: ts.Node; by: Asker }[] = [];
-  /** Pieces that would take a lot of the room, until the others that are as near are in. */
-  private readonly long: { file: Parsed; node: ts.Node; by: Asker }[] = [];
+  /** Pieces that would take a lot of the room, and what a class does when it is made: after what is as near. */
+  private readonly after: { file: Parsed; node: ts.Node; by: Asker; depth: number }[] = [];
   private readonly waiting = new Set<ts.Node>();
-  private readonly docs = new Map<Parsed, Set<string>>();
   /** How many calls from the route the code is that is taken now, and the furthest that is known of. */
   private depth = 0;
   private deepest = 0;
@@ -206,8 +207,8 @@ export class Picker {
   }
   /** `isPart`: it only says where something is, as the type of `this.orders` does. That is no call. */
   follow(file: Parsed, n: ts.Node, { isMinor = false, isPart = false } = {}) {
-    const { names, members } = usesIn(n, (x) => ts.isDecorator(x) && this.isDoc(file, x));
-    const { steps, missing, of } = this.links(file, n);
+    const { steps, missing, of, docs } = this.links(file, n);
+    const { names, members } = usesIn(n, (x) => docs?.has(x) ?? false);
     const depth = this.depth + (isPart ? 0 : 1);
     this.deepest = Math.max(this.deepest, depth);
     for (const { name, at } of members) {
@@ -234,20 +235,6 @@ export class Picker {
     this.containers.push(c);
     this.isNew = true;
   }
-  /** `@ApiResponse({ type: Order })` is for a page with documentation. What it names is not used. */
-  private isDoc(file: Parsed, d: ts.Decorator): boolean {
-    let names = this.docs.get(file);
-    if (!names) {
-      const from = file.sf.statements.filter(ts.isImportDeclaration).flatMap((st) => {
-        const named = st.importClause?.namedBindings;
-        const isDoc = /^["']@nestjs\/swagger["']$/.test(st.moduleSpecifier.getText(file.sf));
-        return isDoc && named && ts.isNamedImports(named) ? named.elements.map((x) => x.name.text) : [];
-      });
-      names = new Set(from);
-      this.docs.set(file, names);
-    }
-    return names.has(called(d));
-  }
   /** The class or object around the route. `self` is the member the route is in. */
   within(file: Parsed, members: readonly ts.Node[], self: ts.Node) {
     this.holds({ file, members: members.filter((m) => m !== self), of: self.parent });
@@ -255,8 +242,8 @@ export class Picker {
   private isTaken(file: Parsed, from: number, to = from + 1) {
     return this.ranges.get(file)?.some(([a, b]) => a <= from && to <= b) ?? false;
   }
-  private fits(file: Parsed, from: number, to: number) {
-    return this.size + sizeOf(file, from, to) <= this.most;
+  private fits(file: Parsed, ...pieces: Range[]) {
+    return pieces.reduce((size, [from, to]) => size + sizeOf(file, from, to), this.size) <= this.most;
   }
   get tooBig() {
     return this.size > this.most;
@@ -267,7 +254,7 @@ export class Picker {
     const { file, call } = step;
     if (this.taken.has(call)) return;
     const end = (ts.isClassLike(call) && partsOf(call)?.pos) || call.end;
-    if (this.fits(file, call.getStart(file.sf), end)) this.takeStep(step);
+    if (this.fits(file, [startOf(file.sf, call), end])) this.takeStep(step);
     else this.miss(name, DID_NOT_FIT, file, call);
   }
   /** One that runs before the route, and hardly ever is a check: after everything the route calls. */
@@ -318,19 +305,18 @@ export class Picker {
     for (const d of ts.getDecorators(n) ?? []) this.follow(file, d, { isMinor, isPart: true });
     for (const h of n.heritageClauses ?? []) this.follow(file, h, { isMinor, isPart: true });
   }
-  /** Its body, and of what it is given only what something asks for: `this.orders`. */
-  private takeConstructor(file: Parsed, c: ts.ConstructorDeclaration, by: Asker) {
-    if (!c.body || c.parameters.length === 0) return this.helper(file, c, by);
+  /** Its body, and of what it is given only what is used there. The rest something else may ask for. */
+  private takeConstructor(file: Parsed, c: Made, by: Asker) {
     this.taken.add(c);
-    this.take(file, startOf(file.sf, c), c.parameters.pos);
-    this.take(file, c.parameters.end, c.end);
-    this.follow(file, c.body, { isMinor: by.isMinor });
-    const used = new Set(usesIn(c.body).names.map((u) => u.name));
-    for (const p of c.parameters) {
-      const isUsed = !p.modifiers?.length || boundNames(p.name).some((n) => used.has(n));
-      if (isUsed) this.helper(file, p, { ...by, name: p.name.getText(file.sf), at: p });
-    }
-    this.holds({ file, members: c.parameters, of: c.parent, isMinor: by.isMinor });
+    if (this.fits(file, ...aroundGiven(file, c))) {
+      for (const [from, to] of aroundGiven(file, c)) this.take(file, from, to);
+      this.follow(file, c.body, { isMinor: by.isMinor });
+      const used = new Set(usesIn(c.body).names.map((u) => u.name));
+      for (const p of c.parameters) {
+        const isUsed = !p.modifiers?.length || boundNames(p.name).some((n) => used.has(n));
+        if (isUsed) this.helper(file, p, { ...by, name: p.name.getText(file.sf), at: p });
+      }
+    } else if (!by.isMinor) this.miss(by.name, DID_NOT_FIT, by.file, by.at);
   }
   /** this.list, or handlers.list in the object this is written in */
   private around(file: Parsed, call: ts.Node) {
@@ -349,9 +335,9 @@ export class Picker {
     for (;;) {
       this.settle();
       const now = this.queue[this.depth]?.shift();
-      const long = now ? undefined : this.long.shift();
+      const next = now ? -1 : this.after.findIndex(({ depth }) => depth <= this.depth);
       if (now) this.resolve(now.file, now.use);
-      else if (long) this.helper(long.file, long.node, long.by, true);
+      else if (next >= 0) for (const a of this.after.splice(next, 1)) this.helper(a.file, a.node, a.by, true);
       else if (this.depth < this.deepest) {
         this.depth++;
         this.isNew = true;
@@ -397,10 +383,14 @@ export class Picker {
   private takeAsked({ file, members, of, isMinor }: Container) {
     for (const m of members) {
       if (this.taken.has(m) || this.waiting.has(m) || !this.isAsked(m, of)) continue;
-      const name = (m as ts.NamedDeclaration).name?.getText(file.sf) ?? "a member";
+      const name = (m as ts.NamedDeclaration).name?.getText(file.sf) ?? unnamed(m);
       const by = { name, at: m, file, isMinor };
-      if (ts.isConstructorDeclaration(m)) this.takeConstructor(file, m, by);
-      else if (isTable(of) && !isFunction(m)) this.wait(file, m, by);
+      if (isMade(m)) {
+        // It runs when the app starts, and not for a request. What it is given is known at once.
+        this.holds({ file, members: m.parameters.filter((p) => p.modifiers?.length), of, isMinor });
+        if (m.body.statements.length > 0) this.putAfter(file, m, by, this.depth + 1);
+        else this.waiting.add(m);
+      } else if (isTable(of) && !isFunction(m)) this.wait(file, m, by);
       else this.helper(file, m, by);
     }
   }
@@ -418,13 +408,18 @@ export class Picker {
       !isFunction(m) && !ts.isParameter(m) && !(this.isExact && ts.isClassLike(of) && !extendsOne(of));
     return isAlways || this.isWanted(name.text, "any");
   }
+  private putAfter(file: Parsed, node: ts.Node, by: Asker, depth = this.depth) {
+    this.waiting.add(node);
+    this.after.push({ file, node, by, depth });
+    this.deepest = Math.max(this.deepest, depth);
+  }
   private wait(file: Parsed, node: ts.Node, by: Asker) {
     if (!this.waiting.has(node)) this.shapes.push({ file, node, by });
     this.waiting.add(node);
   }
   private takeShape({ file, node }: { file: Parsed; node: ts.Node }) {
     const from = startOf(file.sf, node);
-    if (this.taken.has(node) || !this.fits(file, from, node.end)) return;
+    if (this.taken.has(node) || !this.fits(file, [from, node.end])) return;
     this.taken.add(node);
     this.take(file, from, node.end);
     if (!isTable(node) && !isTable(node.parent)) this.follow(file, node, { isMinor: true });
@@ -433,7 +428,8 @@ export class Picker {
   /** Takes a helper if it still fits. Whoever asked for it is where a miss is reported. */
   private helper(file: Parsed, n: ts.Node, by: Asker, isItsTurn = false) {
     if (this.taken.has(n) || isApp(n) || (this.waiting.has(n) && !isItsTurn)) return;
-    if (by.member && this.takeChoice(file, n, by.member)) return;
+    if (isMade(n)) return this.takeConstructor(file, n, by);
+    if (this.takeChoice(file, n, by)) return;
     const parts = partsOf(n);
     // What a route takes is worth more than what it gives back, or what is in the database.
     const isTaken = this.depth === 1 && ts.findAncestor(by.at, ts.isParameter) !== undefined;
@@ -443,36 +439,43 @@ export class Picker {
     const to = (parts?.pos ?? n.end) + comma;
     // A name from inside code that is taken already, as a variable of a function is.
     if (this.isTaken(file, from, to)) return void this.taken.add(n);
-    if (!isItsTurn && sizeOf(file, from, to) > this.most / 3) {
-      this.waiting.add(n);
-      this.long.push({ file, node: n, by });
-      return;
-    }
-    if (!this.fits(file, from, to)) {
+    if (!isItsTurn && sizeOf(file, from, to) > this.most / 3) return this.putAfter(file, n, by);
+    if (!this.fits(file, [from, to])) {
       if (!by.isMinor) this.miss(by.name, DID_NOT_FIT, by.file, by.at);
       return;
     }
     if (parts) return this.takeHead(file, n, parts, by.isMinor);
     this.taken.add(n);
     this.take(file, from, to);
+    const { parent } = n;
+    if (isMade(parent) && parent.body.statements.length === 0 && !this.taken.has(parent)) {
+      this.taken.add(parent);
+      const pieces = aroundGiven(file, parent);
+      if (this.fits(file, ...pieces)) for (const piece of pieces) this.take(file, ...piece);
+    }
     // `private orders: OrdersService` says what `this.orders` is.
     const isPart = ts.isParameter(n) || (ts.isPropertyDeclaration(n) && !isFunction(n)) || isMark(by.at);
     this.follow(file, n, { isMinor: by.isMinor || isData(n), isPart });
   }
   /** `Status.Open` and `rights.seeOrders`: of a long list of values only the one that is used. */
-  private takeChoice(file: Parsed, list: ts.Node, name: string): boolean {
+  private takeChoice(file: Parsed, list: ts.Node, by: Asker): boolean {
     const all = ts.isEnumDeclaration(list)
       ? list.members
       : partsOf(list)
         ? undefined
         : objectOf(list)?.properties;
-    const one = [...(all ?? [])].find((m) => m.name !== undefined && nameOf(m.name) === name);
+    const one = [...(all ?? [])].find((m) => m.name !== undefined && nameOf(m.name) === by.member);
     if (!all || !one) return false;
     if (this.taken.has(one)) return true;
     this.taken.add(one);
-    this.take(file, list.getStart(file.sf), all.pos);
-    this.take(file, one.getStart(file.sf), one.end + (file.sf.text[one.end] === "," ? 1 : 0));
-    this.follow(file, one);
+    const pieces: Range[] = [
+      [list.getStart(file.sf), all.pos],
+      [one.getStart(file.sf), one.end + (file.sf.text[one.end] === "," ? 1 : 0)],
+    ];
+    if (this.fits(file, ...pieces)) {
+      for (const [from, to] of pieces) this.take(file, from, to);
+      this.follow(file, one);
+    } else if (!by.isMinor) this.miss(`${by.name}.${by.member}`, DID_NOT_FIT, by.file, by.at);
     return true;
   }
 
@@ -486,7 +489,8 @@ export class Picker {
         if (imported) {
           if (!this.taken.has(st) && !this.isKnown(imported.from) && !this.saysNothing(file, use, imported)) {
             this.taken.add(st);
-            this.take(file, st.getStart(file.sf), st.end);
+            const line: Range = [st.getStart(file.sf), st.end];
+            if (this.fits(file, line)) this.take(file, ...line);
           }
           return this.fromModule(file, use, imported);
         }
@@ -510,8 +514,11 @@ export class Picker {
     if (loop && boundNames(loop.variable.name).includes(use.name) && !this.taken.has(loop.variable)) {
       this.taken.add(loop.variable);
       const at = ts.isForOfStatement(n) ? n : loop.over;
-      const start = at.getStart(file.sf);
-      if (!this.isTaken(file, start)) this.take(file, start, bodyOf(loop.body).getStart(file.sf));
+      const head: Range = [at.getStart(file.sf), bodyOf(loop.body).getStart(file.sf)];
+      if (!this.isTaken(file, head[0])) {
+        if (this.fits(file, head)) this.take(file, ...head);
+        else this.miss(use.name, DID_NOT_FIT, file, use.at);
+      }
       this.follow(file, loop.over);
     }
     const p = ts.isFunctionLike(n) && n.parameters.find((x) => boundNames(x.name).includes(use.name));
@@ -569,6 +576,17 @@ function nameFor({ call, args, file, isAlone }: Step): string {
   const own = (call as ts.NamedDeclaration).name ?? (isAlone ? call : undefined);
   return (first ?? own)?.getText(file.sf).slice(0, 60) ?? "a check";
 }
+/** A constructor that is given something. */
+type Made = ts.ConstructorDeclaration & { body: ts.Block };
+const isMade = (n: ts.Node): n is Made =>
+  ts.isConstructorDeclaration(n) && n.body !== undefined && n.parameters.length > 0;
+/** `constructor(` and `) { ... }` */
+const aroundGiven = ({ sf }: Parsed, c: Made): Range[] => [
+  [startOf(sf, c), c.parameters.pos],
+  [c.parameters.end, c.end],
+];
+const unnamed = (m: ts.Node) =>
+  ts.isConstructorDeclaration(m) ? `constructor of ${m.parent.name?.text ?? "a class"}` : "a member";
 const extendsOne = (c: ts.ClassLikeDeclaration) =>
   c.heritageClauses?.some((h) => h.token === ts.SyntaxKind.ExtendsKeyword) ?? false;
 /** `this.guard = guard;` */
