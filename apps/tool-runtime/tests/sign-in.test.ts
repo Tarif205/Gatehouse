@@ -43,6 +43,7 @@ const listen = async (server: Server) => {
 async function clear() {
   await sql`update project set owner_id = null`;
   await sql`delete from project_change where project_slug = 'omars-shop'`;
+  await sql`delete from access_group_change where project_slug = 'omars-shop'`;
   await sql`delete from access_group where project_slug = 'omars-shop'`;
   await sql`delete from version where project_slug = 'omars-shop'`;
   await sql`delete from project where slug = 'omars-shop'`;
@@ -224,6 +225,28 @@ describe("somebody else's project", () => {
     const { body } = await call(`/projects/helpdesk/versions/${V}/access`, { as: sara });
     expect(body.access.length).toBeGreaterThan(0);
   });
+});
+
+it("records keep the account, also where no screen shows the name right away", async () => {
+  await call("/projects/", { as: omar, body: { ...NEW, slug: "omars-shop" } });
+  await sql`update project set source_kind = 'github', source_repo = 'omar/shop', source_repo_id = '1',
+    source_ref = 'main' where slug = 'omars-shop'`;
+  const mine = (path: string, body: object) => call(`/projects/omars-shop/${path}`, { as: omar, body });
+  expect((await mine("github/disconnect", { by: "sara" })).status).toBe(200);
+  const made = await mine("access/groups", { kind: "plan", name: "Pro", members: ["x"], by: "sara" });
+  expect((await mine(`access/groups/${made.body.id}/delete`, { by: "sara" })).status).toBe(200);
+  const people = await sql`
+    select changed_by from project_change where project_slug = 'omars-shop' union all
+    select changed_by from access_group_change where project_slug = 'omars-shop'`;
+  expect(people.map((p) => p.changed_by)).toEqual(["omar", "omar", "omar", "omar"]);
+
+  const set = { customerId: "sign-in-test", toolName: "create_ticket", allowed: true, changedBy: "omar" };
+  const path = `/projects/helpdesk/versions/${V}/access`;
+  expect((await call(path, { as: sara, body: set })).status).toBe(200);
+  const rows = await sql`select changed_by from access_change where customer_id = 'sign-in-test'`;
+  expect(rows.map((r) => r.changed_by)).toEqual(["sara"]);
+  await sql`delete from access_change where customer_id = 'sign-in-test'`;
+  await sql`delete from access_setting where customer_id = 'sign-in-test'`;
 });
 
 describe("the one GitHub App", () => {

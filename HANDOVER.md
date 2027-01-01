@@ -4,7 +4,7 @@
 A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27).
 Alice and Bob use the published tools on a demo page (§28). The work now follows the 17-slice plan in §29. No budget for paid services until funding: do not plan or run anything paid.**
 
-**The newest state is always in the last section. That is §45 now: slice 17, Next.js, 1 Jan 2027.**
+**The newest state is always in the last section. That is §46 now: slice 18, developer sign-in, 1 Jan 2027.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -221,7 +221,7 @@ State these in any demo. None is an oversight.
 | Not built | Where it belongs |
 |---|---|
 | Real sign-in at the app's own login — **passes are minted by a dev fixture** | B3, then its own slice |
-| **Developer sign-in for the access API** — it trusts its caller and refuses to start without `ALLOW_UNAUTHENTICATED_ACCESS_API=yes-local-only` | with the request handler proper |
+| **Developer sign-in for the access API** — it trusts its caller and refuses to start without `ALLOW_UNAUTHENTICATED_ACCESS_API=yes-local-only` | with the request handler proper. **Built 1 Jan 2027 (§46); the switch is gone** |
 | CIMD / client registration | with the sign-in service |
 | Managed secret vault — one env var behind `vault.ts` | B2 |
 | Storing trimmed inputs in the action record (section 11). No inputs are stored at all, only a keyed hash. *Corrected 25 Dec: this row used to say a fingerprint was stored, but until §15 the "fingerprint" was the raw inputs as JSON* | its own piece of work, if anyone needs to read them |
@@ -241,7 +241,7 @@ Each needs the project owner. None can be decided by an agent.
 |---|---|---|
 | ~~**B1**~~ | **Decided and built, 19 Dec.** Three identity modes, signed token by default, failing closed in production. See section 2. | done |
 | **B2** | Cloud provider and region. Blocks deploying, not building. | before first live verification |
-| **B3** | **WorkOS AuthKit agreed for the pilot, built so it can be replaced.** Still open: the owner is confirming per-connection pricing with WorkOS directly. Each developer's app login is expected to count as one connection, so cost scales with developers, not users. Fallback: self-hosted Keycloak, whose RFC 8707 support is experimental. **Not built.** | before slice 5 |
+| **B3** | **WorkOS AuthKit agreed for the pilot, built so it can be replaced.** Still open: the owner is confirming per-connection pricing with WorkOS directly. Each developer's app login is expected to count as one connection, so cost scales with developers, not users. Fallback: self-hosted Keycloak, whose RFC 8707 support is experimental. **Not built.** **Changed by the owner on 1 Jan 2027: free tools only, so no WorkOS (§46)** | before slice 5 |
 | **Retention** | How long action records are kept (blueprint, open questions). Input from the owner, 25 Dec: **the saved answer is only needed during the repeat window**, so it could be removed long before the rest of the row. Note for whoever builds it: the code matches a repeat marked with the same request ID with **no** time limit, so removing answers early also means giving that match a limit, or replying "already done" without the answer. **Not built.** **Decided and built 27 Dec (§20):** answers 24 hours, action records 1 year, shorter per project; claims and request-ID rows 1 year after the action is settled, never while unknown | before real customer data |
 | **Key rotation** | Agreed 27 Dec as a task before production, not now. Plan in §21. **Not built.** | before production |
 
@@ -2443,3 +2443,70 @@ was already committed. Its drive C: is full (0.4 GB free on 1 Jan 2027), and the
 
 **Next, when the owner says so:** the field for what stands in front of every address, with the search in the startup code
 first. After that "Connect GitHub" for real developers, together with a sign-in for developers.
+
+## 46. Slice 18: developers sign in, and each one sees only their own projects, 1 Jan 2027
+
+**What the owner decided on 1 Jan 2027.** Three slices, in this order: 18 developer sign-in, 19 a "Connect GitHub" button,
+20 customer sign-in for the MCP link. Free tools only, so WorkOS is off the table (see the correction in
+`03_Tech_Stack.md` §11). Approved for the later two:
+- **19:** the developer installs the GitHub App with a button. Gatehouse asks GitHub who they are, and never believes the
+  installation number in the address. Only repositories where they are **admin**. Access is checked again before each
+  analysis. The app stays on "Only on this account" until Gatehouse is online. Nobody can connect another's installation.
+- **20:** a small sign-in service of our own (`oidc-provider`), an **"Allow?" page** for each assistant, and then the **app's own
+  login page**. Gatehouse never sees a customer's password, and a customer never needs a Gatehouse account. **Before building
+  the rest: test whether Claude Code signs in over `http://localhost`, and tell the owner if it does not.**
+
+**After slice 20, in this order, also decided:**
+1. Send each input where the app looks for it (§45, known limits). The most important one.
+2. The field for what stands in front of every address. Look in the startup code first, and ask only if it is not found.
+3. Read code from another package of the same repository.
+4. "Option B": a "Connect" page with code that we provide, for apps that have only their own user name and password.
+
+**What works now:**
+- **A sign-in page.** Without signing in, only the front page opens. Every other page, and every address of the API, gives
+  nothing. The old switch `ALLOW_UNAUTHENTICATED_ACCESS_API` is gone, and there is no other way around it.
+- **Keycloak in Docker, with two separate lists of accounts:** Gatehouse's developers (`sara`, `omar`) and HelpDesk's
+  customers (`alice`, `bob`, for slice 20). `pnpm accounts:setup` makes it once: the passwords in `.env`, a database of its
+  own in the same PostgreSQL with an account that cannot read ours, and the container. It never changes a value that is there.
+- **Every project has an owner,** and the server looks at that on every request, before anything is read or changed. Somebody
+  else's project gives exactly the same answer as one that does not exist.
+- **Nobody types a name any more.** Records keep the name of the account, whatever a request says. Old records keep theirs.
+- **`pnpm projects:give sara`** gives the projects without an owner to one developer and writes that down. It never takes a
+  project from anybody. It is a command and not a button, because anybody who is signed in could click a button.
+- The browser holds a random number in a cookie that scripts cannot read, for 8 hours. The database holds only its hash.
+  Signing out ends it at once, also at Keycloak, so the next person is asked for a password.
+- The Customer demo page works only for the developer whose project it is.
+
+Unchanged: the analysis, the review, publishing, the MCP link, the five checks, and everything about a customer's access.
+
+**Gaps that were there, and mattered only now that there is a second developer:**
+- `versions/:id/access` took the number of **any** version, also of another project: to read who may use a tool, and to change
+  it. Now it has to be a version of the project in the address.
+- Everybody could see and connect every repository of the one GitHub App. Until slice 19 it belongs to one developer, named in
+  `GITHUB_APP_DEVELOPER` (`sara` after the setup). For anybody else GitHub is not even asked.
+
+**Verified:** 2832 tests pass (608 runtime, 2113 worker, 111 dashboard), typecheck clean. 68 rules were broken on purpose, one
+at a time. Six of them no test noticed at first: five have a test now, and one line did nothing and was taken out. A
+seventh makes no difference, because the library refuses the same thing. The 32 addresses of a project were each tried without a
+sign-in, and as another developer: nothing was shown and nothing changed.
+In a real browser with the real Keycloak, on a copy of the local database, on a computer and on a phone: Alice's HelpDesk
+account was refused. Sara signed in, saw no project, and saw all seven after the command. Omar saw none, and got "Project not
+found" for Sara's, the same as for one that does not exist. After signing out, a password was asked for again. No errors.
+**Not tried for real:** a computer without any `.env` or container (the setup was run on the owner's laptop only), and
+anything over `https://`.
+
+**Known limits:**
+- **For this computer only.** Keycloak runs in its development mode, over `http://`. Online it needs its production mode,
+  `https://`, and backups. The cookie then travels over `https://` only, which is built and tested.
+- **A short name is unique over all projects,** because it is part of the MCP link. So somebody who makes a project is told when
+  a name is taken, also by a project they cannot see. They are not told whose.
+- A project has one owner. There are no teams, and no way yet to hand over a project that has one.
+- An account that is switched off in Keycloak can still be used until its sign-in ends, 8 hours at most.
+- Developers have no page to change their password. They can at Keycloak: `http://localhost:8422/realms/gatehouse/account`.
+- The AI service and its free limit are shared by all developers of one Gatehouse.
+- Customers still use test passes. That is slice 20.
+
+**For whoever works on the owner's laptop:** Keycloak takes about 550 MB of memory. It does not start by itself with the
+computer: `docker start gatehouse-postgres-1 gatehouse-keycloak-1`.
+
+**Next, when the owner says so:** slice 19.

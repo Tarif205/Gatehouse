@@ -329,7 +329,6 @@ describe("connecting", () => {
 
   it("can be undone, and then there is nothing to analyze", async () => {
     await pick(shop, { folder: "apps/api" });
-    expect((await post("github/disconnect", {})).status).toBe(422);
     expect((await post("github/disconnect", { by: "tom" })).status).toBe(200);
     expect(await source()).toBeNull();
     const [row] = await sql`select source_kind, source_repo, source_repo_id, source_ref, source_subpath
@@ -347,7 +346,7 @@ describe("connecting", () => {
   it("cannot be done by another website, or for a project that is not there", async () => {
     const body = { repositoryId: String(shop.id), branch: "main", by: "sara" };
     expect((await post("github/connect", body, "text/plain")).status).toBe(415);
-    expect((await post("../nothing/github/connect", body)).error).toBe("no such app");
+    expect((await post("../nothing/github/connect", body)).error).toBe("Project not found");
     expect(await source()).toBeNull();
   });
 });
