@@ -29,7 +29,6 @@ export function missingValues(env: Record<string, string | undefined>): Record<s
     GATEHOUSE_URL: () => "http://127.0.0.1:5173",
     DEVELOPER_SIGN_IN_URL: () => `${ACCOUNT_LISTS}/gatehouse`,
     DEVELOPER_SIGN_IN_SECRET: secret,
-    GITHUB_APP_DEVELOPER: () => "sara",
     KEYCLOAK_DB_PASSWORD: secret,
     KEYCLOAK_ADMIN_PASSWORD: secret,
     SARA_PASSWORD: password,

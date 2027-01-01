@@ -564,6 +564,16 @@ CREATE TABLE IF NOT EXISTS "developer_session" (
 -- Whose project it is. Null for one from before there was a sign-in: then nobody sees it.
 ALTER TABLE "project" ADD COLUMN IF NOT EXISTS "owner_id" text REFERENCES "developer"("id");
 CREATE INDEX IF NOT EXISTS "project_owner_idx" ON "project" ("owner_id");
+
+-- Which GitHub account a developer proved to be theirs, by GitHub's own number for it, and the
+-- repositories they could connect at that moment. Never a pass: GitHub is asked again on every use.
+CREATE TABLE IF NOT EXISTS "github_connection" (
+  "developer_id" text PRIMARY KEY REFERENCES "developer"("id") ON DELETE CASCADE,
+  "github_user_id" text NOT NULL,
+  "login" text NOT NULL,
+  "repositories" jsonb NOT NULL,
+  "connected_at" timestamp NOT NULL DEFAULT now()
+);
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

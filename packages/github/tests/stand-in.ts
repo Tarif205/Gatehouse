@@ -5,7 +5,7 @@
  * The app's key is made anew each time, so no key is written down anywhere.
  */
 import { execFile, spawn } from "node:child_process";
-import { generateKeyPairSync, randomUUID, verify } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, verify } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -26,7 +26,13 @@ export type FakeRepository = {
   dir: string;
   /** Whether the owner gave the app access. */
   allowed: boolean;
+  /** Who is an admin there, and who may only see it. Their numbers. */
+  admins: number[];
+  readers: number[];
 };
+/** People with an account there. */
+export const SARA = { id: 501, login: "sara-gh" };
+export const OMAR = { id: 502, login: "omar-gh" };
 type Pass = { repositories: number[] | null; permissions: Record<string, string>; ended: boolean };
 
 export async function standInForGithub() {
@@ -39,7 +45,23 @@ export async function standInForGithub() {
   const world = {
     id: "4242",
     pem,
-    env: { GITHUB_APP_ID: "4242", GITHUB_APP_PRIVATE_KEY: Buffer.from(pem).toString("base64") },
+    clientId: "Iv1.fake",
+    secret: `secret${randomUUID().replaceAll("-", "")}`,
+    /** The only address people are sent back to. */
+    callback: "http://127.0.0.1:5173/auth/github/callback",
+    people: [{ ...SARA }, { ...OMAR }],
+    /** Who is signed in at GitHub in the browser. Nobody clicks Authorize when it is undefined. */
+    person: SARA as typeof SARA | undefined,
+    /** The name went to this person just now, between two questions. */
+    nameTakenBy: undefined as undefined | number,
+    /** Started sign-ins, and the passes of people. */
+    codes: new Map<string, { person: number; challenge: string }>(),
+    userPasses: new Map<string, { person: number; ended: boolean }>(),
+    env: {
+      GITHUB_APP_ID: "4242",
+      GITHUB_APP_PRIVATE_KEY: Buffer.from(pem).toString("base64"),
+      GITHUB_APP_CLIENT_SECRET: "",
+    },
     repositories,
     passes,
     /** Every request, as "METHOD /path". */
@@ -78,6 +100,8 @@ export async function standInForGithub() {
         size: 10,
         dir,
         allowed: true,
+        admins: [SARA.id],
+        readers: [],
         ...over,
       };
       await run("git", ["init", "-q", "-b", "main", dir]);
@@ -94,6 +118,7 @@ export async function standInForGithub() {
     },
   };
 
+  world.env.GITHUB_APP_CLIENT_SECRET = world.secret;
   const isApp = (bearer: string) => {
     const [head = "", body = "", mark = ""] = bearer.split(".");
     if (!verify("RSA-SHA256", Buffer.from(`${head}.${body}`), publicKey, Buffer.from(mark, "base64url")))
@@ -112,7 +137,12 @@ export async function standInForGithub() {
     for await (const c of req) parts.push(c as Buffer);
     return Buffer.concat(parts);
   };
-  const shown = ({ dir: _dir, allowed: _allowed, ...r }: FakeRepository) => r;
+  const shown = ({ dir: _dir, allowed: _allowed, admins: _a, readers: _r, ...r }: FakeRepository) => r;
+  const page = <T>(url: URL, all: T[]) => {
+    const per = Number(url.searchParams.get("per_page") ?? 30);
+    const at = (Number(url.searchParams.get("page") ?? 1) - 1) * per;
+    return all.slice(at, at + per);
+  };
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
@@ -160,8 +190,72 @@ export async function standInForGithub() {
       res.writeHead(world.trouble.status, world.trouble.headers);
       return res.end("{}");
     }
-    if (kind !== "Bearer") return json(res, 401, {});
     const allowed = repositories.filter((r) => r.allowed);
+
+    // --- people signing in ---
+    if (url.pathname === "/login/oauth/authorize") {
+      const q = url.searchParams;
+      const back = new URL(world.callback);
+      if (q.get("client_id") !== world.clientId || q.get("redirect_uri") !== world.callback) {
+        return json(res, 404, {});
+      }
+      if (q.get("code_challenge_method") !== "S256") return json(res, 400, {});
+      if (world.person) {
+        const code = randomUUID();
+        world.codes.set(code, { person: world.person.id, challenge: q.get("code_challenge") ?? "" });
+        back.searchParams.set("code", code);
+      } else back.searchParams.set("error", "access_denied");
+      back.searchParams.set("state", q.get("state") ?? "");
+      res.writeHead(302, { location: back.href });
+      return res.end();
+    }
+    if (url.pathname === "/login/oauth/access_token" && req.method === "POST") {
+      const d = JSON.parse((await read(req)).toString());
+      if (req.headers.accept !== "application/json") return res.end("error=ask_for_json");
+      if (d.client_id !== world.clientId || d.client_secret !== world.secret) {
+        return json(res, 200, { error: "incorrect_client_credentials" });
+      }
+      const started = world.codes.get(d.code);
+      world.codes.delete(d.code); // works once
+      const answer = createHash("sha256").update(String(d.code_verifier)).digest("base64url");
+      if (!started || started.challenge !== answer || d.redirect_uri !== world.callback) {
+        return json(res, 200, { error: "bad_verification_code" });
+      }
+      const token = `person-${randomUUID()}`;
+      world.userPasses.set(token, { person: started.person, ended: false });
+      return json(res, 200, { access_token: token, token_type: "bearer" });
+    }
+    if (url.pathname === `/applications/${world.clientId}/token`) {
+      const said = Buffer.from(given, "base64").toString();
+      if (kind !== "Basic" || said !== `${world.clientId}:${world.secret}`) return json(res, 401, {});
+      const theirs = world.userPasses.get(JSON.parse((await read(req)).toString()).access_token);
+      if (!theirs || theirs.ended) return json(res, 404, {});
+      if (req.method !== "DELETE") return json(res, 200, {});
+      theirs.ended = true;
+      res.writeHead(204);
+      return res.end();
+    }
+    if (kind !== "Bearer") return json(res, 401, {});
+    const theirs = world.userPasses.get(given);
+    if (theirs) {
+      const person = world.people.find((p) => p.id === theirs.person);
+      if (theirs.ended || !person) return json(res, 401, {});
+      const sees = allowed.filter((r) => [...r.admins, ...r.readers].includes(person.id));
+      const at = { id: 77, suspended_at: world.suspended ? "2026-01-01T00:00:00Z" : null };
+      if (url.pathname === "/user") return json(res, 200, person);
+      if (url.pathname === "/user/installations") {
+        return json(res, 200, { installations: page(url, sees.length ? [at] : []) });
+      }
+      if (url.pathname === "/user/installations/77/repositories" && sees.length) {
+        return json(res, 200, {
+          repositories: page(url, sees).map((r) => ({
+            ...shown(r),
+            permissions: { admin: r.admins.includes(person.id), pull: true },
+          })),
+        });
+      }
+      return json(res, 404, {});
+    }
     const pass = passes.get(given);
     if (!pass) {
       if (!isApp(given)) return json(res, 401, { message: "A JSON web token could not be decoded" });
@@ -170,6 +264,7 @@ export async function standInForGithub() {
         return json(res, 200, {
           name: "Fake Gatehouse",
           html_url: "https://github.com/apps/fake-gatehouse",
+          client_id: world.clientId,
           permissions: world.permissions,
         });
       if (url.pathname === "/app/installations") return json(res, 200, [installation]);
@@ -206,9 +301,24 @@ export async function standInForGithub() {
       return res.end();
     }
     if (url.pathname === "/installation/repositories") {
-      const per = Number(url.searchParams.get("per_page") ?? 30);
-      const at = (Number(url.searchParams.get("page") ?? 1) - 1) * per;
-      return json(res, 200, { total_count: mine.length, repositories: mine.slice(at, at + per).map(shown) });
+      return json(res, 200, { total_count: mine.length, repositories: page(url, mine).map(shown) });
+    }
+    const who = /^\/user\/(\d+)$/.exec(url.pathname);
+    if (who) {
+      const person = world.people.find((p) => p.id === Number(who[1]));
+      return json(res, person ? 200 : 404, person ?? {});
+    }
+    const asks = /^\/repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(url.pathname);
+    if (asks) {
+      const at = mine.find((r) => r.full_name === asks[1]);
+      const person = world.people.find((p) => p.login === asks[2]);
+      if (!at || !person) return json(res, 404, {});
+      const permission = at.admins.includes(person.id)
+        ? "admin"
+        : at.readers.includes(person.id) || !at.private
+          ? "read"
+          : "none";
+      return json(res, 200, { permission, user: { ...person, id: world.nameTakenBy ?? person.id } });
     }
     const about = /^\/repos\/([^/]+\/[^/]+)\/(commits|contents)\/(.+)$/.exec(url.pathname);
     const repo = mine.find((r) => r.full_name === about?.[1]);

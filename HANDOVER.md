@@ -4,7 +4,7 @@
 A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27).
 Alice and Bob use the published tools on a demo page (§28). The work now follows the 17-slice plan in §29. No budget for paid services until funding: do not plan or run anything paid.**
 
-**The newest state is always in the last section. That is §46 now: slice 18, developer sign-in, 1 Jan 2027.**
+**The newest state is always in the last section. That is §47 now: slice 19, the "Connect GitHub" button, 1 Jan 2027.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -2510,3 +2510,49 @@ anything over `https://`.
 computer: `docker start gatehouse-postgres-1 gatehouse-keycloak-1`.
 
 **Next, when the owner says so:** slice 19.
+
+---
+
+## 47. Slice 19: the "Connect GitHub" button, 1 Jan 2027
+
+**What works now:**
+- **A button.** Project settings → Your code → **Connect GitHub**. The developer clicks Authorize at GitHub and is back in the
+  same project. If the app has no repository of theirs yet, a link leads to GitHub to choose some, and GitHub leads back.
+- **GitHub says who somebody is.** Gatehouse asks with a sign-in that is used once (with `state` and PKCE) and then ended,
+  also when something goes wrong. The number of an installation in the address is never read: anybody can write one there.
+- **Only repositories where they are an admin** are offered.
+- **Admin is asked again** when a repository is connected and before each analysis, before any code is read. This needs no
+  stored pass: the GitHub App's own pass may ask it. It is asked by the number of the account, because a name can go to
+  somebody else.
+- **Each developer has their own connection.** Table `github_connection`: the number and name of the GitHub account, and the list
+  of repositories. No pass is in it. Nobody sees or uses another's. It can be refreshed, changed to another account, or forgotten.
+- **One new secret,** `GITHUB_APP_CLIENT_SECRET`, only in `.env`. `pnpm github:secret` asks for it without showing it, checks it
+  with GitHub, and only then saves it. It is not written behind the command, where the terminal would remember it.
+- `GITHUB_APP_DEVELOPER` (§46) is gone. A line with it in an old `.env` does nothing and can be deleted.
+
+**An existing GitHub App needs two addresses and the secret, once** (README, "Connecting GitHub"). Until then, and until the
+developer has clicked the button, projects that read from GitHub cannot be analyzed. Their published tools keep working.
+
+Unchanged: the agreement before code is sent, the secret scan, reading only, one pass for one repository, the five checks.
+
+**Why the Setup URL leads to our own start page,** and GitHub's "Request user authorization during installation" stays off:
+that option starts the sign-in by itself, without our `state` and PKCE.
+
+**Verified:** 2857 tests pass (606 runtime, 2135 worker, 116 dashboard), typecheck clean. 44 rules were broken on purpose, one at a time. Six of them no
+test noticed at first: four have a test now, and two checks that did nothing extra were taken out.
+With the real GitHub and the owner's app, reading only: the app's pass can tell who is an admin, and GitHub refuses a wrong
+client secret the way the code expects.
+In a real browser with the real Keycloak and a stand-in for GitHub, on a computer and on a phone: the steps for the secret, the
+button, refusing at GitHub, no repository yet, coming back after an installation, picking, changing and forgetting. Omar got
+"Project not found" for Sara's project. No errors.
+**Not tried for real:** the whole way through the real github.com with a right client secret. That needs the owner's account.
+
+**Known limits:**
+- The app stays on "Only on this account", so only its owner can install it, until Gatehouse is online.
+- One GitHub account for each developer.
+- The list is from the last time they connected or refreshed. Whether they are an admin is always asked fresh.
+- A developer who is no longer an admin is noticed at the next analysis, not before. No webhooks.
+- The sign-in at GitHub goes through the browser on `http://127.0.0.1:5173`. Online, the two addresses must be changed on GitHub.
+
+**Next, when the owner says so:** slice 20. First test whether Claude Code signs in over `http://localhost`, and tell the owner
+before building the rest if it does not.

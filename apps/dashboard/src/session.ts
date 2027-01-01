@@ -25,6 +25,16 @@ export async function signOut() {
   window.location.assign((await r.json()).next);
 }
 
+/** Takes away what Gatehouse knows about the developer's GitHub account. */
+export async function forgetGithub() {
+  const r = await fetch("/auth/github/forget", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  if (!r.ok) throw Error(NO_ANSWER);
+}
+
 /** Why the person is back on the sign-in page without being signed in. */
 export const problemText = (search: string) => {
   const problem = new URLSearchParams(search).get("problem");

@@ -27,6 +27,7 @@ import { withValues } from "../../../packages/github/src/env-file.js";
 import {
   type FakeGithub,
   type FakeRepository,
+  SARA,
   standInForGithub,
 } from "../../../packages/github/tests/stand-in.js";
 import type { Analysis } from "../../request-handler/src/analyses.js";
@@ -90,7 +91,7 @@ beforeAll(async () => {
   temp = await mkdtemp(join(tmpdir(), "gatehouse-github-test-"));
   Object.assign(process.env, { TEMP: temp, TMP: temp, TMPDIR: temp });
   github = await standInForGithub();
-  Object.assign(process.env, github.env, { GITHUB_APP_DEVELOPER: "sara" });
+  Object.assign(process.env, github.env);
   api = createAccessApi(apiSql, noSignIn, () => {
     const app = appFromEnv();
     return app && connectGithub(app, github.places);
@@ -111,7 +112,22 @@ beforeEach(async () => {
     { "src/server.js": APP.replaceAll("orders", "posts") },
     { private: false },
   );
+  await connectAccount();
 });
+/** As "Connect GitHub" leaves it. How that is done is tested in github-account.test.ts. */
+async function connectAccount() {
+  await fetch(`${base}/settings`); // the developer signs in, and the project is theirs
+  const mine = github.repositories.map((r) => ({
+    id: String(r.id),
+    fullName: r.full_name,
+    defaultBranch: r.default_branch,
+    private: r.private,
+  }));
+  await sql`
+    insert into github_connection (developer_id, github_user_id, login, repositories)
+    select owner_id, ${String(SARA.id)}, ${SARA.login}, ${sql.json(mine)} from project where slug = 'gh-shop'
+    on conflict (developer_id) do update set repositories = excluded.repositories`;
+}
 afterEach(() => {
   // Every pass was handed back, whatever happened.
   expect([...github.passes.values()].filter((p) => !p.ended)).toEqual([]);
@@ -126,7 +142,7 @@ afterEach(() => {
 afterAll(async () => {
   await clear();
   await sql`delete from worker`;
-  for (const k of [...Object.keys(github.env), "GITHUB_APP_DEVELOPER", "TEMP", "TMP", "TMPDIR"]) {
+  for (const k of [...Object.keys(github.env), "TEMP", "TMP", "TMPDIR"]) {
     if (oldEnv[k] === undefined) delete process.env[k];
     else process.env[k] = oldEnv[k];
   }
@@ -165,7 +181,14 @@ async function work() {
 }
 const fetchFrom = (r: FakeRepository, over: { ref?: string; subpath?: string; repository?: string } = {}) =>
   fetchCode(
-    { kind: "github", repository: r.full_name, repositoryId: String(r.id), ref: "main", ...over },
+    {
+      kind: "github",
+      repository: r.full_name,
+      repositoryId: String(r.id),
+      githubUserId: String(SARA.id),
+      ref: "main",
+      ...over,
+    },
     github.places,
   );
 const copies = async () => (await readdir(tmpdir())).filter((n) => n.startsWith("gatehouse-code-")).sort();
@@ -197,35 +220,23 @@ describe("the GitHub App", () => {
     expect(said).not.toContain("my-broken-secret");
   });
 
-  it("lists what the owner chose, with a pass that cannot read code", async () => {
-    blog.allowed = false;
-    await github.add("sara/api", {});
-    const passes: object[] = [];
-    const set = github.passes.set.bind(github.passes);
-    github.passes.set = (k, v) => {
-      passes.push({ ...v });
-      return set(k, v);
-    };
-    const state = await get<GithubState>("github");
-    github.passes.set = set;
-    expect(state).toEqual({
+  it("lists what the developer may connect, and says which account that is", async () => {
+    expect(await get<GithubState>("github")).toEqual({
       state: "ready",
+      login: "sara-gh",
       name: "Fake Gatehouse",
       accessUrl: "https://github.com/apps/fake-gatehouse/installations/new",
       repositories: [
-        { id: "1002", fullName: "sara/api", defaultBranch: "main", private: true },
         { id: "1000", fullName: "sara/shop", defaultBranch: "main", private: true },
+        { id: "1001", fullName: "sara/blog", defaultBranch: "main", private: false },
       ],
     });
-    expect(passes).toEqual([{ repositories: null, permissions: { metadata: "read" }, ended: false }]);
+    expect(github.passes.size).toBe(0);
   });
 
-  it("lists more than one page", async () => {
-    const { dir } = shop;
-    for (let i = 0; i < 120; i++)
-      github.repositories.push({ ...shop, id: 5000 + i, full_name: `sara/r${i}`, dir });
-    const state = await get<{ repositories: unknown[] }>("github");
-    expect(state.repositories).toHaveLength(122);
+  it("without its client secret, says so", async () => {
+    process.env.GITHUB_APP_CLIENT_SECRET = "";
+    expect(await get("github")).toEqual({ state: "no-secret" });
   });
 
   it.each([
@@ -285,8 +296,14 @@ describe("connecting", () => {
 
   it("refuses one the app has no access to, or that does not exist", async () => {
     blog.allowed = false;
-    expect(await pick(blog)).toMatchObject({ status: 409, error: expect.stringContaining("no access") });
-    expect((await pick({ ...shop, id: 999 })).status).toBe(409);
+    expect(await pick(blog)).toMatchObject({
+      status: 409,
+      error: expect.stringContaining("does not let Gatehouse read sara/blog"),
+    });
+    expect(await pick({ ...shop, id: 999 })).toMatchObject({
+      status: 409,
+      error: expect.stringContaining("not one of the repositories you can connect"),
+    });
     expect(await source()).toBeNull();
   });
 

@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { Analyze } from "./Analyze";
 import type { Analysis, Setup } from "./analyses";
 import { AnalysisView } from "./Proposals";
-import { type CodeSource, GithubForm, type GithubState, Repository } from "./Repository";
+import { type CodeSource, connectProblem, GithubForm, type GithubState, Repository } from "./Repository";
 import savedRun from "./saved-run.json";
 
 const nothing = async () => {};
@@ -16,6 +16,7 @@ const page = (node: React.ReactNode, github?: GithubState) => {
 const REPO = { id: "7", fullName: "sara/shop", defaultBranch: "main", private: true };
 const ready = (repositories = [REPO]): GithubState => ({
   state: "ready",
+  login: "sara-gh",
   name: "My Gatehouse",
   accessUrl: "https://github.com/apps/mine/installations/new",
   repositories,
@@ -27,14 +28,80 @@ const connected: CodeSource = {
   repositoryId: "7",
 };
 const form = (github: GithubState, source: CodeSource | null = null) =>
-  page(<GithubForm github={github} source={source} again={nothing} connect={nothing} disconnect={nothing} />);
+  page(
+    <GithubForm
+      slug="shop"
+      github={github}
+      source={source}
+      again={nothing}
+      connect={nothing}
+      disconnect={nothing}
+      forget={nothing}
+    />,
+  );
 
 it("without a GitHub App, says how to make one that can only read", () => {
   const html = page(<Repository slug="shop" source={null} />, { state: "none" });
-  for (const text of ["https://github.com/settings/apps/new", "Read-only", "pnpm github:key"]) {
+  for (const text of [
+    "https://github.com/settings/apps/new",
+    "Read-only",
+    "pnpm github:key",
+    "pnpm github:secret",
+    "/auth/github/callback",
+  ]) {
     expect(html).toContain(text);
   }
   expect(html).not.toContain("<form");
+});
+
+it("without the client secret, says what to add to the GitHub App", () => {
+  const html = form({ state: "no-secret" });
+  for (const text of [
+    "/auth/github/callback",
+    "/auth/github/connect",
+    "Redirect on update",
+    "github:secret",
+  ]) {
+    expect(html).toContain(text);
+  }
+  expect(html).not.toContain("<form");
+});
+
+it("has a button to connect an account, for this project", () => {
+  const html = form({ state: "not-connected" });
+  expect(html).toContain('href="/auth/github/connect?project=shop"');
+  expect(html).toContain("Connect GitHub");
+  expect(html).not.toContain("Disconnect");
+  expect(html).not.toContain("<form");
+  const before = form({ state: "not-connected" }, connected);
+  expect(before).toContain("cannot read this repository now");
+  expect(before).toContain("Disconnect");
+});
+
+it("shows whose account it is, and how to refresh, change or forget it", () => {
+  for (const html of [form(ready()), form(ready([]))]) {
+    expect(html).toContain("<b>sara-gh</b>");
+    expect(html).toContain('href="/auth/github/connect?project=shop"');
+    expect(html).toContain('href="/auth/github/connect?project=shop&amp;switch=1"');
+    expect(html).toContain("Forget it");
+  }
+});
+
+it("says at once when the code of a connected project cannot be read, and not otherwise", () => {
+  const html = page(<Repository slug="shop" source={connected} />, { state: "not-connected" });
+  expect(html).toContain("Connect GitHub");
+  expect(html).not.toContain("Change or disconnect");
+  const unfinished = page(<Repository slug="shop" source={connected} />, { state: "no-secret" });
+  expect(unfinished).toContain("pnpm github:secret");
+  const fine = page(<Repository slug="shop" source={connected} />, ready());
+  expect(fine).toContain("Change or disconnect");
+  expect(fine).not.toContain("<form");
+});
+
+it("says why somebody is back from GitHub without a connection", () => {
+  expect(connectProblem("?project=shop")).toBe("");
+  expect(connectProblem("?github=refused")).toContain("did not authorize");
+  expect(connectProblem("?github=failed")).toContain("did not work");
 });
 
 it("with a problem, says what it is and offers to try again", () => {
@@ -46,7 +113,7 @@ it("with a problem, says what it is and offers to try again", () => {
 
 it("with no repository allowed yet, leads to GitHub to choose one", () => {
   const html = form(ready([]));
-  expect(html).toContain("no access to a repository yet");
+  expect(html).toContain("no access yet to a repository where you are an admin");
   expect(html).toContain("https://github.com/apps/mine/installations/new");
   expect(html).not.toContain("<form");
 });

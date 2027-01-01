@@ -20,7 +20,7 @@ async function main() {
   const pem = await readFile(file, "utf8").catch(() => {
     throw new Error(`There is no file at ${file}`);
   });
-  const { name, accessUrl } = await connectGithub(makeApp(id, pem)).about();
+  const { name } = await connectGithub(makeApp(id, pem)).about();
   const before = await readFile(ENV, "utf8").catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return "";
     throw err;
@@ -30,7 +30,7 @@ async function main() {
   console.log(`GitHub knows this app as "${name}". Its number and key are now in .env.
 
 Next:
-  1. Choose the repository it may read: ${accessUrl}
+  1. Save the client secret too, for the button "Connect GitHub": pnpm github:secret
   2. Stop and start Gatehouse and the worker again.
   3. Delete the key file. It is not needed any more: ${file}`);
 }

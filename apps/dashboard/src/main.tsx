@@ -46,6 +46,7 @@ import { Overview, Calls } from "./Overview";
 import { Customers } from "./Customers";
 import { Projects, Settings } from "./Projects";
 import { Proposals } from "./Proposals";
+import { connectProblem } from "./Repository";
 import { FoundInCode } from "./FoundInCode";
 import { CheckThePass } from "./Identity";
 import { LiveTools, McpLink } from "./LiveTools";
@@ -84,6 +85,8 @@ const intros: Partial<Record<Page, string>> = {
   access: "You decide who may use each live tool. Gatehouse looks this up again on every call.",
 };
 const client = new QueryClient();
+/** Somebody who comes back from GitHub lands in the project they left. Read before the router starts. */
+const arrivedIn = new URLSearchParams(window.location.search).get("project") ?? "";
 const root = createRootRoute();
 const route = createRoute({ getParentRoute: () => root, path: "/$page", component: SignedIn });
 const index = createRoute({ getParentRoute: () => root, path: "/", component: Home });
@@ -105,7 +108,7 @@ function App({ me }: { me: Me }) {
   const entering = params.page === "login";
   const page: Page = Object.hasOwn(pages, params.page || "") ? (params.page as Page) : "overview";
   const navigate = useNavigate();
-  const [slug, setSlug] = useState(""),
+  const [slug, setSlug] = useState(arrivedIn),
     [demo] = useState(preview),
     [menu, setMenu] = useState(false),
     [search, setSearch] = useState(""),
@@ -393,6 +396,9 @@ function App({ me }: { me: Me }) {
                   ))}
                   {!data.versions.length && <p>No versions for this project.</p>}
                 </section>
+              )}
+              {page === "settings" && connectProblem(window.location.search) && (
+                <p role="alert">{connectProblem(window.location.search)}</p>
               )}
               {page === "settings" && (
                 <Settings

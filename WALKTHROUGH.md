@@ -222,7 +222,8 @@ customers may do. The project belongs to whoever is signed in. The address must 
 in `.env` where the app's key goes. The key is never typed on the website. A new project has no code connected, so
 there is nothing to analyze yet.
 
-**Your code**, on the same page, connects one repository on GitHub: the developer picks it from a list, with a branch and,
+**Your code**, on the same page, connects one repository on GitHub. The developer clicks **Connect GitHub**, and GitHub
+tells Gatehouse which account is theirs. They then pick a repository where they are an admin, with a branch and,
 if needed, a folder. Gatehouse can only read it, and the list has only what the developer allowed on GitHub. Setting that
 up once is described in the README. **Change or disconnect** is there too. When another repository is connected, the
 developer has to agree again before its code is sent to an AI service. Customers never see any of this.
