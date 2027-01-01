@@ -18,7 +18,7 @@ import { makeDb } from "../src/db/client.js";
 import { push } from "../src/db/push.js";
 import { seed } from "../src/db/seed-helpdesk.js";
 import { recordAbandoned } from "../src/repeat-guard.js";
-import { callTool, HELPDESK_PORT, hd, runtime, startHelpDesk } from "./helpers.js";
+import { aliceSignedIn, callTool, HELPDESK_PORT, hd, runtime, startHelpDesk } from "./helpers.js";
 
 const PORT = 4103;
 const HELPDESK_URL = `http://localhost:${HELPDESK_PORT}`;
@@ -28,6 +28,7 @@ let slowSent = 0;
 let child: ChildProcess | undefined;
 let rt: ReturnType<typeof runtime>;
 let alice: string;
+let signedIn: Awaited<ReturnType<typeof aliceSignedIn>>;
 const before = { url: process.env.HELPDESK_BASE_URL, timeout: process.env.APP_CALL_TIMEOUT_MS };
 const never = (id: string, err: unknown) => {
   throw new Error(`claim ${id} failed: ${err}`);
@@ -43,6 +44,7 @@ async function startRuntime(env: Record<string, string> = {}) {
       PORT: undefined,
       TOOL_RUNTIME_PORT: String(PORT),
       ABANDONED_CHECK_MS: "200",
+      ...signedIn.env,
       ...env,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -76,12 +78,7 @@ const kill = async (p: ChildProcess) => {
   p.kill("SIGKILL");
   await died;
 };
-const overHttp = async (r: Request) =>
-  fetch(`http://localhost:${PORT}${new URL(r.url).pathname}`, {
-    method: "POST",
-    headers: r.headers,
-    body: await r.text(),
-  });
+const overHttp = (r: Request) => signedIn.send(r);
 const create = (
   title: string,
   requestId: string,
@@ -115,6 +112,7 @@ beforeAll(async () => {
   helpdesk = await startHelpDesk();
   rt = runtime();
   alice = await mintPass("alice", "helpdesk");
+  signedIn = await aliceSignedIn(rt.sql, PORT);
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -123,6 +121,7 @@ afterEach(async () => {
   child = undefined;
 });
 afterAll(async () => {
+  await signedIn.close();
   await rt.close();
   await rt.sql.end();
   slowApp.close();
@@ -140,6 +139,8 @@ beforeEach(async () => {
 it("1. the real runtime is killed after sending: a restart records it, with one ticket and no customer", async () => {
   const tickets = async () => ((await hd.tickets()) as unknown[]).length;
   const first = await startRuntime();
+  // The product itself takes no test pass.
+  expect(await create("x", "R-0", (r) => signedIn.send(r, alice))).toMatchObject({ status: 401 });
   await hd.hang(true); // HelpDesk makes the ticket and never answers
   const lost = create("Printer broken", "R-1", overHttp).catch(() => "connection lost");
   await until(async () => (await tickets()) === 1, "the ticket");

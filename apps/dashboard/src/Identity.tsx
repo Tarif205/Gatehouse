@@ -81,8 +81,7 @@ export function IdentityChoice({
         <label className="tick">
           <input type="radio" name="type" value="forwarded_token" disabled />
           <span>
-            <b>The customer’s own token, passed on.</b> Not possible yet: it needs your customers’ real
-            sign-in.
+            <b>The customer’s own token, passed on.</b> Not possible yet.
           </span>
         </label>
         <button type="button" className="text" onClick={learn}>

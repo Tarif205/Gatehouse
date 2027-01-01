@@ -6,6 +6,7 @@
     "dev:dashboard": "pnpm --filter @apps/dashboard dev",
     "dev:helpdesk": "pnpm --filter @fixtures/helpdesk dev",
     "dev:runtime": "pnpm --filter @apps/tool-runtime dev",
+    "dev:sign-in": "pnpm --filter @apps/customer-sign-in dev",
     "db:push": "pnpm --filter @apps/tool-runtime db:push",
     "seed": "pnpm --filter @apps/tool-runtime seed",
     "test": "pnpm --filter @apps/tool-runtime test && pnpm --filter @apps/analysis-worker test && pnpm --filter @apps/dashboard test",

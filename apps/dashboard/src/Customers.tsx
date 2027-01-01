@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, MessageCircle, Send, Sparkles, Wrench } from "lucide-react";
+import { Lock, LogIn, MessageCircle, Send, Sparkles, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { DEMO_LABEL, inputs } from "./analyses";
 import {
   type AssistantTool,
   assistant,
+  type DemoCustomer,
   type DemoState,
   isBuiltIn,
   type Question,
@@ -16,6 +17,15 @@ import {
 
 const NAMES: Record<string, string> = { alice: "Alice", bob: "Bob" };
 const nameOf = (id: string) => NAMES[id] ?? id;
+
+/** Why the person is back from signing in and nobody is signed in. */
+export const signInProblem = (search: string) => {
+  const problem = new URLSearchParams(search).get("problem");
+  if (problem === "unavailable") {
+    return "The customers’ sign-in does not answer. Start everything with: pnpm start:demo";
+  }
+  return problem ? "Nobody was signed in. Please try again." : "";
+};
 
 /** Two customers side by side, using the tools that are live right now. */
 export function Customers({ slug }: { slug: string }) {
@@ -32,9 +42,9 @@ export function Customers({ slug }: { slug: string }) {
       <section className="card">
         <h3>This page needs the local demo</h3>
         <p>
-          Here two made-up customers, Alice and Bob, use the published tools side by side. Every call is real,
-          so it works only where the tool runtime runs. Start it with <code>pnpm start:demo</code>, then click
-          “Example data” at the top and choose HelpDesk.
+          Here two customers sign in and use the published tools side by side. Every call is real, so it works
+          only where the tool runtime runs. Start it with <code>pnpm start:demo</code>, then click “Example
+          data” at the top and choose HelpDesk.
         </p>
       </section>
     );
@@ -72,7 +82,7 @@ export function CustomersView({
   slug: string;
   changed: () => void;
 }) {
-  // One list for both, so that a tool only Alice may use can still be tried as Bob.
+  // One list for both, so that a tool only one may use can still be tried as the other.
   const real = state.customers.flatMap((c) => c.tools.filter((t) => !isBuiltIn(t)));
   const all = [...new Map(real.map((t) => [t.name, t])).values()].sort((a, b) =>
     a.name.localeCompare(b.name),
@@ -85,24 +95,24 @@ export function CustomersView({
           {state.model
             ? `The assistants are simulated: ${state.model}, a free AI model, or no AI at all when you pick a tool. `
             : "The assistants are simulated and no AI is involved: you pick the tool. "}
-          Alice and Bob are made up and nobody signed in. The tools, the permission checks, the confirmation
-          and the records are the real ones.
+          The sign-in, the tools, the permission checks, the confirmation and the records are the real ones.
         </small>
       </div>
-      {all.length === 0 && (
+      {all.length === 0 && state.customers.some((c) => c.id) && (
         <section className="card">
           <h3>No tool to use yet</h3>
           <p>
-            Neither Alice nor Bob may use a live tool. Publish a version, then give them access on Access
-            control.
+            Nobody who is signed in here may use a live tool. Publish a version, then give them access on
+            Access control.
           </p>
         </section>
       )}
-      {(all.length > 0 || state.customers.some((c) => c.tools.length > 0)) && (
-        <div className="customers">
-          {state.customers.map((c) => (
+      <div className="customers">
+        {state.customers.map((c, i) =>
+          c.id ? (
             <Customer
-              key={c.id}
+              key={c.slot + c.id}
+              slot={c.slot}
               id={c.id}
               all={all}
               builtIn={c.tools.find(isBuiltIn)}
@@ -111,14 +121,32 @@ export function CustomersView({
               slug={slug}
               changed={changed}
             />
-          ))}
-        </div>
-      )}
+          ) : (
+            <NotSignedIn key={c.slot} slot={c.slot} number={i + 1} slug={slug} />
+          ),
+        )}
+      </div>
       <small>
         Give or take away access on the Access control page: it counts from the next call. Every call is
         listed on the Activity page.
       </small>
     </>
+  );
+}
+
+function NotSignedIn({ slot, number, slug }: { slot: DemoCustomer["slot"]; number: number; slug: string }) {
+  return (
+    <section className="card customer" aria-label={`Customer ${number}`}>
+      <h3>Customer {number}</h3>
+      <p>
+        Nobody is signed in here. A customer signs in on the app’s own login page, as with any AI assistant.
+        {slug === "helpdesk" &&
+          ` For HelpDesk use ${number === 1 ? "alice" : "bob"}. The password is ${number === 1 ? "ALICE" : "BOB"}_PASSWORD in .env. If the other name is filled in already, click the round arrow next to it first.`}
+      </p>
+      <a className="button primary" href={`/demo/sign-in?${new URLSearchParams({ app: slug, slot })}`}>
+        <LogIn size={16} /> Sign in as customer {number}
+      </a>
+    </section>
   );
 }
 
@@ -128,6 +156,7 @@ type Line =
   | { kind: "problem"; text: string };
 
 function Customer({
+  slot,
   id,
   all,
   builtIn,
@@ -136,6 +165,7 @@ function Customer({
   slug,
   changed,
 }: {
+  slot: string;
   id: string;
   all: AssistantTool[];
   /** Listed for a customer who may use nothing. */
@@ -173,7 +203,7 @@ function Customer({
     attempt(async () => {
       add({
         kind: "step",
-        step: await assistant<Step>("call", { app: slug, customer: id, tool, args }),
+        step: await assistant<Step>("call", { app: slug, slot, tool, args }),
       });
     });
   const ask = (message: string) => {
@@ -181,7 +211,7 @@ function Customer({
     return attempt(async () => {
       const { steps, text } = await assistant<{ steps: Step[]; text: string | null }>("ask", {
         app: slug,
-        customer: id,
+        slot,
         message,
       });
       add(...steps.map((step): Line => ({ kind: "step", step })));
@@ -199,7 +229,7 @@ function Customer({
         kind: "step",
         step: await assistant<Step>("call", {
           app: slug,
-          customer: id,
+          slot,
           tool: step.tool,
           args: step.args,
           chosenBy: step.chosenBy,
@@ -217,7 +247,20 @@ function Customer({
         </h3>
         <small>
           may use {all.filter((t) => allowed.has(t.name)).length} of {all.length}{" "}
-          {all.length === 1 ? "tool" : "tools"}
+          {all.length === 1 ? "tool" : "tools"}{" "}
+          <button
+            type="button"
+            className="text"
+            disabled={busy}
+            aria-label={`Sign ${who} out`}
+            onClick={() =>
+              void attempt(async () => {
+                await assistant("sign-out", { app: slug, slot });
+              })
+            }
+          >
+            Sign out
+          </button>
         </small>
       </div>
       <div className="log" ref={log} role="log" aria-label={`What happened for ${who}`}>

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { DEMO_LABEL } from "./analyses";
 import { type DemoState, rows, type Step, toArgs, verdict } from "./assistants";
-import { Customers, CustomersView, LineView, ToolForm } from "./Customers";
+import { Customers, CustomersView, LineView, signInProblem, ToolForm } from "./Customers";
 
 const tool = (name: string) => ({
   name,
@@ -16,8 +16,8 @@ const tool = (name: string) => ({
 const state = (over: Partial<DemoState> = {}): DemoState => ({
   model: null,
   customers: [
-    { id: "alice", tools: [tool("look"), tool("change")] },
-    { id: "bob", tools: [tool("look")] },
+    { slot: "first", id: "alice", tools: [tool("look"), tool("change")] },
+    { slot: "second", id: "bob", tools: [tool("look")] },
   ],
   ...over,
 });
@@ -41,7 +41,7 @@ it("says what is simulated, with or without an AI model", () => {
   expect(page(state({ model: "free-model" }))).toContain("simulated: free-model");
   for (const s of [state(), state({ model: "free-model" })]) {
     expect(page(s)).toContain(DEMO_LABEL);
-    expect(page(s)).toContain("nobody signed in");
+    expect(page(s)).toContain("The sign-in, the tools, the permission checks");
   }
 });
 
@@ -54,6 +54,25 @@ it("offers both the same tools, and marks the one Bob has no access to", () => {
   expect(bob).toContain("change");
 });
 
+it("a place where nobody signed in offers the sign-in, and no tool", () => {
+  const nobody = { slot: "second", id: null, tools: [] };
+  const [, alice, second] = page(state({ customers: [state().customers[0]!, nobody] })).split("<section");
+  expect(alice).toContain("may use 2 of 2 tools");
+  expect(alice).toContain("Sign Alice out");
+  expect(second).toContain("Nobody is signed in here");
+  expect(second).toContain('href="/demo/sign-in?app=shop&amp;slot=second"');
+  expect(second).not.toContain("change");
+  expect(second).not.toContain("_PASSWORD"); // those people exist only at HelpDesk
+  // With nobody there, a missing tool says nothing.
+  expect(page(state({ customers: [nobody] }))).not.toContain("No tool to use yet");
+});
+
+it("says why somebody is back without being signed in", () => {
+  expect(signInProblem("?project=shop")).toBe("");
+  expect(signInProblem("?problem=sign-in")).toContain("Nobody was signed in");
+  expect(signInProblem("?problem=unavailable")).toContain("does not answer");
+});
+
 it("lets you write only when there is a model to read it", () => {
   expect(page(state())).not.toContain("in your own words");
   expect(page(state({ model: "m" }))).toContain("Write as Bob");
@@ -64,27 +83,29 @@ it("a customer who may use nothing has only Gatehouse's own tool, and it is no t
   const [, alice, bob] = page(
     state({
       customers: [
-        { id: "alice", tools: [tool("look")] },
-        { id: "bob", tools: [own] },
+        { slot: "first", id: "alice", tools: [tool("look")] },
+        { slot: "second", id: "bob", tools: [own] },
       ],
     }),
   ).split("<section");
-  expect(alice).toContain("may use 1 of 1 tool<");
+  expect(alice).toContain("may use 1 of 1 tool ");
   expect(alice).not.toContain("check_my_access");
-  expect(bob).toContain("may use 0 of 1 tool<");
+  expect(bob).toContain("may use 0 of 1 tool ");
   expect(bob).toContain("Bob may use nothing yet");
   expect(bob).toMatch(/<button[^>]*>(?:(?!<\/button>).)*check_my_access<\/button>/);
   // With nothing for anybody, what the customers see can still be tried.
-  const none = page(state({ customers: [{ id: "bob", tools: [own] }] }));
+  const none = page(state({ customers: [{ slot: "second", id: "bob", tools: [own] }] }));
   expect(none).toContain("No tool to use yet");
   expect(none).toContain("Bob may use nothing yet");
   // The mark counts, not the name.
-  const theirs = page(state({ customers: [{ id: "bob", tools: [{ ...own, _meta: undefined }] }] }));
-  expect(theirs).toContain("may use 1 of 1 tool<");
+  const theirs = page(
+    state({ customers: [{ slot: "second", id: "bob", tools: [{ ...own, _meta: undefined }] }] }),
+  );
+  expect(theirs).toContain("may use 1 of 1 tool ");
 });
 
 it("says so when there is nothing to use, and in preview, where nothing can run", () => {
-  const none = state({ customers: [{ id: "alice", tools: [] }] });
+  const none = state({ customers: [{ slot: "first", id: "alice", tools: [] }] });
   expect(page(none)).toContain("No tool to use yet");
   const preview = renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>

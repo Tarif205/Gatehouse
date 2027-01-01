@@ -23,7 +23,15 @@ import {
   McpServer,
 } from "@modelcontextprotocol/server";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
-import { type CheckOutcome, REQUEST_ID_META_KEY, resolvePort, startListening } from "@packages/shared";
+import {
+  appOfLink,
+  type CheckOutcome,
+  customerSignInUrl,
+  mcpLink,
+  REQUEST_ID_META_KEY,
+  resolvePort,
+  startListening,
+} from "@packages/shared";
 import { z } from "zod";
 import { startAbandonedCheck } from "./abandoned-check.js";
 import { type AppCallResult, appCallTimeoutMs, callApp, positive } from "./app-caller.js";
@@ -45,7 +53,7 @@ import {
   newConfirmationPayload,
   spendConfirmation,
 } from "./confirmation.js";
-import { makeDb } from "./db/client.js";
+import { type Db, makeDb } from "./db/client.js";
 import { runFiveChecks } from "./five-checks.js";
 import { identityJwks } from "./identity-token.js";
 import { loadRecordProtection } from "./record-protection.js";
@@ -68,7 +76,7 @@ import {
   takeRequestId,
 } from "./request-id.js";
 import { startRetention } from "./retention.js";
-import { checkPass } from "./sign-in-check.js";
+import { type PassCheck, signedInPass } from "./sign-in-check.js";
 import { isAllowedNow, loadLiveTools, loadLiveVersion, loadProject } from "./tool-loader.js";
 import { getAppKey } from "./vault.js";
 
@@ -126,14 +134,13 @@ function readResult(r: AppCallResult): { outcome: ActionOutcome; detail: string;
   }
 }
 
-export function createRuntime(deps = { db: makeDb().db }) {
-  const { db } = deps;
-
+/** `checkPass` is given by whoever starts it. The product gives one thing only: see the end of this file. */
+export function createRuntime({ db, checkPass }: { db: Db; checkPass: PassCheck }) {
   /** Builds a fresh MCP server for one request, holding only what this customer may use. */
   const handler = createMcpHandler(async (ctx) => {
     const appSlug = String(ctx.authInfo?.extra?.appSlug ?? "");
     const customerId = String(ctx.authInfo?.extra?.customerId ?? "");
-    const customerToken = ctx.authInfo?.token; // only used by identity mode B
+    const customerToken = ctx.authInfo?.extra?.appToken as string | undefined; // only used by identity mode B
 
     // Sealed state for confirmations (slice 6). Verification runs BEFORE our handler, so
     // a tampered, expired, or someone-else's confirmation never reaches it.
@@ -724,10 +731,15 @@ export function createRuntime(deps = { db: makeDb().db }) {
     if (url.pathname === "/health") return new Response("ok", { status: 200 });
 
     // Tells assistants where to sign in, before they have a pass (MCP authorization rules).
-    if (url.pathname === "/.well-known/oauth-protected-resource") {
+    const about = url.pathname.slice(1).split("/");
+    if (about[0] === ".well-known" && about[1] === "oauth-protected-resource" && about.length === 3) {
+      const resource = mcpLink(about[2] ?? "");
+      if (!appOfLink(resource)) return new Response("not found", { status: 404 });
       return Response.json({
-        resource: `${url.origin}`,
-        authorization_servers: [process.env.SIGN_IN_ISSUER ?? "http://localhost:4002"],
+        resource,
+        authorization_servers: [customerSignInUrl()],
+        scopes_supported: ["tools"],
+        bearer_methods_supported: ["header"],
       });
     }
 
@@ -750,12 +762,13 @@ export function createRuntime(deps = { db: makeDb().db }) {
     const pass = await checkPass(token, appSlug);
     if (!pass.ok) {
       // "These tools are private, sign in first" (C2).
+      const where = new URL(`/.well-known/oauth-protected-resource/${appSlug}`, mcpLink(""));
       return Response.json(
         { error: "unauthorized", reason: pass.reason },
         {
           status: 401,
           headers: {
-            "www-authenticate": `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource"`,
+            "www-authenticate": `Bearer ${token ? 'error="invalid_token", ' : ""}resource_metadata="${where.href}"`,
           },
         },
       );
@@ -766,7 +779,7 @@ export function createRuntime(deps = { db: makeDb().db }) {
         token: token!,
         clientId: "mcp-client",
         scopes: [],
-        extra: { appSlug, customerId: pass.customer.id },
+        extra: { appSlug, customerId: pass.customer.id, appToken: pass.appToken },
       },
     });
   }
@@ -816,7 +829,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { port, from } = resolvePort({ fallbackEnvName: "TOOL_RUNTIME_PORT", default: 8420 });
   console.log(`[tool-runtime] port ${port} (from ${from})`);
   const { db } = makeDb();
-  const { fetchHandler } = createRuntime({ db });
+  const { fetchHandler } = createRuntime({ db, checkPass: signedInPass(db) });
   startAbandonedCheck(db);
   startRetention(db);
   try {

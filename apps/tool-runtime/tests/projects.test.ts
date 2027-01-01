@@ -97,6 +97,9 @@ describe("creating", () => {
       identityChosen: null,
       liveIdentity: null,
       issuer: "https://platform.local",
+      customerLogin: null,
+      loginReturnUrl: "http://localhost:8423/signed-in",
+      loginSecretName: "LOGIN_SECRET_MY_SHOP",
     });
     await settings("helpdesk"); // now theirs as well, and the list is by name
     const { projects } = (await (await fetch(`${base}/`)).json()) as { projects: unknown[] };

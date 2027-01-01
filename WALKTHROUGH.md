@@ -201,6 +201,9 @@ customer's next call. **History** shows who changed what, when and why.
 **Groups, plans and roles** belong to the developer's app and will come from its own sign-in later. Until then the
 developer makes them here with **New** and lists the customer IDs in each one.
 
+**Connected assistants** lists the AI assistants that customers connected by signing in. **End** stops one from its next
+call. Signing in gives no tool: that is decided above.
+
 ### Versions (`/versions`)
 
 Tools are released in versions: draft, live or old. On a connected project, the developer can look at each one and roll
@@ -221,6 +224,10 @@ customers may do. The project belongs to whoever is signed in. The address must 
 **Project settings** shows the same details and saves changes, under the account of the person. It also names the setting
 in `.env` where the app's key goes. The key is never typed on the website. A new project has no code connected, so
 there is nothing to analyze yet.
+
+**Your customers' sign-in** is where the developer enters the app's own login: its address, the client ID, and the field
+with the customer's ID. Customers sign in there when they add the MCP link to their AI assistant. Gatehouse never sees
+their password.
 
 **Your code**, on the same page, connects one repository on GitHub. The developer clicks **Connect GitHub**, and GitHub
 tells Gatehouse which account is theirs. They then pick a repository where they are an admin, with a branch and,
@@ -304,11 +311,12 @@ stopped shows **Stopped: possible secret**.
 
 ### Customer demo (`/customers`)
 
-Alice and Bob side by side, each with their own assistant. Pick a tool, or write a message and let a free AI model pick
+Two customers side by side, each with their own assistant. Each signs in on HelpDesk's own login page first, as `alice` and
+as `bob`. Pick a tool, or write a message and let a free AI model pick
 one. Alice can create a ticket. Bob is refused, and the page shows that the app was not contacted. Closing a ticket asks
 for a yes first, and only the person can give it.
 
-The assistants are simulated, and nobody signed in: Alice and Bob are made up. The tools, the permission checks, the
+The assistants are simulated, and Alice and Bob are made up. The sign-in, the tools, the permission checks, the
 confirmation and the records are the real ones. This page needs the local programs: `pnpm start:demo`.
 
 A customer who may not use any tool gets one built-in tool, `check_my_access`. It says that they have no access yet and
@@ -337,7 +345,8 @@ versions, the five checks and the call records. About 500 automated tests cover 
 
 **Not ready yet:**
 
-- **Real sign-in for customers.** Developers have one since slice 18. It must exist before any real data goes online.
+- **Gatehouse online.** Everything runs on this computer. Customers have a real sign-in since slice 20, and developers since
+  slice 18, but the setup is not ready for the internet.
 - **The quality test** with the planned AI model. It costs money and waits for funding.
 
 **Next:** a rehearsal of the full demo.

@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@fixtures/dev-pass": "workspace:*",
+    "@packages/shared": "workspace:*",
     "postgres": "^3.4.5"
   },
   "devDependencies": {

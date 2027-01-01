@@ -1,8 +1,8 @@
 /**
  * DEV-ONLY. Starts everything the demo needs, with one command:   pnpm start:demo
  *
- * Database tables, the HelpDesk app, the tool runtime, the developer API, the analysis worker,
- * the demo assistants and the dashboard. Signing in needs Keycloak as well, which runs in Docker and is
+ * Database tables, the HelpDesk app, the tool runtime, the developer API, the customers' sign-in, the
+ * analysis worker, the demo assistants and the dashboard. Signing in needs Keycloak as well, which runs in Docker and is
  * made once with `pnpm accounts:setup`. It deletes nothing. A program that already runs is left
  * alone, and Ctrl+C stops only what was started here.
  */
@@ -11,7 +11,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import postgres from "postgres";
-import { isUp } from "./setup-accounts.js";
+import { HELPDESK_LOGIN, isUp } from "./setup-accounts.js";
 
 if (process.env.NODE_ENV === "production") {
   throw new Error("The demo must never run in production.");
@@ -88,7 +88,6 @@ async function main() {
   const missing = [
     "DATABASE_URL",
     "APP_KEY_HELPDESK",
-    "DEV_PASS_SIGNING_SECRET",
     "IDENTITY_SIGNING_JWK",
     "CONFIRMATION_SIGNING_KEY",
     "INPUT_FINGERPRINT_KEY",
@@ -96,8 +95,15 @@ async function main() {
   ].filter((name) => !process.env[name]);
   if (missing.length > 0)
     fail(`These are empty in .env: ${missing.join(", ")}. .env.example says how to fill them.`);
-  if (["GATEHOUSE_URL", "DEVELOPER_SIGN_IN_URL", "DEVELOPER_SIGN_IN_SECRET"].some((n) => !process.env[n]))
-    fail("The accounts for signing in are not made yet. Run this once: pnpm accounts:setup");
+  const forSigningIn = [
+    "GATEHOUSE_URL",
+    "DEVELOPER_SIGN_IN_URL",
+    "DEVELOPER_SIGN_IN_SECRET",
+    "CUSTOMER_SIGN_IN_KEY",
+    "LOGIN_SECRET_HELPDESK",
+  ];
+  if (forSigningIn.some((n) => !process.env[n]))
+    fail("The accounts for signing in are not complete yet. Run this once: pnpm accounts:setup");
 
   const step = (file: string) =>
     execFileSync(process.execPath, [TSX, file], {
@@ -122,7 +128,8 @@ async function main() {
   await sql`
     update project set api_base_url = ${HELPDESK}, source_ref = coalesce(source_ref, 'HEAD'),
       source_subpath = coalesce(source_subpath, 'fixtures/helpdesk'),
-      source_policy = coalesce(source_policy, 'Customers may create tickets and see only their own.')
+      source_policy = coalesce(source_policy, 'Customers may create tickets and see only their own.'),
+      customer_login = coalesce(customer_login, ${sql.json(HELPDESK_LOGIN)})
     where slug = 'helpdesk'`;
   const [{ unowned } = { unowned: 0 }] =
     await sql`select count(*)::int as unowned from project where owner_id is null`;
@@ -153,6 +160,13 @@ async function main() {
     ],
     ["runtime", 8420, "apps/tool-runtime", app("src/server.ts"), { TOOL_RUNTIME_PORT: "8420" }],
     ["api", 8421, "apps/request-handler", app("src/server.ts"), { REQUEST_HANDLER_PORT: "8421" }],
+    [
+      "sign-in",
+      8423,
+      "apps/customer-sign-in",
+      app("src/server.ts"),
+      { CUSTOMER_SIGN_IN_PORT: "8423", TOOL_RUNTIME_PORT: "8420" },
+    ],
     [
       "assistant",
       4003,

@@ -5,7 +5,15 @@
  * checked here. The key itself is never asked for: the project keeps the NAME of a setting in
  * `.env`, and that name is made here, so nobody can point a project at another setting.
  */
-import { type IdentityMechanism, identityMechanismSchema, passIssuer } from "@packages/shared";
+import {
+  type CustomerLogin,
+  customerLoginSchema,
+  type IdentityMechanism,
+  identityMechanismSchema,
+  loginReturnUrl,
+  loginSecretName,
+  passIssuer,
+} from "@packages/shared";
 import { z } from "zod";
 import type { Sql } from "./db.js";
 
@@ -93,7 +101,7 @@ export const identitySchema = z.strictObject({
       code: "custom",
       message:
         v === "forwarded_token"
-          ? "Passing on the customer's own token does not work yet: it needs your customers' real sign-in."
+          ? "Passing on the customer's own token does not work yet."
           : "Choose how your app learns who the customer is.",
     });
     return z.NEVER;
@@ -184,6 +192,11 @@ export type ProjectSettings = {
   liveIdentity: IdentityMechanism | null;
   /** Who signs the pass, for the page that explains how to check it. */
   issuer: string;
+  /** Where customers sign in. Null until somebody enters it: then no assistant can be connected. */
+  customerLogin: CustomerLogin | null;
+  /** What the developer enters at that login, and the setting in `.env` for its secret. */
+  loginReturnUrl: string;
+  loginSecretName: string;
 };
 const readIdentity = (raw: unknown): IdentityMechanism | null => {
   const value = typeof raw === "string" ? JSON.parse(raw) : raw; // written by hand, it is a string
@@ -214,6 +227,9 @@ export async function readSettings(sql: Sql, slug: string): Promise<ProjectSetti
     identityChosen: chosen ? { by: chosen.changed_by, at: chosen.created_at.toISOString() } : null,
     liveIdentity: readIdentity(live?.identity_mechanism),
     issuer: passIssuer(),
+    customerLogin: customerLoginSchema.safeParse(p.customer_login).data ?? null,
+    loginReturnUrl: loginReturnUrl(),
+    loginSecretName: loginSecretName(slug),
   };
 }
 

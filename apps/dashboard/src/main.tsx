@@ -43,7 +43,7 @@ import { preview, load, api, liveTools, exampleAccess, type Call, type Tool, typ
 import { Access } from "./Access";
 import { type AccessChoices, inFull } from "./choices";
 import { Overview, Calls } from "./Overview";
-import { Customers } from "./Customers";
+import { Customers, signInProblem } from "./Customers";
 import { Projects, Settings } from "./Projects";
 import { Proposals } from "./Proposals";
 import { connectProblem } from "./Repository";
@@ -421,6 +421,9 @@ function App({ me }: { me: Me }) {
               {page === "found" && (
                 <FoundInCode key={slug} slug={slug} goToProposed={() => go("proposals")} />
               )}
+              {page === "customers" && signInProblem(window.location.search) && (
+                <p role="alert">{signInProblem(window.location.search)}</p>
+              )}
               {page === "customers" && <Customers key={slug} slug={slug} />}
               {page === "pass" && <CheckThePass key={slug} slug={slug} />}
               {page === "guide" && (
@@ -445,7 +448,7 @@ function App({ me }: { me: Me }) {
                     ],
                     [
                       "Connect",
-                      "After publishing, the MCP link is shown with a Copy button, and stays on the Overview page. Your app gets a signed pass with every call: see Check the pass. Customer sign-in still uses development passes.",
+                      "After publishing, the MCP link is shown with a Copy button, and stays on the Overview page. Your app gets a signed pass with every call: see Check the pass. A customer adds the link to their AI assistant, allows it, and signs in on your app’s own login page. Enter that login in Project settings.",
                     ],
                     [
                       "Check each call",

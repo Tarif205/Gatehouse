@@ -2,10 +2,11 @@
  * DEV-ONLY. Makes everything that signing in needs on this computer:   pnpm accounts:setup
  *
  * It writes the missing passwords to `.env`, makes a separate database for Keycloak in the same
- * PostgreSQL, and starts Keycloak. Run again, it changes no password and deletes nothing.
+ * PostgreSQL, starts Keycloak, and lets Gatehouse use HelpDesk's login page for HelpDesk's customers.
+ * Run again, it changes no password and deletes nothing.
  */
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -19,12 +20,26 @@ if (process.env.NODE_ENV === "production") {
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const ENV = join(ROOT, ".env");
-export const ACCOUNT_LISTS = "http://localhost:8422/realms";
+const KEYCLOAK = "http://localhost:8422";
+export const ACCOUNT_LISTS = `${KEYCLOAK}/realms`;
+/** HelpDesk's login, as its developer would enter it in Project settings. */
+export const HELPDESK_LOGIN = {
+  issuer: `${ACCOUNT_LISTS}/helpdesk`,
+  clientId: "gatehouse",
+  idField: "customer_id",
+};
+const RETURN_TO = "http://localhost:8423/signed-in";
 
 /** What is empty or missing in `.env`, with a value for it. Never what is already there. */
 export function missingValues(env: Record<string, string | undefined>): Record<string, string> {
   const secret = () => randomBytes(32).toString("base64url");
   const password = () => randomBytes(9).toString("base64url"); // typed or copied by a person
+  const signingKey = () =>
+    Buffer.from(
+      JSON.stringify(
+        generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "jwk" }),
+      ),
+    ).toString("base64url");
   const wanted = {
     GATEHOUSE_URL: () => "http://127.0.0.1:5173",
     DEVELOPER_SIGN_IN_URL: () => `${ACCOUNT_LISTS}/gatehouse`,
@@ -35,6 +50,8 @@ export function missingValues(env: Record<string, string | undefined>): Record<s
     OMAR_PASSWORD: password,
     ALICE_PASSWORD: password,
     BOB_PASSWORD: password,
+    CUSTOMER_SIGN_IN_KEY: signingKey,
+    LOGIN_SECRET_HELPDESK: secret,
   };
   return Object.fromEntries(
     Object.entries(wanted)
@@ -87,6 +104,7 @@ async function main() {
     if (i > 180) throw new Error("Keycloak did not start. See: docker logs gatehouse-keycloak-1");
     await sleep(1000);
   }
+  await allowGatehouse(env);
   console.log(`
 Ready. Two separate lists of accounts:
   Gatehouse developers   sara, omar    (they sign in on the Gatehouse website)
@@ -95,6 +113,66 @@ The passwords are in .env, as SARA_PASSWORD and so on.
 
 Next: pnpm start:demo
 `);
+}
+
+/**
+ * What a developer does once at their own login service: allow Gatehouse to send people there, and
+ * say which field is the customer's ID. Done here through Keycloak's own administration.
+ */
+export async function allowGatehouse(env: Record<string, string | undefined>, returnTo = [RETURN_TO]) {
+  const signedIn = await fetch(`${ACCOUNT_LISTS}/master/protocol/openid-connect/token`, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "password",
+      client_id: "admin-cli",
+      username: "admin",
+      password: env.KEYCLOAK_ADMIN_PASSWORD ?? "",
+    }),
+  });
+  if (!signedIn.ok) throw new Error("Keycloak did not accept KEYCLOAK_ADMIN_PASSWORD from .env.");
+  const { access_token } = (await signedIn.json()) as { access_token: string };
+  const ask = async (path: string, method = "GET", body?: object) => {
+    const res = await fetch(`${KEYCLOAK}/admin/realms/helpdesk/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${access_token}`, "content-type": "application/json" },
+      body: body && JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`Keycloak could not prepare HelpDesk's login (${res.status}).`);
+    return res;
+  };
+  const client = {
+    clientId: HELPDESK_LOGIN.clientId,
+    name: "HelpDesk",
+    enabled: true,
+    protocol: "openid-connect",
+    publicClient: false,
+    secret: env.LOGIN_SECRET_HELPDESK,
+    standardFlowEnabled: true,
+    implicitFlowEnabled: false,
+    directAccessGrantsEnabled: false,
+    serviceAccountsEnabled: false,
+    redirectUris: returnTo,
+    webOrigins: [],
+    attributes: { "pkce.code.challenge.method": "S256" },
+    protocolMappers: [
+      {
+        name: "customer_id",
+        protocol: "openid-connect",
+        // HelpDesk knows its customers by their user name, which nobody can change here.
+        protocolMapper: "oidc-usermodel-attribute-mapper",
+        config: {
+          "user.attribute": "username",
+          "claim.name": HELPDESK_LOGIN.idField,
+          "jsonType.label": "String",
+          "id.token.claim": "true",
+          "access.token.claim": "false",
+        },
+      },
+    ],
+  };
+  const [there] = (await (await ask(`clients?clientId=${client.clientId}`)).json()) as { id: string }[];
+  if (there) await ask(`clients/${there.id}`, "PUT", { ...client, protocolMappers: undefined });
+  else await ask("clients", "POST", client);
 }
 
 /** Both lists answer. */

@@ -4,7 +4,7 @@
 A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27).
 Alice and Bob use the published tools on a demo page (§28). The work now follows the 17-slice plan in §29. No budget for paid services until funding: do not plan or run anything paid.**
 
-**The newest state is always in the last section. That is §47 now: slice 19, the "Connect GitHub" button, 1 Jan 2027.**
+**The newest state is always in the last section. That is §48 now: slice 20, customers sign in for the MCP link, 1 Jan 2027.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -2556,3 +2556,61 @@ button, refusing at GitHub, no repository yet, coming back after an installation
 
 **Next, when the owner says so:** slice 20. First test whether Claude Code signs in over `http://localhost`, and tell the owner
 before building the rest if it does not.
+
+---
+
+## 48. Slice 20: customers sign in for the MCP link, 1 Jan 2027
+
+**What works now:**
+- **A customer needs only the MCP link.** Their AI assistant learns from the link where to sign in. Gatehouse asks
+  "Claude Code wants to use HelpDesk for you", the customer clicks Allow, and **HelpDesk's own login page** opens. Gatehouse never
+  sees the password. The assistant gets its pass and renews it by itself.
+- **A new program, `apps/customer-sign-in` (port 8423),** on the maintained library `oidc-provider`. Our own part is the Allow
+  page, the app's login (`openid-client`), and the list of connections.
+- **The pass** works for 10 minutes and for one link. It says who the customer is and nothing about tools. It is check 1 of the
+  five: the signature, who made it, the link, the time, and that the connection is still open. That is looked up on every call.
+  The five checks and their order did not change.
+- **A connection** ends after 30 days, however often it was renewed. The developer ends one on Access control ("Connected
+  assistants"), and it counts from the next call. The assistant can end it too. A used renewal that comes back later than
+  10 seconds ends the connection, because somebody may have copied it.
+- **Project settings → Your customers' sign-in:** the login's address, the client ID, and the field with the customer's ID. The
+  login is asked when it is saved. Fields that can change, such as an email address, are refused. A change ends every connection,
+  because the same ID can be another person at another login. Who changed it is recorded.
+- **Nobody stays signed in at Gatehouse,** and the app's login is told to ask again each time. So the next person at the same
+  computer is not taken for the last one.
+- **Test passes are refused by the product.** They are in `fixtures/dev-pass`, for automated tests only. `DEV_PASS_SIGNING_SECRET`
+  is not needed any more; a line with it in an old `.env` does nothing.
+- **The Customer demo page uses the real sign-in.** It is an assistant like any other. It no longer knows Alice or Bob.
+
+**Run `pnpm accounts:setup` once more.** It adds `CUSTOMER_SIGN_IN_KEY` and `LOGIN_SECRET_HELPDESK` to `.env`, and adds Gatehouse as an
+application at HelpDesk's login in Keycloak. `pnpm start:demo` says so if it is missing, and enters that login for HelpDesk.
+
+**How an assistant introduces itself.** Either with an address that describes it (Claude Code does: the page then says that
+claude.ai vouches for it), or by asking for a number (the page then says that nobody checked its name). Gatehouse reads such an
+address only on the open internet, never inside a network. An answer over `http://` is allowed only to this computer.
+
+**Verified:** 2935 tests pass (678 runtime, 2135 worker, 122 dashboard), typecheck clean. 89 rules were broken on purpose, one at
+a time. 15 of them no test noticed at first. All have a test now. Two older tests start the product as a program of its own; they
+sign in with a real signed pass now, and one checks that the product refuses a test pass.
+First, before the rest was built, the real Claude Code 2.1 was tried against a small experiment on `http://localhost`, as the owner
+asked. It worked.
+Then the finished service with the real Claude Code, the real Keycloak and a real browser: "Needs authentication", Allow, HelpDesk's
+login as Alice, "Connected", and after the connection was ended again "Needs authentication". Also Alice and then Bob in
+the same browser on the demo page, a wrong password, a wrong login address, and no login entered. On a computer and on a phone.
+**The browser found one fault that no test had:** with the header `Referrer-Policy: no-referrer` a real browser hides where a form came
+from, so every click on Allow was refused. It is `same-origin` now, and a test keeps it.
+**Not tried for real:** a tool called by Claude Code itself (that needs the owner's own Claude account), any login other than
+Keycloak, and any assistant other than Claude Code.
+
+**Known limits:**
+- Everything is on this computer. Online, it needs https, `CUSTOMER_SIGN_IN_URL` and `MCP_URL`, and a place for the key.
+- No limit on how often somebody may ask for a sign-in or introduce an assistant. Needed before it is online.
+- A customer has no page of their own for their connections. They end one in their assistant, or ask the developer.
+- An app with only its own user name and password, and no OpenID Connect, cannot be connected yet. That is option B, later.
+- Groups and roles do not come from the app's login yet. They are still entered by hand.
+- If a name is already filled in on Keycloak's page, a click on the round arrow next to it lets another person sign in.
+- Another `CUSTOMER_SIGN_IN_KEY` makes every pass invalid. Assistants then renew, or ask for a new sign-in.
+
+**Next, in the order the owner approved:** (1) send each input where the app looks for it, which is the most important, (2) the
+address-prefix field, (3) code from another package of the same repository, (4) option B for apps without a standard login.
+Not started. Each needs the owner's go.

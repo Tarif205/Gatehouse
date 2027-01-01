@@ -1,0 +1,20 @@
+{
+  "name": "@apps/customer-sign-in",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx --env-file-if-exists=../../.env src/server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@packages/shared": "workspace:*",
+    "oidc-provider": "^9.16.4",
+    "openid-client": "^6.9.1",
+    "postgres": "^3.4.5"
+  },
+  "devDependencies": {
+    "@types/oidc-provider": "^9.5.0",
+    "tsx": "^4.20.0"
+  }
+}

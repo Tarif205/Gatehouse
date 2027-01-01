@@ -97,7 +97,7 @@ Customer's assistant (Claude, ChatGPT…)
 | Route | Caller | Purpose |
 |---|---|---|
 | `/:app` (e.g. `/helpdesk`) | Assistants | All MCP messages |
-| `/.well-known/oauth-protected-resource` | Assistants before sign-in | Where to sign in (MCP authorization rules) |
+| `/.well-known/oauth-protected-resource/{app}` (one for each link since slice 20) | Assistants before sign-in | Where to sign in (MCP authorization rules) |
 | `/health` | Cloud provider | Liveness check |
 
 ---
