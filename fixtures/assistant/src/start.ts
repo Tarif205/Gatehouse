@@ -36,6 +36,15 @@ function stop(code = 0): never {
   }
   process.exit(code);
 }
+/** Ctrl+C reaches the programs themselves too. The worker needs a moment to delete its copy of the code. */
+let isStopping = false;
+async function stopGently() {
+  if (isStopping) stop(); // asked a second time
+  isStopping = true;
+  const isRunning = (c: ChildProcess) => c.exitCode === null && c.signalCode === null;
+  for (let i = 0; i < 50 && children.some(isRunning); i++) await sleep(100);
+  stop();
+}
 
 /** Tried on both addresses "localhost" can mean, because not every program listens on both. */
 async function inUse(port: number): Promise<boolean> {
@@ -68,7 +77,9 @@ function start(name: string, folder: string, args: string[], env: NodeJS.Process
       for (const line of String(d).split(/\r?\n/)) if (line.trim()) console.log(`${name.padEnd(10)} ${line}`);
     });
   }
-  child.on("exit", (code) => console.log(`${name.padEnd(10)} stopped (${code}). The rest keeps running.`));
+  child.on("exit", (code) => {
+    if (!isStopping) console.log(`${name.padEnd(10)} stopped (${code}). The rest keeps running.`);
+  });
 }
 
 async function main() {
@@ -162,6 +173,6 @@ Ctrl+C stops what was started here.
 `);
 }
 
-process.on("SIGINT", () => stop());
+process.on("SIGINT", stopGently);
 process.on("SIGTERM", () => stop());
 main().catch((err) => fail((err as Error).message));

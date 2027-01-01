@@ -264,6 +264,8 @@ export async function runOneJob(
       SELECT file, fingerprint FROM "not_a_secret" WHERE project_slug = ${job.projectSlug}`;
     const notSecrets = new Set(cleared.map((c) => clearedKey(c.file, c.fingerprint)));
     const read = await readSource(code.dir, code.commitSha, notSecrets);
+    // What was read is in memory now. Asking the AI can take long, and needs no copy on the disk.
+    await code.dispose();
     const policy = await readPolicy(sql, job, read, notSecrets);
 
     await sql`

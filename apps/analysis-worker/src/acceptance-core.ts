@@ -114,6 +114,7 @@ export async function runThreeChecks(chosen: ChosenModel, mode: RunMode): Promis
 
   try {
     const read = await readSource(code.dir, code.commitSha);
+    await code.dispose(); // everything was read
     operations = new Set(read.workList.candidates.map((c) => `${c.method} ${c.path}`));
     say(`commit ${code.commitSha.slice(0, 10)}`);
     say(`${read.workList.candidates.length} candidates, model ${chosen.modelId} (${chosen.grade})`);
