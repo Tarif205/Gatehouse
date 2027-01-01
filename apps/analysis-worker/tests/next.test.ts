@@ -8,10 +8,13 @@
  *   - when the code does not say which method it is for, the careful answer is given, or none
  *   - what cannot be read is said, and never dropped in silence
  */
-import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type EvidenceFile, readSource } from "../src/analyse.js";
 import { nextApp } from "../src/next.js";
+import { routesInSource } from "../src/reader.js";
 import { codeHash, routeCode } from "../src/route-code.js";
 import type { Candidate } from "../src/work-list.js";
 
@@ -919,6 +922,72 @@ describe("what is only said", () => {
       "other/x.ts": '"use server";\n',
     };
     expect(said(other)).toEqual([]);
+  });
+});
+
+describe("code that asks about an address, next to an app of Next", () => {
+  const found = (code: string) => routesInSource("/a/x.ts", code, "/a").map((r) => `${r.method} ${r.path}`);
+  it("asks what was asked for, and not what came back", () => {
+    expect(found('if (path === "/orders" && req.method === "POST") save();')).toEqual(["POST /orders"]);
+    expect(found('const isIt = path === "/orders"; if (isIt && req.method === "POST") save();')).toEqual([
+      "POST /orders",
+    ]);
+    expect(found('if (isRoute(req, { method: "POST", path: "/orders" })) save();')).toEqual(["POST /orders"]);
+    expect(found('const res = await fetch("/orders", { method: "POST" }); if (res.ok) done();')).toEqual([]);
+    expect(found('if ((await fetch("/orders", { method: "POST" })).ok) done();')).toEqual([]);
+    expect(found('const send = useSend("/orders", { method: "POST" }); if (send.isBusy) wait();')).toEqual(
+      [],
+    );
+  });
+
+  let dir = "";
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "gatehouse-next-test-"));
+  });
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+  async function listed(files: Record<string, string>) {
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, path)), { recursive: true });
+      await writeFile(join(dir, path), text);
+    }
+    const got = await readSource(dir, "x");
+    return {
+      routes: got.workList.candidates.map((c) => `${c.method} ${c.path}`),
+      notes: got.notes.map((n) => `${n.file}: ${n.message}`),
+    };
+  }
+  const ASKS = 'if (req.url === "/status" && req.method === "GET") res.end("fine");';
+  it("is no route, because only a folder is one there", async () => {
+    const app = { "web/package.json": PACKAGE, "web/app/api/a/route.ts": GET };
+    expect((await listed({ ...app, "web/lib/track.ts": ASKS })).routes).toEqual(["GET /api/a"]);
+  });
+  it("but another program of the same repository has routes of its own", async () => {
+    const app = { "web/package.json": PACKAGE, "web/app/api/a/route.ts": GET, "web-hooks/main.ts": ASKS };
+    expect((await listed({ ...app, "api/main.ts": ASKS })).routes).toEqual(["GET /api/a", "GET /status"]);
+  });
+  it("and so does the app's own server", async () => {
+    const app = { "package.json": PACKAGE, "app/api/a/route.ts": GET };
+    const server = `import next from "next";\nconst app = next({});\ncreateServer((req, res) => { ${ASKS} });`;
+    expect((await listed({ ...app, "server.ts": server })).routes).toEqual(["GET /api/a", "GET /status"]);
+  });
+  it("an app of Next without any route hides nothing", async () => {
+    const app = { "package.json": PACKAGE, "app/page.tsx": "export default () => 1;" };
+    expect((await listed({ ...app, "lib/status.ts": ASKS })).routes).toEqual(["GET /status"]);
+  });
+  it("a test is none, in whatever app", async () => {
+    expect(
+      (await listed({ "src/main.ts": "start();", "src/main.test.ts": ASKS, "e2e/app.ts": ASKS })).routes,
+    ).toEqual([]);
+  });
+  it("a file that is a route of Next is not read by the rules of others as well", async () => {
+    const express = 'import express from "express";\nconst app = express();\napp.use(load());\n';
+    const files = {
+      "package.json": PACKAGE,
+      "pages/api/a.ts": `${express}export default (req, res) => res.json(app.get("x"));`,
+    };
+    const { routes, notes } = await listed(files);
+    expect(routes).toEqual(["GET /api/a"]);
+    expect(notes.filter((n) => !n.includes("took GET"))).toEqual([]);
   });
 });
 

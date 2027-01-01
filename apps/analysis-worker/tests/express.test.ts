@@ -53,6 +53,51 @@ it("Express that a file of the app passes on is still Express", () => {
   expect(read({ "app.js": code, "web.js": web })).toEqual({ routes: ["GET /a/b"], ...none });
 });
 
+describe("a function that is written with all the ways to call it", () => {
+  const ways = (head: string) => `${head}(id: string): string;\n${head}(id: number): string;\n`;
+  const H = `import { Orders, open } from "./orders";\n`;
+  it.each([
+    [
+      "a function",
+      "open(1)",
+      `${ways("export function open")}export function open(id: unknown) { return "THE CODE"; }`,
+    ],
+    [
+      "a method",
+      "new Orders().open(1)",
+      `export class Orders {\n${ways("open")}open(id: unknown) { return "THE CODE"; }\n}`,
+    ],
+    [
+      "what makes a thing",
+      "new Orders(1).open()",
+      `export class Orders {\nconstructor(id: string);\nconstructor(id: number);\nconstructor(private id: unknown) { start("THE CODE"); }\nopen() { return this.id; }\n}`,
+    ],
+  ])("is sent with what it does: %s", (_name, call, orders) => {
+    const files = asFiles({
+      "app.ts": `${H}${APP}app.get("/a", (req, res) => res.json(${call}));`,
+      "orders.ts": orders,
+    });
+    const [evidence] = expressApp(files).routes;
+    const candidate = {
+      method: "GET",
+      path: "/a",
+      foundIn: "code",
+      notInOpenApi: true,
+      evidence,
+    } as Candidate;
+    const code = routeCode(candidate, files);
+    expect(code.ok && code.files.map((f) => f.text).join("\n")).toContain("THE CODE");
+    expect(code.ok && code.notShown).toEqual([]);
+  });
+  it("is followed to where the routes are", () => {
+    const inMaker = `class Setup { constructor(a: Express); constructor(a: Express, b: string); constructor(a: Express, b?: string) { a.get("/x", h); } }\nnew Setup(app);`;
+    const inMethod = `class Setup { constructor(a: Express); constructor(private a: Express, b?: string) {} start(): void; start(b?: string) { this.a.get("/x", h); } }\nnew Setup(app).start();`;
+    const inFunction = `function setup(a: Express): void; function setup(a: Express, b?: string) { a.get("/x", h); }\nsetup(app);`;
+    for (const code of [inMaker, inMethod, inFunction])
+      expect(read({ "app.ts": `${APP}${code}` })).toEqual({ routes: ["GET /x"], ...none });
+  });
+});
+
 describe("a loop over a list that is written out", () => {
   const TWO = `${APP}const a = Router(); a.get("/x", h); const b = Router(); b.post("/y", h);
 const list = [{ path: "/a", route: a }, { path: "/b", route: b }];\n`;
@@ -977,6 +1022,29 @@ describe("the sample apps, from the button to the answer", () => {
       expect(text).not.toContain("not-shown");
     }
     expect(analysis?.notRead).toMatchObject([{ file: "src/products/products.controller.ts", line: 11 }]);
+  });
+
+  it("Next.js: each operation is asked about, each method without the code of the others", async () => {
+    const { analysis, sent } = await analyse("next-shop");
+    expect(analysis?.found?.map((f) => `${f.method} ${f.path}`)).toEqual([
+      "GET /api/customers/{customerId}/orders",
+      "GET /api/orders",
+      "GET /api/orders/{orderId}",
+      "GET /api/orders/{orderId}/delivery",
+      "GET /api/products",
+      "POST /api/orders",
+      "POST /api/orders/cancel",
+    ]);
+    expect(analysis?.proposals).toHaveLength(7);
+    const about = (route: string) => sent.find((t) => t.includes(route)) ?? "";
+    // What the AI is told to ask for, and the check that stands in front of every address but one.
+    expect(about("POST /api/orders/cancel")).toContain(
+      "orderId (app/api/orders/cancel/route.ts line 4), required",
+    );
+    expect(about("POST /api/orders/cancel")).toContain("o.customer === customer");
+    for (const text of sent) expect(text.includes("status: 401")).toBe(!text.includes("GET /api/products"));
+    expect(about("GET /api/orders\n")).not.toContain("req.body");
+    expect(analysis?.notRead).toMatchObject([{ file: "app/api/pictures/[...path]/route.ts", line: 1 }]);
   });
 
   it("Koa: nothing is sent, and the reason is on the analysis", async () => {

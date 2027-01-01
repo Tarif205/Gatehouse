@@ -13,9 +13,12 @@ import { calledMember, isFunction, nameOf, plain, returned, Values } from "./val
 export type Named = {
   name: string;
   need: "needed" | "expected" | "optional";
+  /** Where in the request it is looked for, when that is known. */
+  from?: readonly From[];
   file: string;
   line: number;
 };
+export type From = "body" | "query";
 /** `hasBody`: every name in the body is known. `hidden`: something about this part could not be read. */
 export type Schema = {
   inputs: Named[];
@@ -24,6 +27,8 @@ export type Schema = {
 };
 type Part = Found & { name: string };
 
+export const sentIn = (from: From, inputs: readonly Named[]): Named[] =>
+  inputs.map((i) => ({ ...i, from: [from] }));
 export const spot = ({ node }: Found) => {
   const sf = node.getSourceFile();
   return { file: sf.fileName, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1 };

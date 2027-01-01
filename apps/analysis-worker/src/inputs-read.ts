@@ -15,14 +15,14 @@
  */
 import { pathParameters } from "@packages/shared";
 import type { EvidenceFile } from "./analyse.js";
-import { type InputRead, InputsReader, type InputsRead, isIdentity } from "./inputs-reader.js";
+import { InputsReader, type InputsRead, isIdentity, sendsInAddress, type Told } from "./inputs-reader.js";
 import { NextInputs } from "./next-inputs.js";
 import { appRoute, routeCode } from "./route-code.js";
-import type { Schema } from "./shapes.js";
+import type { From, Named, Schema } from "./shapes.js";
 import type { Candidate } from "./work-list.js";
 
 /** For an operation that is only in the API description: what the description says it needs. */
-function inDescription(candidate: Candidate, file: EvidenceFile | undefined): InputRead[] {
+function inDescription(candidate: Candidate, file: EvidenceFile | undefined): Named[] {
   type Any = Record<string, unknown> | undefined;
   let root: Any;
   try {
@@ -42,20 +42,23 @@ function inDescription(candidate: Candidate, file: EvidenceFile | undefined): In
   };
   const path = (root?.paths as Any)?.[candidate.openApiPath ?? candidate.path] as Any;
   const operation = path?.[candidate.method.toLowerCase()] as Any;
-  const out: InputRead[] = [];
-  const add = (name: unknown, required: boolean) =>
-    typeof name === "string" &&
-    out.push({ name, need: required ? "needed" : "optional", file: candidate.openApiFile ?? "", line: 1 });
+  const out: Named[] = [];
+  const add = (name: unknown, from: From, required: boolean) => {
+    const need = required ? "needed" : "optional";
+    if (typeof name === "string")
+      out.push({ name, need, from: [from], file: candidate.openApiFile ?? "", line: 1 });
+  };
   for (const list of [path?.parameters, operation?.parameters]) {
     for (const raw of Array.isArray(list) ? list : []) {
       const p = follow(raw);
-      if (p?.in === "query") add(p.name, p.required === true);
+      if (p?.in === "query") add(p.name, "query", p.required === true);
     }
   }
   const content = follow(operation?.requestBody)?.content as Any;
   const schema = follow((content?.["application/json"] as Any)?.schema);
   const required = Array.isArray(schema?.required) ? schema.required : [];
-  for (const name of Object.keys((schema?.properties as Any) ?? {})) add(name, required.includes(name));
+  for (const name of Object.keys((schema?.properties as Any) ?? {}))
+    add(name, "body", required.includes(name));
   return out;
 }
 
@@ -66,14 +69,18 @@ export function inputNotes(
   address: string,
 ): { message: string; file: string; line: number }[] {
   const offered = (schema as { properties?: object } | null)?.properties ?? {};
-  const missed = read.inputs
-    .filter((i) => i.need === "optional" && !Object.hasOwn(offered, i.name))
-    .map((i) => ({
-      message: `The code can also use "${i.name}", which this tool does not ask for. Add it to the inputs if customers need it.`,
-      file: i.file,
-      line: i.line,
-    }));
-  const notes = [...(read.told ?? []), ...missed];
+  const notes = [...(read.told ?? [])];
+  for (const { name, isLost, file, line } of read.inputs.filter((i) => i.need === "optional")) {
+    const isOffered = Object.hasOwn(offered, name);
+    if (!isOffered && !isLost) {
+      const message = `The code can also use "${name}", which this tool does not ask for. Add it to the inputs if customers need it.`;
+      notes.push({ message, file, line });
+    }
+    if (isOffered && isLost) {
+      const message = `This tool asks for "${name}", but your app looks for it in another part of the request than where Gatehouse sends it. It never arrives, so take it out of the inputs.`;
+      notes.push({ message, file, line });
+    }
+  }
   const inAddress = pathParameters(address);
   for (const i of read.inputs.filter((x) => inAddress.includes(x.name))) {
     notes.push({
@@ -93,16 +100,32 @@ export function inputNotes(
 }
 
 /** What the framework itself is told about the inputs. It may refuse a call before the route's code runs. */
-function withSchema(read: InputsRead, schema: Schema): InputsRead {
+function withSchema(read: InputsRead<Named>, schema: Schema): InputsRead<Named> {
   const inputs = new Map(read.inputs.map((i) => [i.name, i]));
-  for (const i of schema.inputs) if (i.need === "needed" || !inputs.has(i.name)) inputs.set(i.name, i);
+  for (const i of schema.inputs) {
+    const known = inputs.get(i.name);
+    const from = [...(known?.from ?? []), ...(i.from ?? [])];
+    inputs.set(i.name, { ...(known && i.need !== "needed" ? known : i), from });
+  }
   // Handed on whole, but the schema has the names. One we could not read is unclear by itself.
   const unclear = schema.hidden ?? (schema.hasBody ? undefined : read.unclear);
   return { ...read, inputs: [...inputs.values()], unclear };
 }
 
+/** What the app looks for where Gatehouse does not send it: that depends only on the method. */
+function lost(inputs: readonly Named[], method: string): Told[] {
+  const [first] = inputs;
+  if (!first) return [];
+  const names = inputs.map((i) => `"${i.name}"`).join(" and ");
+  const [there, here] = sendsInAddress(method)
+    ? ["request's body", "address"]
+    : ["address", "request's body"];
+  const message = `Your app takes ${names} from the ${there}. With ${method}, Gatehouse sends every input in the ${here}, so this tool cannot work yet.`;
+  return [{ file: first.file, line: first.line, message }];
+}
+
 export function inputsRead(candidate: Candidate, files: EvidenceFile[]): InputsRead {
-  let out: InputsRead = { inputs: [] };
+  let out: InputsRead<Named> = { inputs: [] };
   if (candidate.evidence) {
     const code = routeCode(candidate, files);
     const route = appRoute(candidate, files);
@@ -118,5 +141,22 @@ export function inputsRead(candidate: Candidate, files: EvidenceFile[]): InputsR
     out.inputs.push(...inDescription(candidate, file).filter((i) => !known.has(i.name)));
   }
   // Who the customer is never becomes an input, even when the code reads it from one.
-  return { ...out, inputs: out.inputs.filter((i) => !isIdentity(i.name)) };
+  const inputs = out.inputs.filter((i) => !isIdentity(i.name));
+  const sent: From = sendsInAddress(candidate.method) ? "query" : "body";
+  const isLost = ({ from }: Named) => from !== undefined && !from.includes(sent);
+  const told = [
+    ...(out.told ?? []),
+    ...lost(
+      inputs.filter((i) => i.need !== "optional" && isLost(i)),
+      candidate.method,
+    ),
+  ];
+  return {
+    inputs: inputs.map((i) => {
+      const { from: _, ...input } = i;
+      return { ...input, ...(isLost(i) && { isLost: true as const }) };
+    }),
+    ...(out.unclear && { unclear: out.unclear }),
+    ...(told.length > 0 && { told }),
+  };
 }

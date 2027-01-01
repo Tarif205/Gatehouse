@@ -822,6 +822,27 @@ app.get("/a", { ...all, preHandler: [] }, h);`;
       b: "needed",
     });
   });
+  it("one that asks for something where Gatehouse does not send it is said, and only there", () => {
+    const told = (method: string, part: string) => {
+      const schema = `{ ${part}: { required: ["orderId"], properties: { orderId: {}, why: {} } } }`;
+      const code = `${APP}app.${method.toLowerCase()}("/a", { schema: ${schema} }, async () => 1);`;
+      return codeOf(code, "/a", method).inputs.told?.map((t) => t.message);
+    };
+    expect(told("POST", "querystring")).toEqual([
+      'Your app takes "orderId" from the address. With POST, Gatehouse sends every input in the request\'s body, so this tool cannot work yet.',
+    ]);
+    expect(told("DELETE", "body")).toEqual([
+      expect.stringContaining("from the request's body. With DELETE,"),
+    ]);
+    expect(told("POST", "body")).toBeUndefined();
+    expect(told("GET", "querystring")).toBeUndefined();
+    // What a handler also takes from where it is sent does arrive.
+    const both = `${APP}app.post("/a", { schema: { querystring: { required: ["orderId"], properties: { orderId: {} } } } }, async (request) => save(request.body.orderId));`;
+    expect(codeOf(both, "/a", "POST").inputs).toMatchObject({
+      inputs: [{ name: "orderId", need: "needed" }],
+    });
+    expect(codeOf(both, "/a", "POST").inputs.told).toBeUndefined();
+  });
   it("without a schema for the body, data that is handed on whole is still unclear", () => {
     expect(inputs(`{ querystring: { properties: {} } }`).unclear).toBe(true);
   });

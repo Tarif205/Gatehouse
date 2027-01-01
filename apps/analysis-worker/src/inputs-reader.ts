@@ -11,25 +11,23 @@ import ts from "typescript";
 import type { Parsed } from "./modules.js";
 import type { Given } from "./nest-inputs.js";
 import { type RouteCode, stops } from "./route-code.js";
-import type { Named } from "./shapes.js";
-import { contains, plain } from "./values.js";
+import type { From, Named } from "./shapes.js";
+import { contains, plain, takenFrom } from "./values.js";
 
-export type InputRead = Named;
+/** `isLost`: the app looks for it in the part of the request where Gatehouse does not send it. */
+export type InputRead = Omit<Named, "from"> & { isLost?: true };
 export type Place = { file: string; line: number };
-export type InputsRead = {
-  inputs: InputRead[];
+export type InputsRead<Input = InputRead> = {
+  inputs: Input[];
   /** The body is handed on whole somewhere, so there may be inputs we could not name. */
   unclear?: Place;
   /** What the developer is told at this tool, whatever its inputs are. */
   told?: Told[];
 };
-type Told = Place & { message: string };
+export type Told = Place & { message: string };
 /** Who the customer is comes from the pass. It is never an input. */
 export const isIdentity = (name: string) => identityInputs({ properties: { [name]: {} } }).length > 0;
 export type Code = Extract<RouteCode, { ok: true }>;
-/** Where in the request an input is. */
-export type From = "body" | "query";
-
 /** Read more than once, the strongest counts. A record looked up by an input that may be missing is a choice. */
 const STRENGTH = ["expected", "lookup", "optional", "needed"] as const;
 export type Use = (typeof STRENGTH)[number];
@@ -52,7 +50,7 @@ export class InputsReader {
   /** Parameters that are given the body, or the query. */
   private readonly bodies = new Set<ts.Node>();
   private readonly queries = new Set<ts.Node>();
-  private readonly found = new Map<string, { use: Use; from: From; at: Place }>();
+  private readonly found = new Map<string, { use: Use; from: Set<From>; at: Place }>();
   /** Names being followed right now: `const a = b, b = a` is nonsense, and must not hang us. */
   private readonly following = new Set<ts.Node>();
   private unclear: ts.Node | undefined;
@@ -96,7 +94,7 @@ export class InputsReader {
     }
   }
 
-  read(): InputsRead {
+  read(): InputsRead<Named> {
     // A helper that is given the body may give it to another, so go round until nothing is new.
     for (let before = -1; before !== this.howMuch(); ) {
       before = this.howMuch();
@@ -110,9 +108,10 @@ export class InputsReader {
     }
     this.each((n, file) => this.look(n, file));
     this.finish();
-    const inputs = [...this.found].map(([name, { use, at }]) => ({
+    const inputs = [...this.found].map(([name, { use, from, at }]) => ({
       name,
       need: use === "lookup" ? ("needed" as const) : use,
+      from: [...from],
       ...at,
     }));
     const at = this.notSeen();
@@ -129,17 +128,9 @@ export class InputsReader {
   protected notSeen(): ts.Node | undefined {
     return this.unclear;
   }
-  /** An input that the code looks for where we do not send it never arrives. */
+  /** What else the developer has to know. */
   protected told(): Told[] {
-    const sent = sendsInAddress(this.method) ? "query" : "body";
-    const all = [...this.found].filter(([name, i]) => i.use !== "optional" && !isIdentity(name));
-    const [name, lost] = all.find(([, i]) => i.from !== sent) ?? [];
-    if (!lost) return [];
-    const message =
-      sent === "body"
-        ? `Your code takes "${name}" from the address. With ${this.method}, Gatehouse sends every input in the body, so this tool cannot work yet.`
-        : `Your code takes "${name}" from the request's body. With ${this.method}, Gatehouse sends every input in the address, so this tool cannot work yet.`;
-    return [{ ...lost.at, message }];
+    return [];
   }
 
   protected each(visit: (n: ts.Node, file: Parsed) => unknown) {
@@ -261,6 +252,10 @@ export class InputsReader {
     return from ? this.once(d, false, () => this.isQuery(from)) : false;
   }
 
+  /** Whether this has names in it that come from the request. */
+  protected isData(n: ts.Expression): boolean {
+    return this.isBody(n) || this.isQuery(n);
+  }
   /** Which part of the request a variable or a parameter is given. */
   protected givenTo(d: ts.VariableDeclaration | ts.ParameterDeclaration): From | undefined {
     if (this.bodies.has(d) || (d.initializer && this.isBody(d.initializer))) return "body";
@@ -296,10 +291,10 @@ export class InputsReader {
   protected look(n: ts.Node, file: Parsed) {
     // parsed.ticketId, parsed["ticketId"]
     if (ts.isPropertyAccessExpression(n) && this.isBody(n.expression)) {
-      if (!isCall(n)) this.add(n.name.text, "body", n, this.needOf(n));
+      if (!isCall(n)) this.take(n.name.text, "body", n);
     } else if (ts.isElementAccessExpression(n) && this.isBody(n.expression)) {
       const key = n.argumentExpression;
-      if (ts.isStringLiteralLike(key)) this.add(key.text, "body", n, this.needOf(n));
+      if (ts.isStringLiteralLike(key)) this.take(key.text, "body", n);
       else this.hide(n);
     } else if ((ts.isVariableDeclaration(n) || ts.isParameter(n)) && ts.isObjectBindingPattern(n.name)) {
       const from = this.givenTo(n);
@@ -314,7 +309,7 @@ export class InputsReader {
     } else if (ts.isShorthandPropertyAssignment(n) && this.isBody(n.name)) this.hide(n);
     // req.query.status
     if (ts.isPropertyAccessExpression(n) && !isCall(n) && this.isQuery(n.expression)) {
-      this.addQuery(n.name.text, n);
+      this.take(n.name.text, "query", n);
     }
   }
 
@@ -323,7 +318,7 @@ export class InputsReader {
     const [first] = n.arguments;
     const on = ts.isPropertyAccessExpression(n.expression) ? n.expression.expression : undefined;
     if (on && calledName(n) === "get" && first && ts.isStringLiteralLike(first)) {
-      if (/searchParams$/.test(on.getText())) this.addQuery(first.text, n);
+      if (/searchParams$/.test(on.getText())) this.take(first.text, "query", n);
     }
     // Handed on whole, to something that is neither a parser nor a function we can see into.
     if (/^parse(Async)?$/.test(calledName(n))) return;
@@ -331,32 +326,44 @@ export class InputsReader {
   }
 
   protected takeApart(pattern: ts.ObjectBindingPattern, from: From) {
-    for (const e of pattern.elements) {
-      if (e.dotDotDotToken) {
-        this.hide(e, from);
-        continue;
-      }
-      const name = (e.propertyName ?? e.name).getText().replace(/^["']|["']$/g, "");
-      const need = e.initializer
-        ? "optional"
-        : ts.isIdentifier(e.name)
-          ? this.needOfName(e.name)
-          : "expected";
-      this.add(name, from, e, from === "query" ? asQuery(need) : need);
-    }
+    for (const e of pattern.elements) this.takeOne(e, from);
+  }
+  protected takeOne(e: ts.BindingElement, from: From) {
+    if (e.dotDotDotToken) return this.hide(e, from);
+    const name = takenFrom(e);
+    if (this.putIn(e).has(name)) return;
+    const need = e.initializer ? "optional" : ts.isIdentifier(e.name) ? this.needOfName(e.name) : "expected";
+    this.add(name, from, e, from === "query" ? asQuery(need) : need);
   }
 
-  protected addQuery(name: string, at: ts.Expression) {
-    this.add(name, "query", at, asQuery(this.needOf(at)));
+  protected take(name: string, from: From, at: ts.Expression) {
+    if (isSet(at) || this.putIn(at).has(name)) return;
+    const use = this.needOf(at);
+    this.add(name, from, at, from === "query" ? asQuery(use) : use);
+  }
+  /** What the code itself has put in the data before it comes here: `body.slug = slugOf(body.title)`. */
+  protected putIn(at: ts.Node): Map<string, ts.Expression> {
+    const out = new Map<string, ts.Expression>();
+    for (let n = at; n.parent; n = n.parent) {
+      const { parent } = n;
+      if (!ts.isBlock(parent) && !ts.isSourceFile(parent) && !ts.isCaseOrDefaultClause(parent)) continue;
+      for (const st of parent.statements) {
+        if (st.pos >= n.pos) break;
+        const e = ts.isExpressionStatement(st) ? st.expression : undefined;
+        if (!e || !ts.isBinaryExpression(e) || !isSet(e.left) || !ts.isPropertyAccessExpression(e.left))
+          continue;
+        const { expression: of, name } = e.left;
+        if (this.isData(of)) out.set(name.text, e.right);
+      }
+    }
+    return out;
   }
 
   protected add(name: string, from: From, at: ts.Node | Place, use: Use) {
     const known = this.found.get(name);
-    if (known && stronger(known.use, use) === known.use) {
-      if (from === "query") known.from = from;
-      return;
-    }
-    this.found.set(name, { use, from: known?.from === "query" ? "query" : from, at: where(at) });
+    known?.from.add(from);
+    if (known && stronger(known.use, use) === known.use) return;
+    this.found.set(name, { use, from: known?.from ?? new Set([from]), at: where(at) });
   }
 
   /** What one use of a value says about whether the code can do without it. */
@@ -388,6 +395,10 @@ export class InputsReader {
       if (isFallback(p) && p.left === n) return "optional";
       const other = p.left === n ? p.right : p.left;
       const op = p.operatorToken.kind;
+      // body.page ??= 1
+      const fills =
+        op === ts.SyntaxKind.QuestionQuestionEqualsToken || op === ts.SyntaxKind.BarBarEqualsToken;
+      if (fills && p.left === n) return "optional";
       const isEqual = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
       const isNot =
         op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
@@ -427,6 +438,12 @@ export const isFallback = (n: ts.BinaryExpression) =>
   n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
   n.operatorToken.kind === ts.SyntaxKind.BarBarToken;
 export const isCall = (n: ts.Expression) => ts.isCallExpression(n.parent) && n.parent.expression === n;
+/** `body.owner = user.id` and `delete body.owner` read nothing. */
+const isSet = (n: ts.Expression) =>
+  ts.isDeleteExpression(n.parent) ||
+  (ts.isBinaryExpression(n.parent) &&
+    n.parent.left === n &&
+    n.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken);
 const isLabel = (n: ts.Identifier) =>
   (ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) ||
   (ts.isPropertyAssignment(n.parent) && n.parent.name === n);

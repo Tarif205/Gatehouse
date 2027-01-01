@@ -12,7 +12,7 @@ import ts from "typescript";
 import type { Parsed } from "./modules.js";
 import { NestLinks } from "./nest-links.js";
 import { type Class, type Decorator, extendedBy } from "./nest-parts.js";
-import { all, cut, type Named, type Schema, spot } from "./shapes.js";
+import { all, cut, type Named, type Schema, sentIn, spot } from "./shapes.js";
 import { nameOf, plain } from "./values.js";
 
 /** A parameter of a route that is given the body or the query: all of it, or the part with this name. */
@@ -36,12 +36,12 @@ export class NestInputs extends NestLinks {
         given.push({ param, from, ...(name !== undefined && { name }) });
         if (name !== undefined) {
           if (isRefusedWithout(rest))
-            schema.inputs.push({ name, need: "needed", ...spot({ file, node: param }) });
+            schema.inputs.push({ name, need: "needed", from: [from], ...spot({ file, node: param }) });
           return;
         }
         const how = { isChecked: isChecked || [d, ...pipes].some((p) => this.isChecking(p)) };
         const read = this.fromPipes([d, ...pipes]) ?? (param.type && this.ofType(param.type, file, how));
-        if (read) schema.inputs.push(...read.map((i) => (from === "query" ? asQuery(i) : i)));
+        if (read) schema.inputs.push(...sentIn(from, from === "query" ? read.map(asQuery) : read));
         else if (param.type && !isOpen(param.type)) schema.hidden ??= spot({ file, node: param });
         if (read && from === "body") schema.hasBody = true;
       });

@@ -14,8 +14,8 @@ import ts from "typescript";
 import {
   type Code,
   calledName,
-  type From,
   InputsReader,
+  isCall,
   isFallback,
   saysNo,
   sendsInAddress,
@@ -24,9 +24,11 @@ import {
 } from "./inputs-reader.js";
 import { boundNames, type Parsed } from "./modules.js";
 import type { Asks, NextRoute } from "./next.js";
-import type { Named } from "./shapes.js";
+import type { From, Named } from "./shapes.js";
 import {
+  type AnyFunction,
   assigned,
+  contains,
   functionAround,
   givenAs,
   holderOf,
@@ -70,8 +72,11 @@ const PARSES = /^(safe)?(parse|decode|validate)(Sync|Async)?$|^spa$/i;
 const LOOKS_AT = /pars|valid|check|read|decode|body|json|quer|search|input|param|request/i;
 /** What goes out is not asked for. */
 const GOES_OUT = /respon|output|reply/i;
+/** Parts of a request that Gatehouse fills in by itself, or not at all: `route().params(orderId)`. */
+const NOT_AN_INPUT = /^(?!.*(quer|search)).*(param|header|cookie|context|meta)/i;
 /** What a function of the app's own is called that gives the body, the query, or both of them. */
-const GIVES_BODY = /(body|json|buffer|payload)$/i;
+const GIVES_BODY =
+  /^(?!(with|has|is|set|check|verify|assert|limit|sign|log|hash|accepts|wants|expects|skip)[A-Z]).*(body|json|buffer|payload)$/i;
 const GIVES_QUERY = /(quer(y|ies)|search)(params)?$|^(get|read|parse)(search|quer(y|ies))/i;
 const GIVES_BOTH = /^(get|read|parse|valid|check|process|decode)\w*(request|inputs?|params)$/i;
 /** `getTokenFromBody` gives one thing out of it, and `getDataFromRequest` all of it. */
@@ -91,6 +96,11 @@ export class NextInputs extends InputsReader {
   private readonly said: readonly RouteNote[];
   /** What the parameters of functions are given. */
   private readonly kinds = new Map<ts.Node, Kind>();
+  /**
+   * Those of them that a wrapper gives to its handler. It is known better what they are than that a handler
+   * gets something of the request.
+   */
+  private readonly byWrapper = new Set<ts.Node>();
   private readonly known = new Map<ts.Node, Kind | undefined>();
   /** Functions that take the request apart for others, who get what is in it. */
   private readonly readers = new Set<ts.Node>();
@@ -123,6 +133,10 @@ export class NextInputs extends InputsReader {
   protected override isQuery(n: ts.Expression): boolean {
     return this.kindOf(n) === "query";
   }
+  protected override isData(n: ts.Expression): boolean {
+    const kind = this.kindOf(n);
+    return typeof kind === "object" || asPart(kind) !== undefined;
+  }
   protected override givenTo(d: ts.VariableDeclaration | ts.ParameterDeclaration): From | undefined {
     return asPart(this.kindOfWhole(d));
   }
@@ -135,6 +149,8 @@ export class NextInputs extends InputsReader {
     return kind;
   }
   private find(n: ts.Expression): Kind | undefined {
+    const d = ts.isIdentifier(n) ? this.declarationOf(n) : undefined;
+    if (d && this.byWrapper.has(d)) return this.kinds.get(d);
     if (this.asks.isRequest(n)) return "request";
     if (ts.isIdentifier(n)) return this.kindOfName(n);
     if (ts.isPropertyAccessExpression(n)) return this.partOf(this.kindOf(n.expression), n.name.text);
@@ -149,10 +165,16 @@ export class NextInputs extends InputsReader {
     if (ts.isNewExpression(n)) {
       const of = n.arguments?.[0] && this.kindOf(n.arguments[0]);
       if (n.expression.getText() === "URL") return of === "address" || of === "url" ? "url" : undefined;
+      if (isCopy(n)) return of === "request" || of === "address" || of === "url" ? "request" : undefined;
       // Made of the text of a body it is a form, and no address.
       return n.expression.getText() === "URLSearchParams" && of && of !== "text" ? "search" : undefined;
     }
     return ts.isCallExpression(n) ? this.kindOfCall(n) : undefined;
+  }
+  private hasRequest(kind: Kind | undefined): boolean {
+    return typeof kind === "object"
+      ? kind.properties.some((p) => this.hasRequest(this.kindOfProperty(p)))
+      : kind === "request";
   }
   /** What `body: x` holds, or `...x` adds. */
   private kindOfProperty(p: ts.ObjectLiteralElementLike): Kind | undefined {
@@ -200,6 +222,27 @@ export class NextInputs extends InputsReader {
     if (name === "parsedInput") return "both";
     return name === "nextUrl" ? "url" : name === "url" ? "address" : undefined;
   }
+  /**
+   * Where a name comes from that is in an object because of what is spread in it: `{ ...req.body, user }`.
+   * `unsure` when it may be from something that we cannot see into: `{ ...context, ...req.body }`.
+   */
+  private spreadIn(of: ts.ObjectLiteralExpression, name: string): From | "unsure" | undefined {
+    const from: From[] = [];
+    let isSure = true;
+    const visit = (o: ts.ObjectLiteralExpression): boolean =>
+      o.properties.some((p) => {
+        if (!ts.isSpreadAssignment(p)) return p.name !== undefined && nameOf(p.name) === name;
+        const kind = this.kindOf(p.expression);
+        if (typeof kind === "object") return visit(kind);
+        from.push(...this.allIn(kind));
+        if (kind) return false;
+        const own = madeOf(p.expression, this.asks.valueOf);
+        if (!own) isSure = false;
+        return own?.some(visit) ?? false;
+      });
+    if (visit(of) || from.length === 0) return undefined;
+    return isSure ? this.eitherOf(from) : "unsure";
+  }
   /** What the route is wrapped in may have looked at it. */
   private unlessNamed(from: From): Kind {
     return this.checks.some((c) => c.isAround && c.from === from) ? "named" : from;
@@ -244,6 +287,31 @@ export class NextInputs extends InputsReader {
     const to = this.asks.valueOf(n.expression);
     return to && isFunction(to) ? to : undefined;
   }
+  /** The route's own function, where what it is wrapped in calls it: `handler(order)`, `options.handler(order)`. */
+  private handlerOf(n: ts.CallExpression): AnyFunction | undefined {
+    const e = plain(n.expression);
+    const on = ts.isPropertyAccessExpression(e) ? e : undefined;
+    const given = this.asks.valueOf(on ? on.expression : e);
+    if (!given || !isGiven(given)) return undefined;
+    const param = ts.isParameter(given) ? given : (given.parent.parent as ts.ParameterDeclaration);
+    const key = on?.name.text ?? (ts.isBindingElement(given) ? takenFrom(given) : undefined);
+    const i = param.parent.parameters.indexOf(param);
+    for (const around of this.asks.around) {
+      // withBody(handler), and in validate(newOrder)(handler) it is a function that the first one gives
+      for (let c: ts.Expression = around; ts.isCallExpression(c); c = plain(c.expression)) {
+        const to = this.functionOf(firstOf(c));
+        const arg = to && contains(to, param) && c.arguments[i];
+        const value = arg && this.asks.valueOf(arg);
+        const own =
+          value && key !== undefined && ts.isObjectLiteralExpression(value)
+            ? value.properties.find((p) => p.name && nameOf(p.name) === key)
+            : value;
+        const fn = own && ts.isPropertyAssignment(own) ? this.asks.valueOf(own.initializer) : own;
+        if (fn && isFunction(fn)) return fn;
+      }
+    }
+    return undefined;
+  }
   /** `handler({ req, body })` in what a route is wrapped in: what the route does with it is looked at there. */
   private isHandler(n: ts.Node): boolean {
     if (!ts.isCallExpression(n)) return false;
@@ -273,14 +341,15 @@ export class NextInputs extends InputsReader {
   /** What of the request some data is, in a call with this name. */
   private dataIn(raw: ts.Expression, called: string): Data | undefined {
     const n = plain(raw);
-    const byHand = new Map<string, ts.Expression>();
     if (!ts.isObjectLiteralExpression(n)) {
       const kind = this.kindOf(n);
       const whole = kind === "request" ? [this.saidBy(called)] : this.allIn(kind);
       const from = this.eitherOf(whole);
-      return from && { from, whole, byHand };
+      return from && { from, whole, byHand: this.putIn(n) };
     }
     // { ...body, id } and { page: searchParams.get("page") }
+    const spread = n.properties.filter(ts.isSpreadAssignment);
+    const byHand = spread.length > 0 ? this.putIn(n) : new Map<string, ts.Expression>();
     let part: From | undefined;
     for (const p of n.properties) {
       const value = valueIn(p);
@@ -288,7 +357,6 @@ export class NextInputs extends InputsReader {
       byHand.set(nameOf(p.name), value);
       part ??= this.inputIn(value)?.from;
     }
-    const spread = n.properties.filter(ts.isSpreadAssignment);
     const whole = spread.flatMap((p) => this.allIn(this.kindOf(p.expression)));
     const from = this.eitherOf(whole) ?? part;
     return from && { from, whole, byHand };
@@ -359,11 +427,15 @@ export class NextInputs extends InputsReader {
         } else if (isOne.test(name)) take(value, this.saidBy(name));
       }
     };
-    for (let c: ts.Expression = call; ts.isCallExpression(c); c = plain(c.expression)) {
+    // validate(newOrder)(handler), and route().body(newOrder).handler(handler)
+    let c: ts.Expression = call;
+    for (; ts.isCallExpression(c) || ts.isPropertyAccessExpression(c); c = plain(c.expression)) {
+      const name = ts.isCallExpression(c) ? calledName(c) : "";
+      if (!ts.isCallExpression(c) || GOES_OUT.test(name) || NOT_AN_INPUT.test(name)) continue;
       for (const a of c.arguments) {
         const o = isFunction(plain(a)) ? undefined : this.asks.valueOf(a);
         if (o && ts.isObjectLiteralExpression(o)) visit(o);
-        else if (this.asks.namesIn(a)) take(a, this.saidBy(calledName(c)));
+        else if (this.asks.namesIn(a)) take(a, this.saidBy(name));
       }
     }
   }
@@ -371,8 +443,13 @@ export class NextInputs extends InputsReader {
   // --- going through the code ------------------------------------------------------------------------
 
   protected override runBy(call: ts.CallExpression, file: Parsed): ts.SignatureDeclaration[] {
-    const fn = this.functionOf(call);
-    if (!fn) return super.runBy(call, file);
+    const fn = this.functionOf(call) ?? this.handlerOf(call);
+    if (!fn) {
+      // Only its name is the same when that one is given the request, and here it is something else.
+      const isOther = (p: ts.ParameterDeclaration, i: number) =>
+        this.asks.isGiven(p) && call.arguments[i] && !this.hasRequest(this.kindOf(call.arguments[i]));
+      return super.runBy(call, file).filter((f) => !f.parameters.some(isOther));
+    }
     const [sf, from] = [fn.getSourceFile(), fn.getStart()];
     const isHere = this.code.picked.some(
       (p) => p.file.sf === sf && p.ranges.some(([a, b]) => a <= from && fn.end <= b),
@@ -380,8 +457,10 @@ export class NextInputs extends InputsReader {
     return isHere ? [fn] : [];
   }
   protected override passOn(call: ts.CallExpression, file: Parsed) {
+    const isHandler = !this.functionOf(call) && this.handlerOf(call) !== undefined;
     const give = (to: ts.Node | undefined, kind: Kind | undefined) => {
-      if (!to || !kind || kind === "request" || kind === "named") return false;
+      if (!to || !kind || kind === "request" || (kind === "named" && !isHandler)) return false;
+      if (isHandler) this.byWrapper.add(to);
       if (!this.kinds.has(to)) this.kinds.set(to, kind);
       return true;
     };
@@ -394,7 +473,8 @@ export class NextInputs extends InputsReader {
         const to = parameters[i];
         if (!to || !give(to, this.kindOf(arg)) || !ts.isObjectLiteralExpression(o)) continue;
         // save({ body }), where a rest in the pattern has what it does not name
-        const isKnown = ts.isIdentifier(to.name) || !to.name.elements.some((e) => "dotDotDotToken" in e);
+        const { name } = to;
+        const isKnown = !ts.isObjectBindingPattern(name) || !name.elements.some((e) => e.dotDotDotToken);
         for (const p of o.properties) {
           if (isKnown || (p.name && givenAs(to, nameOf(p.name)))) this.handed.add(p);
         }
@@ -404,10 +484,17 @@ export class NextInputs extends InputsReader {
 
   protected override look(n: ts.Node, file: Parsed) {
     const value = valueIn(n);
-    if (this.handed.has(n) || (value && (this.isHandler(n.parent.parent) || onlyLooks(n.parent.parent))))
+    const to = n.parent?.parent;
+    if (this.handed.has(n) || (value && (this.isHandler(to) || onlyLooks(to) || this.isSeen(to, file))))
       return;
     // const input = { body: req.body }: its name leads to all that is done with it
-    if (value && ts.isVariableDeclaration(holderOf(n.parent)) && this.kindOf(value)) return;
+    const isPut = value || ts.isSpreadAssignment(n);
+    if (
+      isPut &&
+      ts.isVariableDeclaration(holderOf(n.parent)) &&
+      typeof this.kindOfWhole(holderOf(n.parent)) === "object"
+    )
+      return;
     if (ts.isPropertyAccessExpression(n) && n.name.text === "length" && this.isBody(n.expression))
       return this.hide(n);
     super.look(n, file);
@@ -417,9 +504,10 @@ export class NextInputs extends InputsReader {
     }
     if (ts.isElementAccessExpression(n) && this.isQuery(n.expression)) {
       const key = n.argumentExpression;
-      if (ts.isStringLiteralLike(key)) this.addQuery(key.text, n);
+      if (ts.isStringLiteralLike(key)) this.take(key.text, "query", n);
       else this.hide(n, "query");
     }
+    this.takeOut(n);
     // const { body: { orderId } } = req
     if (ts.isBindingElement(n) && ts.isObjectBindingPattern(n.name)) {
       const from = asPart(this.kindOfPart(n));
@@ -433,6 +521,32 @@ export class NextInputs extends InputsReader {
       if (from) this.hide(n, from);
     }
   }
+  /** `handler(new Request(request.url, { body: text }))`: what is done with that copy is looked at there. */
+  private isSeen(n: ts.Node, file: Parsed): boolean {
+    const call = isCopy(n) ? holderOf(n) : undefined;
+    return call !== undefined && ts.isCallExpression(call) && this.runBy(call, file).length > 0;
+  }
+  /** The names that are taken from an object of the code's own, which has them from the request. */
+  private takeOut(n: ts.Node) {
+    if ((ts.isVariableDeclaration(n) || ts.isParameter(n)) && ts.isObjectBindingPattern(n.name)) {
+      const of = this.kindOfWhole(n);
+      if (typeof of !== "object") return;
+      for (const e of n.name.elements) {
+        const from = e.dotDotDotToken ? this.lostIn(of) : this.spreadIn(of, takenFrom(e));
+        if (from === "unsure") this.hide(e, this.lostIn(of));
+        else if (from) this.takeOne(e, from);
+      }
+      return;
+    }
+    const isName = ts.isPropertyAccessExpression(n);
+    const of = isName || ts.isElementAccessExpression(n) ? this.kindOf(n.expression) : undefined;
+    if (typeof of !== "object" || !(isName || ts.isElementAccessExpression(n)) || isCall(n)) return;
+    const key = isName ? n.name : n.argumentExpression;
+    const name = isName || ts.isStringLiteralLike(key) ? (key as ts.Identifier).text : undefined;
+    const from = name === undefined ? "unsure" : this.spreadIn(of, name);
+    if (from === "unsure") this.hide(n, this.lostIn(of));
+    else if (from && name !== undefined) this.take(name, from, n);
+  }
   protected override lookInCall(n: ts.CallExpression, file: Parsed) {
     const name = calledName(n);
     const [first] = n.arguments;
@@ -443,7 +557,7 @@ export class NextInputs extends InputsReader {
     }
     if (PARSES.test(name) && n.arguments.some((a) => this.kindOf(a) === "text")) this.isJson = true;
     if ((of === "search" || of === "query") && /^(get|getAll|has)$/.test(name)) {
-      if (first && ts.isStringLiteralLike(first)) this.addQuery(first.text, n);
+      if (first && ts.isStringLiteralLike(first)) this.take(first.text, "query", n);
       else this.hide(n, "query");
       return;
     }
@@ -505,7 +619,7 @@ export class NextInputs extends InputsReader {
   }
   protected override told() {
     const form = this.form && !this.isJson ? [{ ...where(this.form), message: TAKES_FORM }] : [];
-    return [...this.said, ...form, ...super.told()];
+    return [...this.said, ...form];
   }
 }
 
@@ -513,6 +627,25 @@ const NOTHING: Data["byHand"] = new Map();
 /** Data with its names in it, as an object. */
 const asPart = (kind: Kind | undefined) => (kind === "body" || kind === "query" ? kind : undefined);
 const isNothing = (n: ts.Expression) => /^(null|undefined|false)$/.test(n.getText());
+/** The objects that something is, when it is certainly one of them: `user && { user }`. */
+function madeOf(raw: ts.Expression, follow: Asks["valueOf"]): ts.ObjectLiteralExpression[] | undefined {
+  const n = plain(raw);
+  if (ts.isConditionalExpression(n)) {
+    const both = [madeOf(n.whenTrue, follow), madeOf(n.whenFalse, follow)];
+    return both[0] && both[1] && both.flatMap((o) => o ?? []);
+  }
+  if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+    return madeOf(n.right, follow);
+  const v = follow(n);
+  return v && ts.isObjectLiteralExpression(v) ? [v] : undefined;
+}
+/** The `validate(newOrder)` of `validate(newOrder)(handler)`. */
+const firstOf = (n: ts.CallExpression): ts.CallExpression => {
+  const on = plain(n.expression);
+  return ts.isCallExpression(on) ? firstOf(on) : n;
+};
+/** `new Request(request.url, { body: text })` */
+const isCopy = (n: ts.Node) => ts.isNewExpression(n) && /^(Next)?Request$/.test(n.expression.getText());
 const onlyLooks = (n: ts.Node) => ts.isCallExpression(n) && ONLY_LOOKS.test(n.expression.getText());
 /** The `x` of `{ a: x }` and of `{ x }`. */
 const valueIn = (p: ts.Node): ts.Expression | undefined =>

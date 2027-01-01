@@ -108,12 +108,13 @@ function literalsIn(
   const strings: string[] = [];
   const regexes: string[] = [];
   const seen = new Set<ts.Node>();
-  const walk = (n: ts.Node, depth: number) => {
+  const walk = (n: ts.Node, depth: number, isFollowed = false) => {
     if (seen.has(n) || depth > 6) return;
     seen.add(n);
     // const res = await fetch("/orders", { method: "POST" }); if (res.ok) ... asks what came back, and not
-    // what was asked for. The same goes for what is only handed to somebody in an object.
-    if (ts.isAwaitExpression(n) || (ts.isObjectLiteralExpression(n) && ts.isCallExpression(n.parent))) return;
+    // what was asked for. The same goes for what a name was made with: useSend("/orders", { method: "POST" }).
+    const isHanded = isFollowed && ts.isObjectLiteralExpression(n) && ts.isCallExpression(n.parent);
+    if (ts.isAwaitExpression(n) || isHanded) return;
     if (ts.isStringLiteralLike(n)) strings.push(n.text);
     else if (ts.isRegularExpressionLiteral(n)) regexes.push(n.text.replace(/^\/|\/[a-z]*$/g, ""));
     else if (ts.isIdentifier(n)) {
@@ -121,10 +122,10 @@ function literalsIn(
       // regex is not in the condition at all. Following the identifier to what it was
       // assigned is what finds it - and missing it would mean missing the gap.
       const from = resolve(n.text);
-      if (from) walk(from, depth + 1);
+      if (from) walk(from, depth + 1, true);
       return;
     }
-    n.forEachChild((c) => walk(c, depth + 1));
+    n.forEachChild((c) => walk(c, depth + 1, isFollowed));
   };
   walk(node, 0);
   return { strings, regexes };

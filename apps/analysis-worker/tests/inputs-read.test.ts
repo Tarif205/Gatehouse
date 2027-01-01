@@ -12,11 +12,13 @@
 import { join } from "node:path";
 import { missingInputs } from "@packages/shared";
 import { APICallError } from "ai";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { type EvidenceFile, readSource } from "../src/analyse.js";
 import { draftCandidate, SYSTEM_PROMPT } from "../src/discovery-agent.js";
 import { type DraftRecord, draftForm } from "../src/draft-schema.js";
 import { inputNotes, inputsRead } from "../src/inputs-read.js";
+import { saysNo } from "../src/inputs-reader.js";
 import { draftAndValidate } from "../src/review.js";
 import { neededInputs, validateDraft } from "../src/validator.js";
 import type { Candidate } from "../src/work-list.js";
@@ -130,6 +132,40 @@ describe("what the code reads", () => {
     ["the query, or nothing", "const { size } = req.query || {};\nlist(size);", { size: "optional" }],
     ["what the query itself can do", "list(req.query.size, req.query.toString());", { size: "optional" }],
     ["who the customer is", `${COLLECT}save(body.customerId, body.id);`, { id: "expected" }],
+    ["an answer without it", `${COLLECT}if (!body.q) return res.json([]);\nfind(body.q);`, { q: "optional" }],
+    [
+      "what the code puts in itself",
+      "req.body.by = session.user;\nsave(req.body.by, req.body.id);",
+      { id: "expected" },
+    ],
+    [
+      "what it puts in, and takes out by name",
+      "req.body.by = me;\nconst { by, id } = req.body;\nsave(by, id);",
+      { id: "expected" },
+    ],
+    [
+      "what it puts in the query itself",
+      "req.query.max = 9;\nlist(req.query.max, req.query.size);",
+      { size: "optional" },
+    ],
+    [
+      "what it puts in only sometimes",
+      "if (isOld) { req.body.size = 1; }\nsave(req.body.size);",
+      { size: "expected" },
+    ],
+    ["what it puts in later", "save(req.body.size);\nreq.body.size = 1;", { size: "expected" }],
+    [
+      "what it makes of it",
+      "req.body.note = req.body.note.trim();\nsave(req.body.note);",
+      { note: "expected" },
+    ],
+    [
+      "filled in when it is missing",
+      "req.body.a ??= 1;\nreq.body.b ||= 2;\nsave(req.body.a);",
+      { a: "optional", b: "optional" },
+    ],
+    ["what it throws away", "delete req.body.secret;\nsave(req.body.id);", { id: "expected" }],
+    ["a function that is just called get", 'get("name");\nget(req);', {}],
     // Not from the request at all.
     ["JSON from somewhere else", "const key = JSON.parse(process.env.KEY);\nsave(key.kid);", {}],
     ["the query of something else", "const { rows } = db.query;\nlist(db.query.limit);", {}],
@@ -203,6 +239,94 @@ describe("what the code reads", () => {
     expect(reads("return save(req.body.id);").unclear).toBe(false);
   });
 
+  it("4b. says so when the code looks for an input where Gatehouse does not send it", () => {
+    const told = (method: string, code: string) => {
+      const text = `${HEAD}if (path === "/orders" && req.method === "${method}") {\n${code}\n}\n});`;
+      const evidence = { file: "app.ts", line: 3, rawPath: "/orders" };
+      const one = { method, path: "/orders", foundIn: "code", notInOpenApi: true, evidence } as const;
+      return inputNotes(inputsRead(one, [file("app.ts", text)]), { properties: { id: {} } }, "/orders");
+    };
+    const inAddress = "if (!req.query.id) return no();";
+    const inBody = "if (!req.body.id) return no();";
+    const where = { file: "app.ts", line: 4 };
+    expect(told("POST", inAddress)).toEqual([
+      {
+        ...where,
+        message: `Your app takes "id" from the address. With POST, Gatehouse sends every input in the request's body, so this tool cannot work yet.`,
+      },
+    ]);
+    expect(told("DELETE", inBody)).toEqual([
+      {
+        ...where,
+        message: `Your app takes "id" from the request's body. With DELETE, Gatehouse sends every input in the address, so this tool cannot work yet.`,
+      },
+    ]);
+    for (const [method, code] of [
+      ["GET", inAddress],
+      ["DELETE", inAddress],
+      ["POST", inBody],
+      ["PATCH", inBody],
+    ] as const)
+      expect(told(method, code)).toEqual([]);
+    // It takes it from both, or it is who the customer is.
+    expect(told("POST", "if (!req.query.id) return no();\nsave(req.body.id);")).toEqual([]);
+    expect(told("POST", "if (!req.query.customerId) return no();")).toEqual([]);
+  });
+
+  it("4d. does not advise an input that would never arrive, and says so when a tool has it", () => {
+    const evidence = { file: "app.ts", line: 3, rawPath: "/orders" };
+    const notes = (method: string, offered: object) => {
+      const text = `${HEAD}if (path === "/orders" && req.method === "${method}") {\nlist(req.query.size);\n}\n});`;
+      const one = { method, path: "/orders", foundIn: "code", notInOpenApi: true, evidence } as const;
+      return inputNotes(inputsRead(one, [file("app.ts", text)]), { properties: offered }, "/orders").map(
+        (n) => n.message,
+      );
+    };
+    expect(notes("GET", {})).toEqual([expect.stringContaining('The code can also use "size"')]);
+    expect(notes("GET", { size: {} })).toEqual([]);
+    expect(notes("POST", {})).toEqual([]);
+    expect(notes("POST", { size: {} })).toEqual([
+      'This tool asks for "size", but your app looks for it in another part of the request than where Gatehouse sends it. It never arrives, so take it out of the inputs.',
+    ]);
+  });
+
+  it("4c. tells a refusal from an answer", () => {
+    const isNo = (code: string) => {
+      const [st] = ts.createSourceFile("x.ts", `if (a) ${code}`, ts.ScriptTarget.Latest, true).statements;
+      return saysNo((st as ts.IfStatement).thenStatement);
+    };
+    const noes = [
+      "return;",
+      "return null;",
+      "return no();",
+      "return refuse(res);",
+      'throw new Error("x");',
+      "return res.status(400).json([]);",
+      'return res.json({ error: "x" });',
+      "return Response.json({ ok: false });",
+      "return Response.json({}, { status: 422 });",
+      "return next(new BadRequest());",
+      "{ res.status(404).end(); return; }",
+      '{ log("id is missing"); return []; }',
+    ];
+    const answers = [
+      "return [];",
+      "return {};",
+      "return res.json([]);",
+      "return res.status(200).send();",
+      "return Response.json([]);",
+      'return new Response("");',
+      "return new NextResponse();",
+      "return next();",
+      "return getAll();",
+      "return await orders.find();",
+      "{ res.json([]); return; }",
+      "save();",
+    ];
+    expect(noes.filter((c) => !isNo(c))).toEqual([]);
+    expect(answers.filter(isNo)).toEqual([]);
+  });
+
   it("5. an operation that is only described: what the description requires", () => {
     const description = {
       paths: {
@@ -235,6 +359,11 @@ describe("what the code reads", () => {
       "shop needed",
       "item needed",
       "note optional",
+    ]);
+    // Gatehouse sends all of them in the body, and "shop" belongs in the address.
+    expect(out.inputs.map((i) => i.isLost)).toEqual([true, undefined, undefined]);
+    expect(out.told?.map((t) => t.message)).toEqual([
+      expect.stringContaining('takes "shop" from the address'),
     ]);
     expect(inputsRead(only, [file("openapi.json", "{")]).inputs).toEqual([]);
   });
