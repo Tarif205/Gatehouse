@@ -73,7 +73,6 @@ function Proposed({
   ...links
 }: Loaded & Links & { slug: string }) {
   const client = useQueryClient();
-  const [actor, setActor] = useState("");
   const [ticks, setTicks] = useState<Ticks>(keptTicks.get(chosen.id) ?? {});
   const keep = (next: Ticks) => {
     keptTicks.set(chosen.id, next);
@@ -95,7 +94,6 @@ function Proposed({
     ...links,
     review: review.data,
     slug,
-    actor,
     ticks,
     tick: (proposalId, on) => keep({ ...ticks, [proposalId]: on }),
     publish: async (body) => {
@@ -109,14 +107,12 @@ function Proposed({
     keepWording: async (proposalId, body) => {
       try {
         await api(slug, `proposals/${encodeURIComponent(proposalId)}/keep-wording`, body);
-        setActor(body.keptBy);
       } finally {
         await reload();
       }
     },
     send: async (proposalId, body) => {
       await api(slug, `proposals/${encodeURIComponent(proposalId)}/decision`, body);
-      setActor(body.decidedBy);
       // The decision is what counts from here: approved is ticked, rejected is not.
       const { [proposalId]: _, ...others } = ticks;
       keep(others);
@@ -157,7 +153,6 @@ function Proposed({
 export type Reviewing = {
   review: Review;
   slug: string;
-  actor: string;
   goToAccess?: () => void;
   goToSettings?: () => void;
   ticks: Ticks;
@@ -348,7 +343,7 @@ export function AnalysisView({
           </div>
         )}
       </section>
-      {reviewing && <Changes review={reviewing.review} keep={reviewing.keepWording} actor={reviewing.actor} />}
+      {reviewing && <Changes review={reviewing.review} keep={reviewing.keepWording} />}
       {reviewing?.review.version ? (
         <PublishPanel {...reviewing} link={`http://localhost:8420/${reviewing.slug}`} />
       ) : (
@@ -374,7 +369,6 @@ export function AnalysisView({
                 proposal={open}
                 reviewed={decided(open)!}
                 review={reviewing.review}
-                actor={reviewing.actor}
                 send={async (body) => {
                   await reviewing.send(open.id, body);
                   setOpen(undefined);

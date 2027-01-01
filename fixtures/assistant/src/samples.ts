@@ -1,7 +1,7 @@
 /**
  * DEV-ONLY. Adds the apps in fixtures/samples to the local database as projects, so that an analysis
  * of an Express, a Fastify, a NestJS or a Next.js app can be tried on the website. It adds what is missing and changes
- * nothing else.
+ * nothing else. What it adds has no owner yet: `pnpm projects:give sara` gives it to one.
  */
 import postgres from "postgres";
 
@@ -32,4 +32,5 @@ for (const s of SAMPLES) {
     })} on conflict (slug) do nothing returning slug`;
   console.log(`${s.name}: ${added.length > 0 ? "added" : "already there, left as it is"}`);
 }
+console.log("\nTo see the added ones on the website, give them to a developer: pnpm projects:give sara");
 await sql.end();

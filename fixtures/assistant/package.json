@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "tsx --env-file-if-exists=../../.env src/server.ts",
     "start:demo": "tsx --env-file-if-exists=../../.env src/start.ts",
+    "accounts:setup": "tsx src/setup-accounts.ts",
     "samples": "tsx --env-file-if-exists=../../.env src/samples.ts",
     "typecheck": "tsc --noEmit"
   },

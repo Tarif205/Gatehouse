@@ -6,6 +6,7 @@ import { api } from "./data";
 export type RepositoryChoice = { id: string; fullName: string; defaultBranch: string; private: boolean };
 export type GithubState =
   | { state: "none" }
+  | { state: "not-yours" }
   | { state: "problem"; problem: string }
   | { state: "ready"; name: string; accessUrl: string; repositories: RepositoryChoice[] };
 export type CodeSource = {
@@ -80,8 +81,8 @@ export function Repository({ slug, source }: { slug: string; source: CodeSource 
               await api(slug, "github/connect", body);
               await done();
             }}
-            disconnect={async (by) => {
-              await api(slug, "github/disconnect", { by });
+            disconnect={async () => {
+              await api(slug, "github/disconnect", {});
               await done();
             }}
           />
@@ -101,7 +102,7 @@ export function GithubForm({
   source: CodeSource | null;
   again: () => unknown;
   connect: (body: Record<string, string>) => Promise<unknown>;
-  disconnect: (by: string) => Promise<unknown>;
+  disconnect: () => Promise<unknown>;
 }) {
   const [chosen, setChosen] = useState(
     github.state === "ready" && github.repositories.some((r) => r.id === source?.repositoryId)
@@ -112,9 +113,29 @@ export function GithubForm({
   const send = useMutation({
     mutationFn: ({ form, leave }: { form: FormData; leave: boolean }) => {
       const values = Object.fromEntries([...form.entries()].map(([k, v]) => [k, String(v).trim()]));
-      return leave ? disconnect(values.by ?? "") : connect(values);
+      return leave ? disconnect() : connect(values);
     },
   });
+  if (github.state === "not-yours") {
+    return (
+      <>
+        <p>
+          GitHub is connected for another developer here. You cannot see or use their repositories, and you
+          cannot connect your own yet.
+        </p>
+        {source && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => send.mutate({ form: new FormData(), leave: true })}
+          >
+            Disconnect
+          </button>
+        )}
+        {send.isError && <p role="alert">{send.error.message}</p>}
+      </>
+    );
+  }
   if (github.state === "none") {
     return (
       <>
@@ -231,10 +252,6 @@ export function GithubForm({
           defaultValue={source?.subpath ?? ""}
         />
         <small>Only if the repository holds more than this app, such as apps/api.</small>
-      </label>
-      <label>
-        Your name
-        <input name="by" required maxLength={100} placeholder="Recorded with the change" />
       </label>
       {other && (
         <p className="warning">

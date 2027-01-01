@@ -23,7 +23,7 @@ export function Analyze({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const start = useMutation({
-    mutationFn: (body: { requestedBy: string; agreedNotice?: string; agreedRepository?: string | null }) =>
+    mutationFn: (body: { agreedNotice?: string; agreedRepository?: string | null }) =>
       api(slug, retry ? `analyses/${retry.number}/retry` : "analyses", body),
     onSuccess: async () => {
       await started();
@@ -58,7 +58,6 @@ export function Analyze({
             e.preventDefault();
             const form = new FormData(e.currentTarget);
             start.mutate({
-              requestedBy: String(form.get("actor") ?? "").trim(),
               // The words on the screen, so the server can tell whether they are still the current ones.
               agreedNotice: form.has("agree") ? setup.service?.notice.join("\n") : undefined,
               agreedRepository: setup.source?.repositoryId,
@@ -95,10 +94,6 @@ export function Analyze({
             setup.agreed && <p className="warning">{NO_WORKER}</p>
           )}
           <Consent setup={setup} />
-          <label>
-            Your name
-            <input name="actor" required maxLength={100} placeholder="Recorded with the analysis" />
-          </label>
           {start.isError && <p role="alert">{start.error.message}</p>}
           <button className="primary" disabled={start.isPending || !(setup.service || setup.agreed)}>
             {retry ? "Retry" : "Start analysis"}

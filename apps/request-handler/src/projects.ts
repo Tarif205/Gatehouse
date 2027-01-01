@@ -118,23 +118,24 @@ export const reasons = (error: z.ZodError) =>
   );
 
 export type ProjectInList = { slug: string; name: string; live: number | null };
-export async function listProjects(sql: Sql): Promise<ProjectInList[]> {
+export async function listProjects(sql: Sql, ownerId: string): Promise<ProjectInList[]> {
   return await sql<ProjectInList[]>`
     select p.slug, p.name,
       (select max(number) from version v where v.project_slug = p.slug and v.status = 'live') as live
-    from project p order by lower(p.name), p.slug`;
+    from project p where p.owner_id = ${ownerId} order by lower(p.name), p.slug`;
 }
 
 export async function createProject(
   sql: Sql,
+  ownerId: string,
   d: z.infer<typeof newProjectSchema>,
 ): Promise<{ ok: true; slug: string } | { ok: false; reason: string }> {
   const keyName = `APP_KEY_${d.slug.toUpperCase().replaceAll("-", "_")}`;
   return await sql.begin(async (tx) => {
     // Two projects with one key would send the first app's key to the second one's address.
     const [row] = await tx`
-      insert into project (slug, name, api_base_url, app_key_secret_name, owner_contact, source_policy)
-      select ${d.slug}, ${d.name}, ${d.address}, ${keyName}, ${d.contact}, ${d.policy}
+      insert into project (slug, name, api_base_url, app_key_secret_name, owner_contact, source_policy, owner_id)
+      select ${d.slug}, ${d.name}, ${d.address}, ${keyName}, ${d.contact}, ${d.policy}, ${ownerId}
       where not exists (select 1 from project where app_key_secret_name = ${keyName})
       on conflict (slug) do nothing returning slug`;
     if (!row) {

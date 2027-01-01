@@ -35,11 +35,15 @@ import { makeSql } from "../../request-handler/src/db.js";
 import type { GithubState } from "../../request-handler/src/github-source.js";
 import type { ProjectSettings } from "../../request-handler/src/projects.js";
 import { createAccessApi } from "../../request-handler/src/server.js";
+import { noSignIn, signedInFetch } from "../../request-handler/tests/signed-in.js";
 import { push } from "../../tool-runtime/src/db/push.js";
 import { connect } from "../src/db.js";
 import { fetchCode } from "../src/fetcher.js";
 import { workOnce } from "../src/worker.js";
 import { RECORDED, recordedModel } from "./recorded-model.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 const run = promisify(execFile);
 const APP = `import express from "express";
@@ -86,8 +90,8 @@ beforeAll(async () => {
   temp = await mkdtemp(join(tmpdir(), "gatehouse-github-test-"));
   Object.assign(process.env, { TEMP: temp, TMP: temp, TMPDIR: temp });
   github = await standInForGithub();
-  Object.assign(process.env, github.env);
-  api = createAccessApi(apiSql, () => {
+  Object.assign(process.env, github.env, { GITHUB_APP_DEVELOPER: "sara" });
+  api = createAccessApi(apiSql, noSignIn, () => {
     const app = appFromEnv();
     return app && connectGithub(app, github.places);
   }).listen(0, "127.0.0.1");
@@ -122,7 +126,7 @@ afterEach(() => {
 afterAll(async () => {
   await clear();
   await sql`delete from worker`;
-  for (const k of [...Object.keys(github.env), "TEMP", "TMP", "TMPDIR"]) {
+  for (const k of [...Object.keys(github.env), "GITHUB_APP_DEVELOPER", "TEMP", "TMP", "TMPDIR"]) {
     if (oldEnv[k] === undefined) delete process.env[k];
     else process.env[k] = oldEnv[k];
   }
@@ -275,7 +279,7 @@ describe("connecting", () => {
         },
       },
     ]);
-    await pick(shop, { folder: "apps/api", by: "tom" }); // the same again is no change
+    await pick(shop, { folder: "apps/api" }); // the same again is no change
     expect((await get<ProjectSettings>("settings")).changed?.by).toBe("sara");
   });
 
@@ -305,7 +309,6 @@ describe("connecting", () => {
     [{ folder: "a//b" }, "as it is in the repository"],
     [{ folder: "a\\b" }, "as it is in the repository"],
     [{ folder: ".git" }, "as it is in the repository"],
-    [{ by: " " }, "Enter your name"],
     [{ source_kind: "local-git" }, "Unknown field"],
   ])("refuses %j before asking GitHub", async (over, why) => {
     expect(await pick(shop, over)).toMatchObject({ status: 422, error: expect.stringContaining(why) });
@@ -342,7 +345,7 @@ describe("connecting", () => {
   });
 
   it("cannot be done by another website, or for a project that is not there", async () => {
-    const body = { repositoryId: String(shop.id), branch: "main", by: "x" };
+    const body = { repositoryId: String(shop.id), branch: "main", by: "sara" };
     expect((await post("github/connect", body, "text/plain")).status).toBe(415);
     expect((await post("../nothing/github/connect", body)).error).toBe("no such app");
     expect(await source()).toBeNull();

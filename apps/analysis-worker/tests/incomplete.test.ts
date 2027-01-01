@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import type { Analysis } from "../../request-handler/src/analyses.js";
 import { makeSql } from "../../request-handler/src/db.js";
 import { createAccessApi } from "../../request-handler/src/server.js";
+import { noSignIn, signedInFetch } from "../../request-handler/tests/signed-in.js";
 import type { Review } from "../../request-handler/src/reviewing.js";
 import { push } from "../../tool-runtime/src/db/push.js";
 import { seed } from "../../tool-runtime/src/db/seed-helpdesk.js";
@@ -26,6 +27,9 @@ import { failLostJobs, finishJob, StopAsking, WORKER_SILENT_SECONDS } from "../s
 import { writeProposals } from "../src/proposal.js";
 import { workOnce } from "../src/worker.js";
 import { agree, RECORDED, recordedModel } from "./recorded-model.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 const TODAY = "Groq's free limit for today is reached; the rest can continue tomorrow";
 const ORDER = ["GET /tickets", "GET /tickets/{id}", "POST /tickets", "POST /tickets/close"];
@@ -37,7 +41,7 @@ beforeAll(async () => {
   await push();
   sql = connect();
   apiSql = makeSql();
-  api = createAccessApi(apiSql).listen(0, "127.0.0.1");
+  api = createAccessApi(apiSql, noSignIn).listen(0, "127.0.0.1");
   await new Promise((r) => api.once("listening", r));
 });
 beforeEach(async () => {
@@ -215,9 +219,8 @@ it("7. a retry that goes wrong keeps what was there, and gives the reason", asyn
   expect((await newest()).status).toBe("incomplete");
 });
 
-it("8. only an incomplete analysis can be retried, one at a time, by somebody with a name", async () => {
+it("8. only an incomplete analysis can be retried, and one at a time", async () => {
   await stoppedHalfway();
-  expect((await post("analyses/1/retry", { requestedBy: " " })).status).toBe(422);
   expect((await post("analyses/9/retry")).error).toContain("no such analysis");
   await post("analyses"); // a second analysis is waiting
   expect((await post("analyses/1/retry")).error).toContain("analysis 2 has not finished yet");

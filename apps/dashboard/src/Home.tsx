@@ -288,7 +288,7 @@ export default function Home() {
               ],
               [
                 "What can I try today?",
-                "The console opens with sample HelpDesk data. Connect a local development project for access and version management. Automated approval, hosted GitHub analysis and real sign-in are unavailable.",
+                "Sign in, and look at the example with made-up HelpDesk data or create a project for your own app. Developers sign in with an account. Your customers’ own sign-in does not exist yet: the demo uses test passes for them.",
               ],
             ].map(([q, a]) => (
               <details key={q}>

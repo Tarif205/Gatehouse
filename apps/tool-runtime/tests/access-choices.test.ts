@@ -26,6 +26,10 @@ import {
   startHelpDesk,
   startRequestHandler,
 } from "./helpers.js";
+import { signedInFetch } from "../../request-handler/tests/signed-in.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 type State = { choice: string; customers: string[]; groups: string[]; denied: string[] };
 type Tool = State & { toolName: string; risk: { level: string } };
@@ -277,7 +281,6 @@ describe("saving", () => {
       ["Groups only go", { to: to("everyone", { groups: ["g"] }) }],
       ["both allowed and denied", { to: to("named", { customers: ["bob"], denied: [" bob "] }) }],
       ["Choose who may use it", { to: to("anyone") }],
-      ["Enter your name", { to: to("everyone"), by: " " }],
       ["on one line", { to: to("nobody", { denied: ["a\nb"] }) }],
       ["", { to: to("everyone"), force: true }],
       ["", { to: { ...to("everyone"), except: [] } }],
@@ -354,7 +357,7 @@ describe("groups", () => {
     expect((await group("Pro", ["x"], { id: pro.id })).status).toBe(409);
     expect((await group(" ", [])).status).toBe(422);
     expect((await group("Team", [], { kind: "team" })).status).toBe(422);
-    expect((await group("Pro", [], {}, "no-such-project")).status).toBe(409);
+    expect((await group("Pro", [], {}, "no-such-project")).status).toBe(404);
     expect((await choices()).groups.find((g) => g.id === pro.id)?.members).toEqual(["carol"]);
   });
 });

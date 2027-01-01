@@ -64,7 +64,6 @@ export type Review = {
 };
 /** The one Publish button. Each tool goes along as it was on the screen, so nothing else can go live. */
 export type PublishBody = {
-  publishedBy: string;
   ticked: { proposalId: string; tool: ReviewedTool["tool"] }[];
   comparedWith: string | null;
   confirmedChanges: string[];
@@ -72,9 +71,9 @@ export type PublishBody = {
 };
 
 /** Puts the words of the live tool back on this one. */
-export type KeepWordingBody = { keptBy: string; comparedWith: string };
+export type KeepWordingBody = { comparedWith: string };
 
-export type DecisionBody = { decision: string; decidedBy: string; [field: string]: unknown };
+export type DecisionBody = { decision: string; [field: string]: unknown };
 
 /**
  * The form as the request the server expects. It throws a sentence for the developer when an
@@ -95,7 +94,6 @@ export function approval(form: FormData) {
   }
   return {
     decision: "approve" as const,
-    decidedBy: text("actor"),
     tool: {
       toolName: text("name"),
       description: text("description"),

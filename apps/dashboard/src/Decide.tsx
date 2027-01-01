@@ -13,13 +13,11 @@ export function Decide({
   proposal,
   reviewed: r,
   review,
-  actor,
   send,
 }: {
   proposal: Proposal;
   reviewed: ReviewedTool;
   review: Review;
-  actor: string;
   /** Resolves when it is saved, and rejects with the server's reason. */
   send: (body: DecisionBody) => Promise<void>;
 }) {
@@ -60,12 +58,10 @@ export function Decide({
         setError("");
         try {
           // Rejecting skips the browser's own checks, so half-edited fields cannot stop it.
-          if (!String(form.get("actor") ?? "").trim()) throw Error("Enter your name for the record.");
           await send(
             button?.value === "reject"
               ? {
                   decision: "reject",
-                  decidedBy: String(form.get("actor") ?? "").trim(),
                   reason: String(form.get("reason") ?? "").trim(),
                 }
               : approval(form),
@@ -161,22 +157,10 @@ export function Decide({
           )}
         </>
       )}
-      <div className="pair">
-        <label>
-          Your name
-          <input
-            name="actor"
-            required
-            maxLength={100}
-            placeholder="Recorded with the decision"
-            defaultValue={actor}
-          />
-        </label>
-        <label>
-          Reason, if you reject it (optional)
-          <input name="reason" maxLength={500} />
-        </label>
-      </div>
+      <label>
+        Reason, if you reject it (optional)
+        <input name="reason" maxLength={500} />
+      </label>
       {error && <p role="alert">{error}</p>}
       <div className="toolbar">
         {!locked && (

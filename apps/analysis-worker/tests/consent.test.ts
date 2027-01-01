@@ -18,11 +18,15 @@ import type { Analysis } from "../../request-handler/src/analyses.js";
 import type { AnalysisSetup } from "../../request-handler/src/analysis-jobs.js";
 import { makeSql } from "../../request-handler/src/db.js";
 import { createAccessApi } from "../../request-handler/src/server.js";
+import { noSignIn, signedInFetch } from "../../request-handler/tests/signed-in.js";
 import { push } from "../../tool-runtime/src/db/push.js";
 import { seed } from "../../tool-runtime/src/db/seed-helpdesk.js";
 import { connect } from "../src/db.js";
 import { announce, workOnce } from "../src/worker.js";
 import { agree, RECORDED, recordedModel } from "./recorded-model.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 let sql: ReturnType<typeof connect>;
 let apiSql: ReturnType<typeof makeSql>;
@@ -32,7 +36,7 @@ beforeAll(async () => {
   await push();
   sql = connect();
   apiSql = makeSql();
-  api = createAccessApi(apiSql).listen(0, "127.0.0.1");
+  api = createAccessApi(apiSql, noSignIn).listen(0, "127.0.0.1");
   await new Promise((r) => api.once("listening", r));
 });
 beforeEach(async () => {

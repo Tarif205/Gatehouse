@@ -57,22 +57,46 @@ Requires Node (22 works; the stack targets 26 LTS), pnpm and Docker.
 ```bash
 pnpm install
 cp .env.example .env          # then fill in the values; each has a note
-docker compose up -d          # PostgreSQL on 5433
+pnpm accounts:setup           # PostgreSQL on 5433, and Keycloak on 8422, where people sign in
 pnpm db:push                  # create slice 1's tables
 pnpm seed                     # one project, one live version, one tool, access rows
 ```
 
-To see the whole demo with one command, then open `http://127.0.0.1:5173/customers`:
+To see the whole demo with one command, then open `http://127.0.0.1:5173/login`:
 
 ```bash
 pnpm start:demo               # tables, all programs below, the demo assistants and the dashboard
 ```
+
+After a restart of the computer, start the two Docker containers first:
+`docker start gatehouse-postgres-1 gatehouse-keycloak-1`.
+
+### Signing in
+
+Developers sign in on the website, and each one sees only their own projects. The accounts are in Keycloak, a free
+sign-in service that runs in Docker on your computer (a download of 265 MB, and up to 900 MB of memory).
+`pnpm accounts:setup` makes it once. Run again, it changes no password and deletes nothing.
+
+| Account | Who | Password in `.env` |
+|---|---|---|
+| `sara`, `omar` | Developers. They sign in on the Gatehouse website | `SARA_PASSWORD`, `OMAR_PASSWORD` |
+| `alice`, `bob` | Customers of the HelpDesk demo app, in a separate list. They **cannot** sign in to Gatehouse | `ALICE_PASSWORD`, `BOB_PASSWORD` |
+
+Projects from before there was a sign-in, and the sample apps, have no owner, so nobody sees them. Sign in once, then give
+them to that account and reload the page:
+
+```bash
+pnpm projects:give sara       # only projects without an owner. Nothing is taken from anybody
+```
+
+A sign-in lasts 8 hours. The setup is for your own computer. It is not ready for a server on the internet.
 
 To try an analysis on something other than HelpDesk, add five small sample apps (Express, Fastify, NestJS, Next.js, and Koa,
 which cannot be read yet) to the local database. They appear under **Your projects**:
 
 ```bash
 pnpm samples                  # adds what is missing, changes nothing else
+pnpm projects:give sara       # so that she sees them
 ```
 
 To analyze a repository on GitHub, see [Connecting GitHub](#connecting-github).
@@ -117,6 +141,9 @@ you choose. You make it once, for all your projects.
 8. Open the link that the command shows, choose **Only select repositories**, pick the repository, and click **Install**.
 9. Stop and start Gatehouse and the worker again, and delete the `.pem` file.
 
+The app belongs to one developer: the one named in `GITHUB_APP_DEVELOPER` in `.env` (`sara`, after
+`pnpm accounts:setup`). Nobody else who signs in can see or use its repositories.
+
 Then open **Your projects**, make a new project, and choose the repository under **Project settings → Your code**.
 Each project reads one repository. Before the code of another one is sent to an AI service, you are asked again.
 
@@ -131,6 +158,7 @@ To take the permission away, open **Settings → Applications** on GitHub and un
 | 4001 | HelpDesk fixture | `HELPDESK_PORT` |
 | 4003 | Demo assistants (dev only) | `DEMO_ASSISTANT_PORT` |
 | 5173 | Dashboard | |
+| 8422 | Keycloak, where people sign in (local only) | |
 | 4101 | HelpDesk fixture, under test | kept apart from 4001 so a dev server and a test run cannot collide |
 | 4102 | Access write path, under test | as above |
 | 5433 | PostgreSQL | `docker-compose.yml` |

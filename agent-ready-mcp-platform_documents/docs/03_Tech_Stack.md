@@ -90,6 +90,12 @@ Items marked **(new)** are additions that are not yet in the blueprint's technol
   is expected to count as one connection, which makes cost scale with developers rather
   than users. Self-hosted Keycloak is the fallback if that cost does not work; its RFC 8707
   support is currently experimental, so it is not a starting point.
+- **Correction (1 Jan 2027, decided by the owner): free tools only, so no WorkOS.** The decision of 19 Dec above no longer
+  counts. Two different things need a sign-in, and they are kept apart:
+  - **Developers on the Gatehouse website:** Keycloak in Docker, with its data in a database of its own in the existing
+    PostgreSQL. Built in slice 18. It needs none of Keycloak's experimental parts.
+  - **Customers, for the MCP link (slice 20, not built):** a small sign-in service of our own with the free library
+    `oidc-provider`, which sends the customer to the app's own login page. CIMD and RFC 8707 are still required.
 - WorkOS AuthKit / Auth0 / Descope
 - `jose` (checking passes in the tool runtime)
 - The tool runtime only checks passes; the sign-in service issues them.

@@ -158,10 +158,14 @@ The public front page. It explains the product, shows the steps from operation t
 of the five checks: choose "Allowed", "Refused" or "Confirmation" to see where a request stops. The FAQ is at the
 bottom.
 
-### Workspace (`/login`)
+### Sign in, and your projects (`/login`)
 
-Choose the sample workspace or connect a local project. It looks a little like a login page, but **there is no
-sign-in yet**.
+Developers sign in with their own account. The password is typed on the page of the sign-in service, so Gatehouse never
+sees it. Without signing in, only the front page opens. After that this page shows **your own** projects, and the example
+with made-up data. Another developer's project looks as if it does not exist, also when you paste its address.
+
+Customers of an app, such as Alice, have accounts in another list and cannot sign in here. **Sign out** is at the bottom
+of the menu. Everything you change is recorded under your account, so no page asks for your name any more.
 
 ### Overview (`/overview`)
 
@@ -212,9 +216,9 @@ refused call should say "No".
 
 The button at the top right says **Example data** or **Your project**. It opens the list of projects, with **New
 project**. The form asks for the app's name, a short name for the link, the app's address, an owner contact, what
-customers may do, and who is filling it in. The address must be `https://`, or an app on this computer.
+customers may do. The project belongs to whoever is signed in. The address must be `https://`, or an app on this computer.
 
-**Project settings** shows the same details and saves changes, with the name of the person. It also names the setting
+**Project settings** shows the same details and saves changes, under the account of the person. It also names the setting
 in `.env` where the app's key goes. The key is never typed on the website. A new project has no code connected, so
 there is nothing to analyze yet.
 
@@ -268,7 +272,7 @@ the service may keep it. Nothing starts before the developer ticks the box. Who 
 the AI service or the notice changes, the box comes back.
 
 If the code may hold a password, a key or another secret, the analysis stops and **nothing is sent to the AI**. The page
-shows which file and line to fix. A harmless value can be marked as "not a secret", with a name and a reason. There is a
+shows which file and line to fix. A harmless value can be marked as "not a secret", with a reason. Who did it is recorded. There is a
 box to select all, and one button for all findings in test files. It lists those files first, because real keys end up in
 tests too.
 
@@ -332,7 +336,7 @@ versions, the five checks and the call records. About 500 automated tests cover 
 
 **Not ready yet:**
 
-- **Real sign-in,** for developers and for customers. It must exist before any real data goes online.
+- **Real sign-in for customers.** Developers have one since slice 18. It must exist before any real data goes online.
 - **The quality test** with the planned AI model. It costs money and waits for funding.
 
 **Next:** a rehearsal of the full demo.

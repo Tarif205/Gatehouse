@@ -35,7 +35,6 @@ export function IdentityChoice({
         header: text("header"),
         audience: text("audience"),
         appChecks: form.has("appChecks"),
-        by: text("by"),
       });
     },
   });
@@ -117,10 +116,6 @@ export function IdentityChoice({
                 I made sure that my app checks this pass on every call, and refuses the call without a valid
                 one.
               </span>
-            </label>
-            <label>
-              Your name
-              <input name="by" required maxLength={100} placeholder="Recorded with the choice" />
             </label>
             {send.isError && <p role="alert">{send.error.message}</p>}
             {send.isSuccess && <p role="status">Saved. It counts from the next version you publish.</p>}

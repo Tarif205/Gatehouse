@@ -20,12 +20,16 @@ import type { Analysis } from "../../request-handler/src/analyses.js";
 import type { AnalysisSetup } from "../../request-handler/src/analysis-jobs.js";
 import { makeSql } from "../../request-handler/src/db.js";
 import { createAccessApi } from "../../request-handler/src/server.js";
+import { noSignIn, signedInFetch } from "../../request-handler/tests/signed-in.js";
 import { push } from "../../tool-runtime/src/db/push.js";
 import { seed } from "../../tool-runtime/src/db/seed-helpdesk.js";
 import { connect } from "../src/db.js";
 import { claimNextJob, failLostJobs, finishJob, WORKER_SILENT_SECONDS } from "../src/job-runner.js";
 import { announce, workOnce } from "../src/worker.js";
 import { agree, RECORDED, recordedModel } from "./recorded-model.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const FREE = { provider: "ollama", modelId: "free-model", grade: "smoke-test-only" } as const;
@@ -37,7 +41,7 @@ beforeAll(async () => {
   await push();
   sql = connect();
   apiSql = makeSql();
-  api = createAccessApi(apiSql).listen(0, "127.0.0.1");
+  api = createAccessApi(apiSql, noSignIn).listen(0, "127.0.0.1");
   await new Promise((r) => api.once("listening", r));
 });
 afterAll(async () => {
@@ -111,9 +115,8 @@ it("1. a request becomes one waiting job, with the source the project was set up
   });
 });
 
-it("2. the browser cannot choose what is read, and must say who asks", async () => {
+it("2. the browser cannot choose what is read", async () => {
   expect((await start({ requestedBy: "sara", sourceSubpath: "../secrets" })).status).toBe(422);
-  expect((await start({ requestedBy: " " })).status).toBe(422);
   expect((await read()).analyses).toEqual([]);
 });
 
@@ -149,7 +152,7 @@ it("4. a project without code, or no project at all, starts nothing", async () =
     body: { error: expect.stringContaining("no code connected") },
   });
   expect((await read()).source).toBeNull();
-  expect((await start(undefined, "nobody")).status).toBe(409);
+  expect((await start(undefined, "nobody")).status).toBe(404);
 });
 
 it("5. the worker takes it from submitted to running to ready, and the results are there", async () => {

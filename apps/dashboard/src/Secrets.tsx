@@ -3,7 +3,7 @@ import { ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import type { PossibleSecret } from "./analyses";
 
-export type NotSecretsBody = { ids: number[]; decidedBy: string; reason: string; testFilesOnly?: true };
+export type NotSecretsBody = { ids: number[]; reason: string; testFilesOnly?: true };
 
 /** Why an analysis was stopped before anything was sent, and the ways forward. */
 export function Secrets({
@@ -124,13 +124,13 @@ function Mark({
   mark,
 }: {
   label: string;
-  mark: (who: { decidedBy: string; reason: string }) => Promise<void> | undefined;
+  mark: (why: { reason: string }) => Promise<void> | undefined;
 }) {
   const save = useMutation({
     mutationFn: async (form: FormData) => {
-      const text = (name: string) => String(form.get(name) ?? "").trim();
-      if (!text("actor") || !text("reason")) throw Error("Enter your name and a reason.");
-      await mark({ decidedBy: text("actor"), reason: text("reason") });
+      const reason = String(form.get("reason") ?? "").trim();
+      if (!reason) throw Error("Enter a reason.");
+      await mark({ reason });
     },
   });
   return (
@@ -141,16 +141,10 @@ function Mark({
       }}
     >
       <p>Your name and reason are recorded, and the values are still removed before anything is sent.</p>
-      <div className="pair">
-        <label>
-          Your name
-          <input name="actor" maxLength={100} />
-        </label>
-        <label>
-          Reason
-          <input name="reason" maxLength={500} placeholder="For example: a made-up value for tests" />
-        </label>
-      </div>
+      <label>
+        Reason
+        <input name="reason" maxLength={500} placeholder="For example: a made-up value for tests" />
+      </label>
       <button className="secondary" disabled={save.isPending}>
         {label}
       </button>

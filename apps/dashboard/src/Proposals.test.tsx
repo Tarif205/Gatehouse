@@ -296,7 +296,6 @@ describe("deciding", () => {
   });
   const reviewing = (over: Partial<Reviewing> & { review: Review }): Reviewing => ({
     slug: "shop",
-    actor: "",
     ticks: {},
     tick: () => {},
     publish: async () => {},
@@ -305,7 +304,7 @@ describe("deciding", () => {
   });
   const form = (r: ReviewedTool, proposal: Proposal = passed, status = "draft") =>
     renderToStaticMarkup(
-      <Decide proposal={proposal} reviewed={r} review={review([r], status)} actor="" send={async () => {}} />,
+      <Decide proposal={proposal} reviewed={r} review={review([r], status)} send={async () => {}} />,
     );
 
   it("offers approval, and does not ask per tool how the app learns who the customer is", () => {
@@ -561,11 +560,7 @@ describe("deciding", () => {
       const page = (tools: ReviewedTool[], canKeep = true) =>
         renderToStaticMarkup(
           <QueryClientProvider client={new QueryClient()}>
-            <Changes
-              review={{ ...review(tools), live: lives }}
-              actor="sara"
-              {...(canKeep && { keep: async () => {} })}
-            />
+            <Changes review={{ ...review(tools), live: lives }} {...(canKeep && { keep: async () => {} })} />
           </QueryClientProvider>,
         );
       expect(page(all)).not.toContain("Keep the live wording");
@@ -576,7 +571,6 @@ describe("deciding", () => {
       });
       expect(page([renamed])).toContain("Keep the live wording");
       expect(page([renamed])).toContain("and then its customers keep their access");
-      expect(page([renamed])).toContain('value="sara"');
       expect(page([renamed], false)).not.toContain("Keep the live wording");
       const reworded = named("reworded", {
         comparison: "unchanged",
@@ -667,7 +661,6 @@ describe("deciding", () => {
         inputs: '{"type":"object","properties":{}}',
         confirm: "no",
         repeat: "yes",
-        actor: "sara",
         ...over,
       };
       for (const [k, v] of Object.entries(all)) f.set(k, v);
@@ -675,7 +668,6 @@ describe("deciding", () => {
     };
     expect(approval(fields())).toEqual({
       decision: "approve",
-      decidedBy: "sara",
       tool: {
         toolName: "make_thing",
         description: "d",

@@ -32,11 +32,13 @@ import {
   BookOpen,
   Settings2,
   MessagesSquare,
+  LogOut,
 } from "lucide-react";
 import "@fontsource-variable/inter";
 import "./style.css";
 import Home from "./Home";
-import { Signal, Workspace } from "./Workspace";
+import { Signal, SignInPage, Workspace } from "./Workspace";
+import { type Me, signOut, whoAmI } from "./session";
 import { preview, load, api, liveTools, exampleAccess, type Call, type Tool, type Version } from "./data";
 import { Access } from "./Access";
 import { type AccessChoices, inFull } from "./choices";
@@ -83,10 +85,22 @@ const intros: Partial<Record<Page, string>> = {
 };
 const client = new QueryClient();
 const root = createRootRoute();
-const route = createRoute({ getParentRoute: () => root, path: "/$page", component: App });
+const route = createRoute({ getParentRoute: () => root, path: "/$page", component: SignedIn });
 const index = createRoute({ getParentRoute: () => root, path: "/", component: Home });
 const router = createRouter({ routeTree: root.addChildren([index, route]) });
-function App() {
+/** Every page except the front page. Until it is known who is there, none of them is shown. */
+function SignedIn() {
+  const me = useQuery<Me | null>({
+    queryKey: ["me"],
+    queryFn: whoAmI,
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  if (me.isPending) return <p className="waiting">Loading…</p>;
+  if (!me.data) return <SignInPage search={window.location.search} problem={me.error?.message} />;
+  return <App me={me.data} />;
+}
+function App({ me }: { me: Me }) {
   const params = useParams({ strict: false });
   const entering = params.page === "login";
   const page: Page = Object.hasOwn(pages, params.page || "") ? (params.page as Page) : "overview";
@@ -99,8 +113,7 @@ function App() {
     [limit, setLimit] = useState(20);
   /** The analysis to open on Proposed tools. 0 is the newest. */
   const [analysis, setAnalysis] = useState(0);
-  const [actor, setActor] = useState(""),
-    [busy, setBusy] = useState(false),
+  const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
   const [modal, setModal] = useState(""),
@@ -173,20 +186,16 @@ function App() {
   /** One of the developer's own projects, or the example when `next` is empty. */
   function open(next: string, made = false) {
     setSlug(next);
-    setActor("");
     go(made ? "settings" : "overview"); // the settings say what a new project still needs
     if (made) setMessage("Project created");
   }
-  async function save(form: FormData) {
-    const field = (key: string) => String(form.get(key) || "").trim();
-    const by = field("actor");
-    if (!by) return setError("Enter your name for the change record.");
-    setActor(by);
+  const leave = () => signOut().catch((e) => setMessage((e as Error).message));
+  async function save() {
     setBusy(true);
     setError("");
     try {
       if (version) {
-        await api(slug, "rollback", { by });
+        await api(slug, "rollback", {});
       }
       if (slug) {
         await client.invalidateQueries({ queryKey: ["review", slug] });
@@ -204,17 +213,6 @@ function App() {
     setVersion(v);
     setModal("Version " + v.number);
   }
-  const actorInput = (
-    <label>
-      Your name
-      <input
-        name="actor"
-        placeholder="Recorded with the change"
-        required
-        defaultValue={actor || (!slug ? "Sara" : "")}
-      />
-    </label>
-  );
   const find = (
     <div className="search">
       <Search size={16} />
@@ -243,7 +241,7 @@ function App() {
       </React.Fragment>
     );
   });
-  if (entering) return <Workspace open={open} />;
+  if (entering) return <Workspace me={me} open={open} leave={leave} />;
   return (
     <div className="app">
       {menu && <button className="shade" aria-label="Close navigation" onClick={() => setMenu(false)} />}
@@ -262,13 +260,13 @@ function App() {
           <ChevronsUpDown size={15} />
         </button>
         <nav>{nav}</nav>
-        <button className="account" title="Switch workspace" onClick={() => go("login")}>
-          <span className="avatar">{slug ? "L" : "S"}</span>
+        <button className="account" title="Sign out" onClick={leave}>
+          <span className="avatar">{me.name.slice(0, 1).toUpperCase()}</span>
           <div>
-            <b>{slug ? "Local workspace" : "Sara Chen"}</b>
-            <small>Switch workspace</small>
+            <b>{me.name}</b>
+            <small>Sign out</small>
           </div>
-          <ChevronsUpDown size={14} />
+          <LogOut size={14} />
         </button>
       </aside>
       <main>
@@ -486,7 +484,7 @@ function App() {
           key={modal}
           onSubmit={(e) => {
             e.preventDefault();
-            save(new FormData(e.currentTarget));
+            save();
           }}
         >
           {modal === "Tool details" && tool && (
@@ -553,7 +551,6 @@ function App() {
                 )
               ) : version.status === "live" && previous ? (
                 <>
-                  {actorInput}
                   <label className="flex! items-center">
                     <input type="checkbox" required className="w-auto!" />I want to go back to version{" "}
                     {previous.number}, with its tools and permissions as they were then. Whoever is denied now

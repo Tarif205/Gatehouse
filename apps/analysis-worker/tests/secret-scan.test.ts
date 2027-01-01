@@ -21,6 +21,7 @@ import type { Analysis } from "../../request-handler/src/analyses.js";
 import { startAnalysis } from "../../request-handler/src/analysis-jobs.js";
 import { makeSql } from "../../request-handler/src/db.js";
 import { createAccessApi } from "../../request-handler/src/server.js";
+import { noSignIn, signedInFetch } from "../../request-handler/tests/signed-in.js";
 import { push } from "../../tool-runtime/src/db/push.js";
 import { seed } from "../../tool-runtime/src/db/seed-helpdesk.js";
 import { readSource } from "../src/analyse.js";
@@ -29,6 +30,9 @@ import { draftCandidate } from "../src/discovery-agent.js";
 import { type ScanOutcome, scanText } from "../src/redact.js";
 import { workOnce } from "../src/worker.js";
 import { agree, RECORDED, recordedModel } from "./recorded-model.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 const found = async (text: string, file = "src/a.ts") => {
   const out: ScanOutcome = await scanText(file, text);
@@ -175,7 +179,7 @@ beforeAll(async () => {
   await push();
   sql = connect();
   apiSql = makeSql();
-  api = createAccessApi(apiSql).listen(0, "127.0.0.1");
+  api = createAccessApi(apiSql, noSignIn).listen(0, "127.0.0.1");
   await new Promise((r) => api.once("listening", r));
 });
 beforeEach(async () => {
@@ -281,7 +285,6 @@ describe("what happens then", () => {
     const first = (await analyse()).analysis;
     const ok = { ids: [0], decidedBy: "sara", reason: "made up, for tests" };
     expect((await mark(first.number, { ...ok, reason: " " })).status).toBe(422);
-    expect((await mark(first.number, { ...ok, decidedBy: "" })).status).toBe(422);
     expect((await mark(first.number, { ...ok, ids: [0, 1] })).status).toBe(409);
     expect(await sql`select 1 from not_a_secret`).toHaveLength(0); // all of them or none
     expect((await mark(first.number, ok)).status).toBe(200);

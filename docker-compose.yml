@@ -11,3 +11,28 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  # Where people sign in. Two separate lists of accounts: Gatehouse's developers, and the customers of
+  # the HelpDesk demo app. For this computer only: "start-dev" is not for a server on the internet.
+  # `pnpm accounts:setup` makes its passwords, its database and this container.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?run pnpm accounts:setup first}
+      KC_HOSTNAME: http://localhost:8422
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?run pnpm accounts:setup first}
+      JAVA_OPTS_KC_HEAP: -Xms64m -Xmx384m
+      # Put into the two lists when they are first made. Changing one here later changes nothing.
+      DEVELOPER_SIGN_IN_SECRET: ${DEVELOPER_SIGN_IN_SECRET:?run pnpm accounts:setup first}
+      SARA_PASSWORD: ${SARA_PASSWORD:?run pnpm accounts:setup first}
+      OMAR_PASSWORD: ${OMAR_PASSWORD:?run pnpm accounts:setup first}
+      ALICE_PASSWORD: ${ALICE_PASSWORD:?run pnpm accounts:setup first}
+      BOB_PASSWORD: ${BOB_PASSWORD:?run pnpm accounts:setup first}
+    volumes: ["./fixtures/accounts:/opt/keycloak/data/import:ro"]
+    ports: ["127.0.0.1:8422:8080"]
+    mem_limit: 900m

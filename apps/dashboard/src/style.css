@@ -948,6 +948,9 @@ form select {
   font-size: 15px;
   margin: 6px 0 27px;
 }
+.waiting {
+  padding: 44px;
+}
 .entryPane button {
   width: 100%;
   padding: 15px 18px;

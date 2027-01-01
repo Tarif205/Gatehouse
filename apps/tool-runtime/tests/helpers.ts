@@ -4,6 +4,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { makeDb } from "../src/db/client.js";
 import { forgetIdentityKey, generateIdentityKeyPair, mintIdentityToken } from "../src/identity-token.js";
 import { createRuntime } from "../src/server.js";
+import { signedInFetch } from "../../request-handler/tests/signed-in.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 export const HELPDESK_PORT = 4101;
 export const APP_KEY = "helpdesk-test-app-key";
@@ -81,7 +85,10 @@ export async function startRequestHandler(): Promise<ChildProcess> {
       ...process.env,
       PORT: undefined,
       REQUEST_HANDLER_PORT: String(REQUEST_HANDLER_PORT),
-      ALLOW_UNAUTHENTICATED_ACCESS_API: "yes-local-only",
+      // Enough to start. These tests sign in straight in the database (signed-in.ts).
+      GATEHOUSE_URL: "http://127.0.0.1:5173",
+      DEVELOPER_SIGN_IN_URL: "http://127.0.0.1:1/none",
+      DEVELOPER_SIGN_IN_SECRET: "not-used-in-tests",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
