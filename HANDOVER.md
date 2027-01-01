@@ -4,7 +4,7 @@
 A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27).
 Alice and Bob use the published tools on a demo page (§28). The work now follows the 17-slice plan in §29. No budget for paid services until funding: do not plan or run anything paid.**
 
-**The newest state is always in the last section. That is §44 now: slice 16, NestJS, 1 Jan 2027.**
+**The newest state is always in the last section. That is §45 now: slice 17, Next.js, 1 Jan 2027.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -2333,3 +2333,113 @@ page said who kept them. A warning with forty names can be read on a phone. No e
 - **No real analysis was run on the AI for this slice.** How well the free model reads NestJS code is not known yet.
 
 **Next:** slice 17, Next.js, when the owner says so.
+
+---
+
+## 45. Slice 17: Next.js routes, and no copy of a developer's code left behind, 1 Jan 2027
+
+Slice 16 is merged (pull request 16). **The owner ran the real Groq analysis on the NestJS sample:** 7 operations, and the AI
+flagged the cancel route. The owner will analyze Express and Fastify projects again before publishing from them.
+Slice 17 is on `feature/nextjs`. It is the last slice of the plan in section 29.
+
+**Decided by the owner:**
+- **A field for what stands in front of every address**, after this slice. Gatehouse first looks for it in the app's own
+  startup code, and asks the developer only when it cannot be found there.
+- **Copies of a developer's code must never be left on the disk.** They are deleted as soon as an analysis finishes or fails,
+  and what is left over is deleted when Gatehouse starts.
+
+**Built, the copies** (`copies.ts`, used by `fetcher.ts` and `worker.ts`). This closes the gap that section 44 ends with:
+- A copy is deleted **as soon as its files were read**, before the AI is asked anything. Before, it stayed until the last
+  answer of the AI, which can take many minutes. It is also deleted when the analysis fails, and when the worker is stopped
+  with Ctrl+C or its window is closed. `pnpm start:demo` now waits up to five seconds for the worker, so that it can do that.
+- A program that is killed, or a computer that loses its power, cannot delete anything. So the worker deletes what was left
+  behind when it starts, and again every ten minutes. It says so in its own window.
+- A copy that another worker is using is left alone. The name of the folder has the number of its program, and a copy in use
+  gets a new date every minute.
+- Only folders with the name of a copy are deleted, and never a link with such a name.
+
+**Built, Next.js** (`next.ts`, `next-address.ts`, `next-methods.ts`, `next-request.ts`, `next-inputs.ts`), read by parsing,
+never run. `inputs-reader.ts` is the part of `inputs-read.ts` that goes through the code, in a file of its own now:
+- Both kinds of routes, `app/.../route.ts` and `pages/api/...`, in one app or in a folder of a big repository, with what
+  `next.config` says about every address (`basePath`, `trailingSlash`, `pageExtensions`). When a setting can change the start
+  of every address, or when one repository has several apps, the page says so.
+- **Each method is an operation of its own, and the code of the other methods is not sent with it.** In `pages/api` one
+  function gets every method. A check that only `POST` has would otherwise look as if `GET` had it too. What was left out is
+  marked, and a change in there is no change of this tool.
+- **When the code does not say which method it is for, the careful answer is given.** "It only reads" is only said of code in
+  which nothing looks like a change. When it cannot be told, no operation is listed, and the page names the file.
+- What a route is wrapped in (`withUser(handler)`) is sent with it. So is `middleware.ts`, called `proxy.ts` since version 16,
+  **but only for the addresses it runs for.** Its `matcher` is followed by our own code, in a time that cannot run away.
+- **What may be a check goes first** when not everything fits into one question: a helper that is called like a check, or that
+  is handed the request, goes before what only does the work. Next.js has no place of its own for checks.
+- **Which inputs a route takes.** Nobody tells Next, so each route takes its request apart by itself. The body, the query
+  and the address are followed through the code, into the app's own functions and through what a route is wrapped in. Where a
+  Zod, TypeBox, Yup or Joi schema looks at the data, its names count, and whether they are needed.
+
+**Gaps closed that the other frameworks had too:**
+- **An input that never arrives is said now.** Gatehouse sends every input of a `GET` or `DELETE` in the address, and every
+  input of a `POST`, `PUT` or `PATCH` in the body. An app that takes `?id=` from the address of a `POST` never gets it. The tool
+  has a note now: "this tool cannot work yet". Nothing was changed in how a call is sent. See the known limits.
+- An input was called needed when the code answers without it: `if (!term) return res.json([])`. It is optional now.
+- What the code puts into the body by itself, such as `body.slug = params.slug`, is no longer asked for.
+- A function with more than one header (an overload) was sent without its code. So a check that is written like that was
+  not seen by the AI.
+- The oldest reader, which looks at what the code compares, took a page's own `await fetch("/orders")` for a route of the
+  app, and so it did with programs that are only there for tests.
+- A call to a function of the app's own that is named `get`, such as `get("status")`, stopped the whole analysis.
+
+**Samples:** `next-shop` is a whole app now with 7 operations, and one file that is reported (`pictures/[...path]`). **Planted in it:
+`GET /api/orders` gives the orders of every customer.** The code and the README do not say so, because an AI reads them.
+`koa-shop` is new and takes over as the framework that cannot be read yet.
+
+**Tried on twelve public Next.js projects from GitHub**, read only, nothing was run or sent to an AI: `formbricks` 516
+operations, `inbox-zero` 377, `papermark` 361, `dub` 285, `umami` 214, `saas-starter-kit` 60, `linen` 47, `langfuse` 45,
+`nextacular` 24, `ai-chatbot` 15, `taxonomy` 8, `saas-starter` 4. Together 1,956. A second script, which only looks at the
+names of files and of what they export, found none that Gatehouse had missed. 17 of them are too long for one question, and
+say so. Our own `matcher` gave the same answer as the package that Next uses in all of about 94,000 tries.
+
+**The fourteen projects of the earlier slices were read again, and compared with `main`.** Nine are the same to the letter. In
+FlowForge seven routes are gone that were only in folders with tests. The other four have the same routes with the same code,
+and some of their inputs are marked now as never arriving. In `immich` the inputs of 27 routes are read better, and 13 say
+"cannot work yet": a `DELETE` that takes its inputs from the body.
+
+**Found by reading those projects, and by breaking the code on purpose:**
+- The place of a route was the first line that names its method. For `if (req.method !== "POST") return no()` the AI never
+  gets that line, so no draft could show where its evidence is. Now it is the first such line that is sent.
+- A route that sends a mail, or that hands the work to a function called `use...`, could be taken for one that only reads.
+- A method that the code names, but that could not be told apart from the others, was left out without a word.
+- `if (!schema.safeParse(body).success) return bad(400)` was not seen as a refusal, so its inputs were not called needed.
+- An object that the code makes, and takes apart again with `...rest`, gave "compare the inputs" for no reason.
+
+**Verified:** 2738 tests pass (513 runtime, 2114 worker, 111 dashboard), typecheck clean. More than 660 rules of the new code
+were broken on purpose, one at a time. 203 of them no test noticed at first. Now each has a test, or it did nothing and was
+taken out. One is left that makes no difference: it only saves time.
+Ctrl+C was pressed for real while a copy was there, and the window of a program with a copy was closed for real. The copy was
+gone each time.
+In a real browser on a copy of the local database, with a stand-in for Groq, on a computer and on a phone: the Next.js sample
+gave 7 operations and the one file that is not read, and the Koa sample said "Not supported yet". No errors.
+The saved marks of older tools did not change: they are the same for all 122 routes of four samples and six public projects.
+So this update does not take the button "Keep the live wording" away from any of them.
+
+**Known limits:**
+- **An app that takes inputs from the address of a `POST`, `PUT` or `PATCH`, or from the body of a `GET` or `DELETE`, has tools that
+  cannot work yet.** They say so. To fix it, Gatehouse would have to remember for each input where it is sent. That changes
+  how a call is made, so it is for the owner to decide.
+- Not read, and reported: one file for many addresses (`[...slug]`), routes in `.jsx` files, tRPC, GraphQL, Hono, next-connect,
+  and Server Actions, which only the app's own pages can call.
+- Not read, and **not** reported: `rewrites` and `redirects` in `next.config`. The routes themselves are listed.
+- **Code in another package of the same repository is named and not followed.** In big repositories many schemas are in
+  there, so those routes say "compare the inputs". Following them would be worth a slice of its own.
+- A wrapper that is longer than the room in one question is only named.
+- One handler for `GET` and `POST` that reads the body has those names at its `GET` too, as inputs that never arrive.
+- A method that a handler names only to count or to log it can be listed as an operation.
+- A query that is passed on whole as text, and names that are worked out while the program runs, are not seen.
+- A part that is taken out of a schema, such as `Order.shape.id`, counts as needed, also when it is not.
+- **No real analysis was run on the AI for this slice.** How well the free model reads Next.js code is not known yet.
+
+**For whoever works on the owner's laptop:** it stopped once in the middle of this slice. Nothing was lost, because every part
+was already committed. Its drive C: is full (0.4 GB free on 1 Jan 2027), and the tests write many small files. Run them with
+`TMP` and `TEMP` set to a folder in the ignored `.tmp`, and not more than two or three at the same time.
+
+**Next, when the owner says so:** the field for what stands in front of every address, with the search in the startup code
+first. After that "Connect GitHub" for real developers, together with a sign-in for developers.
