@@ -17,10 +17,11 @@
 import { posix } from "node:path";
 import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
-import { declared, type Found, type Imported, type Parsed, parse } from "./modules.js";
+import { declared, type Imported, type Parsed, parse } from "./modules.js";
 import { appAddress, mayRunFor, type NoAddress, pagesAddress, withSlash } from "./next-address.js";
 import { type Answer, NextMethods, type Said } from "./next-methods.js";
 import { type Handler, METHODS } from "./next-request.js";
+import type { Named } from "./shapes.js";
 import {
   ABOUT_PERSON,
   type AppRoute,
@@ -47,6 +48,23 @@ export type NextRoute = AppRoute & {
   near: ReadonlyMap<ts.Node, number>;
   /** What the developer is told at this one tool. */
   said: RouteNote[];
+  asks: Asks;
+};
+/** What the reader of a route's inputs asks about the code. */
+export type Asks = {
+  isRequest(n: ts.Expression): boolean;
+  /** Whether a parameter is given the request, or something that has it in it. */
+  isGiven(n: ts.Node): boolean;
+  valueOf(n: ts.Expression): ts.Node | undefined;
+  /** The names in a schema. Undefined when it is none, or one that we cannot read. */
+  namesIn(n: ts.Expression): Named[] | undefined;
+  isMethod(n: ts.Expression): boolean;
+  /** Whether a condition is met for the method of this route. Undefined when that is not only up to the method. */
+  isMet(n: ts.Expression): boolean | undefined;
+  /** The calls that its handler is given to: `withUser(handler)`. */
+  around: readonly ts.CallExpression[];
+  /** The names in its address. The older kind of route finds them in `req.query`. */
+  inQuery: readonly string[];
 };
 export type NextApp = { routes: NextRoute[]; notes: RouteNote[] };
 
@@ -462,7 +480,20 @@ class Reader extends NextMethods {
             },
           ]
         : [],
+      asks: this.asksFor(f, mine, method),
     });
+  }
+  private asksFor(f: File, handlers: readonly Handler[], method: string): Asks {
+    return {
+      isRequest: (n) => this.isRequest(n),
+      isGiven: (n) => this.requests.has(n),
+      valueOf: (n) => this.value(n, this.fileOf(n))?.node,
+      namesIn: (n) => this.made(n, this.fileOf(n)),
+      isMethod: (n) => this.isMethod(n),
+      isMet: (n) => this.holds(n, this.fileOf(n), method),
+      around: [...new Set(handlers.flatMap((h) => (h.isAround ? [] : (h.within ?? []))))],
+      inQuery: f.isPages ? [...f.raw.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1] as string) : [],
+    };
   }
   /** Whether a package gets the request and finds out by itself what is asked: tRPC, GraphQL. */
   private isHandedOn(e: Export, handlers: readonly Handler[]): boolean {

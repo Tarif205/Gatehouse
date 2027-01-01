@@ -60,7 +60,7 @@ type Answers = { answers: Answer[]; unclear?: "unread" | "unsaid" | "others" };
 export class NextMethods extends NextRequest {
   // --- what is asked about the method ---------------------------------------------------------
 
-  private isMethod(raw: ts.Expression): boolean {
+  protected isMethod(raw: ts.Expression): boolean {
     const n = plain(raw);
     if (ts.isCallExpression(n)) {
       const on = ts.isPropertyAccessExpression(n.expression) ? n.expression : undefined;
@@ -117,7 +117,7 @@ export class NextMethods extends NextRequest {
   }
 
   /** Whether a condition is met for a method. Undefined when that is not only up to the method. */
-  private holds(raw: ts.Expression, file: Parsed, method: string): boolean | undefined {
+  protected holds(raw: ts.Expression, file: Parsed, method: string): boolean | undefined {
     const n = plain(raw);
     if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken) {
       const is = this.holds(n.operand, file, method);
@@ -372,7 +372,7 @@ export class NextMethods extends NextRequest {
       return visit(n) ?? false;
     });
   }
-  private fileOf(n: ts.Node): Parsed {
+  protected fileOf(n: ts.Node): Parsed {
     const sf = n.getSourceFile();
     return this.files.find((f) => f.sf === sf) ?? { path: sf.fileName, sf, anchored: new Set() };
   }

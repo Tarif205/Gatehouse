@@ -17,6 +17,7 @@ import {
   nameOf,
   plain,
   returned,
+  takenFrom,
 } from "./values.js";
 
 export const METHODS: readonly string[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -29,10 +30,17 @@ export type VerbMap = ts.ObjectLiteralExpression;
 /**
  * A function that gets the request. `verb`: only for that method, as in a `VerbMap`, which `of` is.
  * `isAround`: it is what another one is wrapped in, `callee` is its name there, and `away` how many calls
- * from the route that is.
+ * from the route that is. `within` are the calls that one is given to: `withUser(handler)`.
  */
 export type Handler = { fn: AnyFunction; file: Parsed } & How;
-type How = { verb?: string; of?: VerbMap; isAround?: true; callee?: ts.Node; away?: number };
+type How = {
+  verb?: string;
+  of?: VerbMap;
+  isAround?: true;
+  callee?: ts.Node;
+  away?: number;
+  within?: readonly ts.CallExpression[];
+};
 
 const REQUEST = /^_?req(uest)?$/i;
 /** Under these names an object has a function that gets the request: `createRoute({ fn: async ({ query }) => ... })`. */
@@ -41,7 +49,7 @@ const MOST_DEEP = 6;
 
 export class NextRequest extends Shapes {
   /** Parameters that are given the request, or something that has it in it. */
-  private readonly requests = new Set<ts.Node>();
+  protected readonly requests = new Set<ts.Node>();
   /** For each call that hands the request on, the function that gets it. */
   protected readonly hands = new Map<ts.Node, Handler>();
   private readonly traced = new Set<ts.Node>();
@@ -75,7 +83,8 @@ export class NextRequest extends Shapes {
         const wraps = this.givenBy(node.expression, v.file).flatMap((f) =>
           this.handlersIn(f.node, f.file, around, depth + 1),
         );
-        return [...wraps, ...given.flatMap((a) => (isPlainData(a) ? [] : next(a)))];
+        const inside: How = { ...as, within: [...(as.within ?? []), node] };
+        return [...wraps, ...given.flatMap((a) => (isPlainData(a) ? [] : next(a, inside)))];
       }) ?? []
     );
   }
@@ -160,8 +169,6 @@ export function calleeOf(call: ts.CallExpression): ts.Node {
   const e = plain(call.expression);
   return ts.isCallExpression(e) ? calleeOf(e) : e;
 }
-/** `{ query: q }` takes it from `query`. */
-const takenFrom = (e: ts.BindingElement) => (e.propertyName ?? e.name).getText().replace(/^["']|["']$/g, "");
 /** Certainly no handler, so nobody has to look in it. */
 const isPlainData = (n: ts.Node) =>
   ts.isStringLiteralLike(n) || ts.isNumericLiteral(n) || ts.isArrayLiteralExpression(n);

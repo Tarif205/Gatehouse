@@ -99,6 +99,9 @@ export const constructorOf = (c: ts.ClassLikeDeclaration) =>
   c.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && !isOverload(m));
 /** What a property is called, with or without quotes. */
 export const nameOf = (n: ts.PropertyName) => n.getText().replace(/^["']|["']$/g, "");
+/** `{ query: q }` takes it from `query`. */
+export const takenFrom = (e: ts.BindingElement) =>
+  (e.propertyName ?? e.name).getText().replace(/^["']|["']$/g, "");
 /** The `check` of `{ check, db }`, or the whole when it has no such part. */
 export const partOf = (whole: ts.Node, name: string | undefined): ts.Node =>
   (ts.isObjectLiteralExpression(whole) &&
