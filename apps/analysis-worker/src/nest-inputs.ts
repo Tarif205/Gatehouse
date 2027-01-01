@@ -36,7 +36,7 @@ export class NestInputs extends NestLinks {
         given.push({ param, from, ...(name !== undefined && { name }) });
         if (name !== undefined) {
           if (isRefusedWithout(rest))
-            schema.inputs.push({ name, need: "needed", from: [from], ...spot({ file, node: param }) });
+            schema.inputs.push({ name, need: "needed", ...spot({ file, node: param }) });
           return;
         }
         const how = { isChecked: isChecked || [d, ...pipes].some((p) => this.isChecking(p)) };

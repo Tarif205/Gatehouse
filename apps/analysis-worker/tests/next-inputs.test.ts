@@ -62,6 +62,13 @@ describe("the body", () => {
     ],
     ["as text", "const body = JSON.parse(await request.text());\nsave(body.id);", "id"],
     ["a copy of it", "const body = await request.clone().json();\nsave(body.id);", "id"],
+    ["of a copy of all", "const body = await new NextRequest(request).json();\nsave(body.id);", "id"],
+    [
+      "of a new request for the same",
+      "const again = new Request(request.url, { body: text });\nsave((await again.json()).id);",
+      "id",
+    ],
+    ["but not of another one", "const other = new Request(OTHER);\nsave((await other.json()).id);", ""],
     ["with an else", "const { note = '' } = await request.json();\nsave(note);", "note?"],
     [
       "refused without it",
@@ -88,6 +95,11 @@ describe("the body", () => {
   it("whatever the request is called, and only that", () => {
     const text = `export async function POST(r, { params }) {\n  const input = await r.json();\n  const other = await fetch(url);\n  const body = await other.json();\n  save(input.id, body.total);\n}`;
     expect(asks({ "app/api/a/route.ts": text }, "POST")).toBe("id");
+  });
+  it("of the older kind: taken out of the request where that comes in", () => {
+    const text =
+      'export default async function handler({ method, body }, res) {\n  if (method !== "POST") return res.status(405).end();\n  save(body.id);\n}';
+    expect(asks({ "pages/api/a.ts": text }, "POST")).toBe("id");
   });
   it("in a function that one call makes the route of, whatever that gives besides", () => {
     const text =
@@ -135,6 +147,12 @@ describe("the query", () => {
   ])("of the older kind: %s", (_name, body) => {
     expect(asks(pages(body, { method: "GET" }), "GET")).toBe("q?");
   });
+  it.each([
+    ["another address", "const q = new URL(OTHER).searchParams.get('q');"],
+    ["something that is made for another one", "const q = new URLSearchParams(OTHER).get('q');"],
+  ])("not of %s", (_name, body) => {
+    expect(get(`${body}\nreturn Response.json(find(q));`)).toBe("");
+  });
   it("what is in the address itself is no input of the query", () => {
     expect(
       asks(
@@ -177,11 +195,25 @@ describe("a schema that looks at it", () => {
   ])("says every name, and whether it is needed: %s", (_name, body) => {
     expect(post(`${body}\nsave(order, order.extra);`)).toBe("id! note?");
   });
+  it.each([
+    ["when it is asked at once", "if (!Order.safeParse(body).success) return bad(400);"],
+    ["when something is asked about what it gives", "if (Order.parse(body).note) tell();"],
+  ])("decides what is needed, also %s", (_name, check) => {
+    expect(post(`const body = await request.json();\n${check}\nsave(body.id);`)).toBe("id! note?");
+  });
+  it("one that is given to something that does not look with it says nothing", () => {
+    expect(post("const body = await request.json();\nkeep(Order, body);")).toBe("+");
+  });
   it("one that refuses nothing says what there is, and that nobody has to give it", () => {
     expect(post("const read = Order.safeParse(await request.json());\nsave(read.data);")).toBe("id? note?");
     expect(
       post(
         "const read = Order.safeParse(await request.json());\nif (!read.success) return Response.json([]);\nsave(read.data);",
+      ),
+    ).toBe("id? note?");
+    expect(
+      post(
+        "const read = Order.safeParse(await request.json());\nif (!user) return bad(401);\nsave(read.data);",
       ),
     ).toBe("id? note?");
   });
@@ -197,6 +229,12 @@ describe("a schema that looks at it", () => {
       ),
     ).toBe("id? note?");
     expect(post("const body = await request.json();\nLIVE && Order.parse(body);")).toBe("id? note?");
+    expect(post("const order = (await draft()) ?? Order.parse(await request.json());\nsave(order);")).toBe(
+      "id? note?",
+    );
+    expect(
+      post("const body = await request.json();\nswitch (kind) { case 'order': save(Order.parse(body)); }"),
+    ).toBe("id? note?");
     expect(post("try { work(); } catch { Order.parse(await request.json()); }")).toBe("id? note?");
   });
   it("whether the method is right is no such question", () => {
@@ -217,7 +255,7 @@ describe("a schema that looks at it", () => {
     ).toBe("page! size?");
     expect(
       get(
-        "const { searchParams } = new URL(request.url);\nconst p = Page.parse({ page: searchParams.get('page'), size: searchParams.get('size') ?? undefined });\nreturn list(p);",
+        "const { searchParams } = new URL(request.url);\nconst p = Page.parse({ page: searchParams.get('page') ?? undefined, size: searchParams.get('size') });\nreturn list(p);",
       ),
     ).toBe("page! size?");
     expect(
@@ -245,6 +283,25 @@ describe("a schema that looks at it", () => {
       get("const p = Page.parse({ page: Number(request.nextUrl.searchParams.get('at')) });\nreturn list(p);"),
     ).toBe("at!");
   });
+  it.each([
+    [
+      "under a name",
+      "const at = request.nextUrl.searchParams.get('at');\nlist(Page.parse({ page: at }));",
+      "at!",
+    ],
+    [
+      "when wrong data is no reason to stop",
+      "const read = Page.safeParse({ page: request.nextUrl.searchParams.get('at') });\nlist(read.data);",
+      "at?",
+    ],
+    [
+      "with something else in its place",
+      "const { at = 1 } = Object.fromEntries(request.nextUrl.searchParams);\nlist(Page.parse({ page: at }));",
+      "at?",
+    ],
+  ])("but what it puts in may be an input: %s", (_name, body, expected) => {
+    expect(get(body)).toBe(expected);
+  });
   it("one of what goes out, or of something else, says nothing", () => {
     expect(
       post(
@@ -257,12 +314,34 @@ describe("a schema that looks at it", () => {
         "const sendOrderResponse = z.object({ total: z.number() });",
       ),
     ).toBe("id");
+    expect(
+      post(
+        "const { id } = await request.json();\nreturn sendJson(request, OrderResponse, find(id));",
+        "const OrderResponse = z.object({ total: z.number() });",
+      ),
+    ).toBe("id");
   });
   it("one that we cannot read is said", () => {
     expect(
       post(
         "const order = Unseen.parse(await request.json());\nsave(order);",
         'import { Unseen } from "elsewhere";',
+      ),
+    ).toBe("+");
+  });
+  it("of one that we cannot read, what the code does with the data says the names", () => {
+    const more = 'import { Unseen } from "elsewhere";';
+    expect(
+      post(
+        "const read = Unseen.safeParse(await request.json());\nif (!read.success) return bad(read.error.message);\nsave(read.data.id);",
+        more,
+      ),
+    ).toBe("id");
+    // This word is for many things: what it gives may be the data, or only how it went.
+    expect(
+      post(
+        "const { error, value } = Unseen.validate(await request.json());\nif (error) return bad(400);\nsave(value.id);",
+        more,
       ),
     ).toBe("+");
   });
@@ -285,8 +364,22 @@ describe("a schema in what the route is wrapped in", () => {
     ["under a longer name", "withApi({ requestBodySchema: Order }, async (request, { body }) => save(body))"],
     ["given by itself", "withApi(Order, async (request, { body }) => save(body))"],
     ["in a chain", "route().body(Order).handler(async (request, { body }) => save(body))"],
+    [
+      "whatever else is done with it",
+      "withApi({ body: Order, handler: async ({ body }) => save(body.id, body.extra) })",
+    ],
   ])("%s", (_name, call) => {
     expect(wrapped(call)).toBe("id! note?");
+  });
+  it("one for the query says nothing about the body", () => {
+    expect(
+      wrapped(
+        "withApi({ query: Page, handler: async (request) => { const body = await request.json(); save(body.id); } })",
+      ),
+    ).toBe("id page! size?");
+  });
+  it("without one, what the handler is given goes by its name", () => {
+    expect(wrapped("withApi(async ({ parsedInput }) => save(parsedInput.body.id))")).toBe("id");
   });
   it("in a chain, each part says what it is for", () => {
     const more = "const Id = z.object({ orderId: z.number() });";
@@ -310,6 +403,9 @@ describe("a schema in what the route is wrapped in", () => {
     expect(wrapped("withApi({ response: Page, body: Order, output: Page, handler: async () => 1 })")).toBe(
       "id! note?",
     );
+    expect(
+      wrapped("withApi({ body: Order, validateResponse: { body: Page }, handler: async () => 1 })"),
+    ).toBe("id! note?");
   });
   it("one that we cannot read is said, and a word is no schema", () => {
     expect(wrapped("withApi({ body: made.up, handler: async () => 1 })")).toBe("+");
@@ -333,6 +429,21 @@ describe("functions of the app's own", () => {
     [
       "the last thing that it gives back",
       "async function load(r) { if (!r.ok) return null; const text = await r.text(); return JSON.parse(text); }",
+      "const body = await load(request);",
+    ],
+    [
+      "the last thing that it gives back, and not another one before it",
+      "async function load(r) { if (isEmpty(r)) return {}; return r.json(); }",
+      "const body = await load(request);",
+    ],
+    [
+      "the last thing that it gives back, when that is not nothing",
+      "async function load(r) { if (isJson(r)) return r.json(); return null; }",
+      "const body = await load(request);",
+    ],
+    [
+      "in a try, also when it gives something else when that fails",
+      "async function load(r) { try { return await r.json(); } catch { return {}; } }",
       "const body = await load(request);",
     ],
     [
@@ -378,12 +489,37 @@ describe("functions of the app's own", () => {
     const more = 'import { getSearchParams, parseQuery } from "kit";';
     expect(get("const { q } = getSearchParams(request);\nreturn list(q);", more)).toBe("q?");
     expect(get("const { q } = getSearchParams(request.url);\nreturn list(q);", more)).toBe("q?");
+    expect(get("const { q } = parseQuery(request.url);\nreturn list(q);", more)).toBe("q?");
     expect(get("const { ok, data } = parseQuery(request);\nreturn list(data.q);", more)).toBe("q?");
   });
   it("one that gives something else of the request says nothing about its inputs", () => {
     const more = 'import { getTokenFromBody, getUser } from "kit";';
-    expect(post("const token = await getTokenFromBody(request);\nsave(token.sub);", more)).toBe("");
+    expect(post("const token = await getTokenFromBody(request);\nsave(token.kind);", more)).toBe("");
     expect(post("const user = await getUser(request);\nsave(user.team);", more)).toBe("");
+  });
+  it.each(["new Orders()", "container.get(Orders)"])("one of a class that we can see into: %s", (made) => {
+    const more = `class Orders { create(order) { save(order.id); } }\nconst orders = ${made};`;
+    expect(post("orders.create(await request.json());", more)).toBe("id");
+  });
+  it("one that is too long to be shown is not one that we can see into", () => {
+    const long = `function keep(order) {\n${`  doTheWork("${"x".repeat(2000)}");\n`.repeat(6)}  save(order.id);\n}`;
+    expect(post("keep(await request.json());", long)).toBe("+");
+  });
+  it("one that is given the data as it came, and also after a schema looked at it", () => {
+    const more = "function keep(order) { save(order.extra); }";
+    expect(post("const body = await request.json();\nkeep(Order.parse(body));\nkeep(body);", more)).toBe(
+      "extra id! note?",
+    );
+  });
+  it("one that we can see into goes by what it gives, and not by its name", () => {
+    const more =
+      "async function readBody(r) { const body = await r.json(); keep(body.id); return { at: now() }; }";
+    expect(post("const read = await readBody(request);\nsave(read.at);", more)).toBe("id");
+  });
+  it("one that is given the request, and elsewhere what is in it, has the request", () => {
+    const text =
+      'export default function handler(req, res) {\n  if (req.method !== "POST") return res.status(405).end();\n  keep(req.body);\n  keep(req);\n}\nfunction keep(from) { save(from.body.id); }';
+    expect(asks({ "pages/api/a.ts": text }, "POST")).toBe("id");
   });
   it("one that is given the body, or a part of an object with it", () => {
     expect(
@@ -421,6 +557,10 @@ describe("functions of the app's own", () => {
       "const all = { ...(await request.json()), at: now() };\nconst { id, at } = all;\nsave(id, at);",
     ],
     [
+      "with something that has the body in it",
+      "const all = { ...(await parseRequest(request)), at: now() };\nsave(all.body.id, all.at);",
+    ],
+    [
       "twice",
       "const some = { ...(await request.json()), at: now() };\nconst all = { ...some, user };\nsave(all.id, all.at, all.user);",
     ],
@@ -450,12 +590,24 @@ describe("functions of the app's own", () => {
       "save(all.id);",
       "+",
     ],
+    [
+      "sometimes something that we cannot see into",
+      "const all = { ...(await request.json()), ...(ok ? { by: 1 } : context) };",
+      "save(all.id);",
+      "+",
+    ],
     ["that, in parts", "const { id } = { ...context, ...(await request.json()) };", "save(id);", "+"],
     [
       "that, and its own",
       "const all = { ...(await request.json()), ...context, at: now() };",
       "save(all.at);",
       "",
+    ],
+    [
+      "that, beside the body",
+      "const all = { input: await request.json(), ...context };",
+      "save(all.input.id, all.at);",
+      "id",
     ],
   ])("with something else in it: %s", (_name, made, use, expected) => {
     expect(post(`${made}\n${use}`, "")).toBe(expected);
@@ -480,6 +632,7 @@ describe("data that is handed on whole", () => {
   it.each([
     ["in a call", "await db.insert(body);"],
     ["in a new thing", "new Order(body);"],
+    ["in a new thing, with others", "const all = { ...body, user };\nnew Order({ ...all, at: now() });"],
     ["in an object", "await db.insert({ data: body });"],
     ["in an object under its own name", "await db.insert({ body });"],
     ["with other things", "await db.insert({ ...body, user });"],
@@ -488,6 +641,7 @@ describe("data that is handed on whole", () => {
     ["with a function of its own", "body.map(save);"],
     ["with the rest", "const { id, ...rest } = body;\nsave(rest);"],
     ["by a name that is worked out", "save(body[key]);"],
+    ["in a request to somebody else", 'await fetch(new Request(OTHER, { method: "POST", body }));'],
   ])("%s, we cannot see every name", (_name, body) => {
     expect(post(body)).toMatch(/(^| )\+$/);
   });
@@ -506,6 +660,9 @@ describe("data that is handed on whole", () => {
     expect(post("keep(body);", "function keep(order) { db.insert(order); }")).toBe("+");
     expect(post("keep({ body });", "function keep({ body }) { db.insert(body); }")).toBe("+");
     expect(post("keep({ body, user });", "function keep({ user, ...rest }) { db.insert(rest); }")).toBe("+");
+    expect(
+      post("keep({ body, user });", "function keep({ body, ...rest }) { save(body.id); tell(rest); }"),
+    ).toBe("id");
   });
   it("not when a schema has said every name", () => {
     expect(post("const order = Order.parse(body);\ndb.insert(order);\ndb.insert(body);")).toBe("id! note?");
@@ -550,6 +707,11 @@ describe("data that is handed on whole", () => {
       "withBody('orders')(async (order) => save(order.id))",
     ],
     [
+      "before what it says about itself",
+      "(fn) => (name) => async (request) => fn(await request.json())",
+      "withBody(async (order) => save(order.id))('orders')",
+    ],
+    [
       "among its options",
       "(options) => async (request) => options.run(await request.json())",
       "withBody({ run: async (order) => save(order.id) })",
@@ -577,6 +739,32 @@ describe("data that is handed on whole", () => {
   ])("a wrapper gives the body to the route's own function, which has it %s", (_name, way, call) => {
     const more = `const keep = async (order) => save(order.id);\nconst withBody = ${way};`;
     expect(asks({ "app/api/a/route.ts": `${more}\nexport const POST = ${call};` }, "POST")).toBe("id");
+  });
+  it("and it is not taken for what another wrapper is given", () => {
+    const more =
+      "const withLog = (write, fn) => async (request) => { write(request.url); return fn(request); };\nconst withBody = (fn) => async (request) => fn(await request.json());";
+    const text = `${more}\nexport const POST = withLog((line) => keep(line), withBody(async (order) => save(order.id)));`;
+    expect(asks({ "app/api/a/route.ts": text }, "POST")).toBe("id");
+  });
+  it.each(["opts", "options", "config", "settings", "handlers", "callbacks", "hooks"])(
+    "what a route may give to what it is wrapped in, and does not, gets nothing: %s",
+    (name) => {
+      const ask = (call: string) =>
+        asks(
+          {
+            "app/api/a/route.ts": `const withBody = (${name}) => async (request) => { const body = await request.json(); ${name}.${call}; return ${name}.run(body); };\nexport const POST = withBody({ run: async (order) => save(order.id) });`,
+          },
+          "POST",
+        );
+      expect(ask("onRead(body)")).toBe("id");
+      expect(ask("onRead({ body })")).toBe("id");
+    },
+  );
+  it("but something else that is given there may get it", () => {
+    const more =
+      "const withBody = (db, fn) => async (request) => { const body = await request.json(); db.insert(body); return fn(body); };";
+    const text = `import { db } from "kit";\n${more}\nexport const POST = withBody(db, async (order) => save(order.id));`;
+    expect(asks({ "app/api/a/route.ts": text }, "POST")).toBe("id +");
   });
   it("what a wrapper gives a handler is no request, whatever its place", () => {
     const more =
@@ -630,9 +818,13 @@ describe("data that is handed on whole", () => {
     expect(get("return list(request.nextUrl.searchParams);")).toBe("+");
     expect(asks(pages("res.json(list(req.query));", { method: "GET" }), "GET")).toBe("+");
     expect(asks(pages("res.json(list({ ...req.query, user }));", { method: "GET" }), "GET")).toBe("+");
+    expect(asks(pages("res.json(new List({ ...req.query, user }));", { method: "GET" }), "GET")).toBe("+");
   });
   it("is said with the place where it is handed on", () => {
-    const { unclear } = readOf(route("const body = await request.json();\nawait db.insert(body);"), "POST");
+    const { unclear } = readOf(
+      route("const body = await request.json();\nawait db.insert(body);\nawait tell(body);"),
+      "POST",
+    );
     expect(unclear).toEqual({ file: "app/api/orders/[orderId]/route.ts", line: 7 });
   });
 });
@@ -665,6 +857,9 @@ describe("what the code puts in by itself", () => {
         "GET",
       ),
     ).toBe("q?");
+  });
+  it("is asked for when it was put in something else", () => {
+    expect(post("const body = await request.json();\npage.title = 'New';\nsave(body.title);")).toBe("title");
   });
   it("but what it uses to do that is", () => {
     expect(
@@ -726,6 +921,7 @@ describe("what the developer is told at the tool", () => {
     ],
   ])("%s cannot come from a tool", (_name, body) => {
     expect(told(route(body), "POST")).toEqual([expect.stringContaining(FORM)]);
+    expect(asks(route(body), "POST")).toBe("");
   });
   it("but the code may take JSON as well", () => {
     const both =

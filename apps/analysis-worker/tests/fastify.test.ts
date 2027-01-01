@@ -860,9 +860,11 @@ const paged = (more) => z.object({ page: z.number().optional(), ...more });
 const paging = ({ most }) => ({ page: z.number().max(most).optional() });
 const count = () => z.coerce.number().optional();
 const loop = loop.extend({ a: z.number() });
+const either = (x) => { if (x) return z.object({ a: z.number() }); return z.object({ b: z.number() }); };
 `;
-  const needs = (schema: string) => {
-    const code = `${MADE}app.post("/a", { schema: { body: ${schema} } }, async () => 1);`;
+  const needs = (schema: string, before = "") => {
+    const first = before && `app.post("/b", { schema: { body: ${before} } }, async () => 1);\n`;
+    const code = `${MADE}${first}app.post("/a", { schema: { body: ${schema} } }, async () => 1);`;
     const { inputs, unclear } = codeOf(code, "/a", "POST").inputs;
     const names = (need: string) =>
       inputs
@@ -879,7 +881,11 @@ const loop = loop.extend({ a: z.number() });
       ["base.strict().describe('x')", "base.refine((o) => o.a)", "base.transform(f)"],
     ],
     ["all of it may be left out", " | a b", ["base.optional()", "base.default({})", "base.nullish()"]],
-    ["every name may be", " | a b", ["base.partial()", "base.deepPartial()", "Type.Partial(B)"]],
+    [
+      "every name may be",
+      " | a b",
+      ["base.partial()", "base.deepPartial()", "Type.Partial(B)", `Type.Partial(B, { $id: "x" })`],
+    ],
     ["one name may be", "b | a", ["base.partial({ a: true })"]],
     ["one is needed again", "a | b", ["base.partial().required({ a: true })"]],
     ["all are", "b c | ", ["other.required()", "Type.Required(C)"]],
@@ -922,13 +928,21 @@ const loop = loop.extend({ a: z.number() });
       [
         "yup.object({ a: yup.string().required(), b: yup.string() })",
         "yup.object().shape({ a: yup.string().required(), b: yup.string() })",
+        "yup.object({ a: yup.string().required(), b: yup.string() }).required()",
         "Joi.object({ a: Joi.string().required(), b: Joi.string() })",
         "Joi.object().keys({ a: Joi.string().required(), b: Joi.string() })",
       ],
     ],
     ["one that is made of itself", "unclear", ["loop"]],
+    ["a function that gives one of two", "unclear", ["either(1)"]],
   ])("%s", (_name, expected, schemas) => {
     for (const s of schemas) expect(`${s} -> ${needs(s)}`).toBe(`${s} -> ${expected}`);
+  });
+  it("a function gives something else for each call of it", () => {
+    const [a, b] = ["paged({ a: z.number() })", "paged({ b: z.number() })"];
+    expect(needs(b, a)).toBe("b | page");
+    expect(needs(b, "paged()")).toBe("b | page");
+    expect(needs("paged()", a)).toBe("unclear");
   });
   it.each([
     "z.any()",

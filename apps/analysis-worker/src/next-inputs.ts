@@ -193,8 +193,7 @@ export class NextInputs extends InputsReader {
   }
   /** The `query` of `const { query } = req`, and of what a function is given. */
   private kindOfPart(e: ts.BindingElement): Kind | undefined {
-    if (e.dotDotDotToken) return undefined;
-    return this.kinds.get(e) ?? this.partOf(this.kindOfWhole(e.parent.parent), takenFrom(e));
+    return this.partOf(this.kindOfWhole(e.parent.parent), takenFrom(e));
   }
   private kindOfWhole(d: ts.Node): Kind | undefined {
     if (ts.isBindingElement(d)) return this.kindOfPart(d);
@@ -472,12 +471,7 @@ export class NextInputs extends InputsReader {
       for (const { parameters } of fns) {
         const to = parameters[i];
         if (!to || !give(to, this.kindOf(arg)) || !ts.isObjectLiteralExpression(o)) continue;
-        // save({ body }), where a rest in the pattern has what it does not name
-        const { name } = to;
-        const isKnown = !ts.isObjectBindingPattern(name) || !name.elements.some((e) => e.dotDotDotToken);
-        for (const p of o.properties) {
-          if (isKnown || (p.name && givenAs(to, nameOf(p.name)))) this.handed.add(p);
-        }
+        for (const p of o.properties) this.handed.add(p); // save({ body })
       }
     });
   }
@@ -515,9 +509,7 @@ export class NextInputs extends InputsReader {
     }
     const whole = ts.isForOfStatement(n) || ts.isSpreadAssignment(n) ? [n.expression] : [value];
     for (const x of ts.isArrayLiteralExpression(n) ? n.elements : whole) {
-      const kind = x && this.kindOf(x);
-      // { ...input, user }: what is done with this one is done with `input`
-      const from = typeof kind === "object" && ts.isSpreadAssignment(n) ? undefined : this.lostIn(kind);
+      const from = x && this.lostIn(this.kindOf(x));
       if (from) this.hide(n, from);
     }
   }
@@ -531,8 +523,10 @@ export class NextInputs extends InputsReader {
     if ((ts.isVariableDeclaration(n) || ts.isParameter(n)) && ts.isObjectBindingPattern(n.name)) {
       const of = this.kindOfWhole(n);
       if (typeof of !== "object") return;
+      const others = of.properties.filter((p) => !p.name || !givenAs(n, nameOf(p.name)));
+      const rest = this.eitherOf(others.flatMap((p) => this.allIn(this.kindOfProperty(p))));
       for (const e of n.name.elements) {
-        const from = e.dotDotDotToken ? this.lostIn(of) : this.spreadIn(of, takenFrom(e));
+        const from = e.dotDotDotToken ? rest : this.spreadIn(of, takenFrom(e));
         if (from === "unsure") this.hide(e, this.lostIn(of));
         else if (from) this.takeOne(e, from);
       }
@@ -667,6 +661,9 @@ function isRefused(n: ts.CallExpression): boolean {
   const isAbout = (x: ts.Node): boolean | undefined =>
     (ts.isIdentifier(x) && names.includes(x.text)) || ts.forEachChild(x, isAbout);
   const visit = (x: ts.Node): boolean | undefined =>
-    (ts.isIfStatement(x) && saysNo(x.thenStatement) && isAbout(x.expression)) || ts.forEachChild(x, visit);
+    (ts.isIfStatement(x) &&
+      saysNo(x.thenStatement) &&
+      (contains(x.expression, n) || isAbout(x.expression))) ||
+    ts.forEachChild(x, visit);
   return visit(functionAround(d) ?? d.getSourceFile()) ?? false;
 }

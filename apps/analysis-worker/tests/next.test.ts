@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type EvidenceFile, readSource } from "../src/analyse.js";
+import { unreadFrameworks, whyNoRoutes } from "../src/frameworks.js";
 import { nextApp } from "../src/next.js";
 import { routesInSource } from "../src/reader.js";
 import { codeHash, routeCode } from "../src/route-code.js";
@@ -70,6 +71,8 @@ describe("where the routes are", () => {
       "pages/about.tsx": "export default () => 1;",
       "pages/api/bills/[id].test.ts": "export default (req, res) => res.json([]);",
       "pages/api/__tests__/x.ts": "export default (req, res) => res.json([]);",
+      "pages/api/__mocks__/x.ts": "export default (req, res) => res.json([]);",
+      "pages/api/__e2e__/x.ts": "export default (req, res) => res.json([]);",
       "pages/api/types.d.ts": "export default x;",
       "lib/api/x/route.ts": GET,
     };
@@ -711,6 +714,10 @@ describe("which methods a route of the older kind answers", () => {
       `export default wrap(async (ctx) => ${PUT.replaceAll("re", "ctx.re").replaceAll("ctx.return", "return")});`,
     ],
     [
+      "a method with all the ways to call it",
+      `class Orders {\n  work(req: Signed, res: Res): void;\n  work(req, res) ${PUT}\n}\nexport default new Orders().work;`,
+    ],
+    [
       "handed on",
       `export default function handler(req, res) { return work(req, res); }\nfunction work(req, res) ${PUT}`,
     ],
@@ -872,6 +879,52 @@ describe("only the code of this method is sent", () => {
   ])("what may still be done is sent, also behind %s", (_name, body) => {
     const get = 'if (req.method !== "GET") return res.status(405).end();\n';
     expect(codeOf(pages(get + body)).sent).toContain("mustBeAdmin(req)");
+  });
+  const CHOICE = "return ways[req.method](req, res);";
+  it.each([
+    [
+      "an if with brackets keeps them",
+      'if (req.method === "POST") { save(req.body); }\nif (req.method === "GET") res.json(mine(req));',
+      /if \(req\.method === "POST"\) \{\s*\}/,
+      /save/,
+    ],
+    [
+      "an if without them goes",
+      'if (req.method === "POST") save(req.body);\nif (req.method === "GET") res.json(mine(req));',
+      /if \(req\.method === "GET"\) res\.json/,
+      /"POST"/,
+    ],
+    [
+      "an else without them goes",
+      'if (req.method === "GET") res.json(mine(req));\nelse save(req.body);\ntell(req);',
+      /tell\(req\)/,
+      /else/,
+    ],
+    [
+      "one of two in an expression stays, because nobody can read the other half without it",
+      'if (req.method !== "GET" && req.method !== "POST") return res.end();\nres.json(req.method === "POST" ? save(req.body) : mine(req));',
+      /req\.method === "POST" \? save\(req\.body\) : mine\(req\)/,
+      /end\(\)/,
+    ],
+    [
+      "a part of an object goes with its comma",
+      `const ways = { POST: (req, res) => { save(req.body); }, GET: (req, res) => res.json(1), PUT: other };\n${CHOICE}`,
+      /ways = \{\s+GET: \(req, res\) => res\.json\(1\),\s+\}/,
+      /save|PUT/,
+    ],
+  ])("what is left of it can be read: %s", (_name, body, has, hasNot) => {
+    const { sent } = codeOf(pages(body));
+    expect(sent).toMatch(has);
+    expect(sent).not.toMatch(hasNot);
+  });
+  it("what stands between that and a helper in the same file is not sent", () => {
+    const handler = pages(
+      'if (req.method === "POST") { save(req.body); }\nif (req.method === "GET") res.json(mine(req));',
+    )["pages/api/a.ts"];
+    const text = `${handler}function other() { return otherDone; }\nfunction mine(req) { return mineDone; }\n`;
+    const { sent } = codeOf({ "pages/api/a.ts": text });
+    expect(sent).toContain("mineDone");
+    expect(sent).not.toContain("otherDone");
   });
   it("what was left out is marked, and a change of it is none for the other one", () => {
     const of = (role: string) =>
@@ -1137,6 +1190,15 @@ describe("when not everything fits", () => {
     };
     expect(taken(files, names)).toEqual(["one", "two", name]);
   });
+  it.each([
+    ["it is only named", "one(); two(); three(authOptions);", "authOptions"],
+    ["it is about who wrote something", "one(); two(); three(); getAuthor();", "getAuthor"],
+    ["it only starts like one", "one(); two(); three(); canvas();", "canvas"],
+  ])("what only looks like a check waits for its turn: %s", (_why, body, name) => {
+    const names = [...WORK, name];
+    const files = { ...route(body, names), "lib/all.ts": works + big(name, 3000) };
+    expect(taken(files, names)).toEqual(WORK);
+  });
   it("one that is two calls away comes before what the route calls itself, and one further off does not", () => {
     const names = [...WORK, "start", "checkOwner"];
     const through = (n: number) =>
@@ -1151,6 +1213,26 @@ describe("when not everything fits", () => {
     });
     expect(taken(of(1), names)).toContain("checkOwner");
     expect(taken(of(4), names)).not.toContain("checkOwner");
+  });
+  it("one that is a part of something comes as soon", () => {
+    const names = [...WORK, "start", "checkOwner"];
+    const rights = `export const rights = {\n  checkOwner() {\n${lines(3000)}    return checkOwnerDone;\n  },\n  other() { return otherDone; },\n};\n`;
+    const files = {
+      ...route("start(); one(); two(); three();", [...WORK, "start"]),
+      "lib/all.ts": `${works}export function start() { rights.checkOwner(); return startDone; }\n${rights}`,
+    };
+    expect(taken(files, names)).toEqual(["one", "two", "start", "checkOwner"]);
+    expect(codeOf(files).sent).not.toContain("otherDone");
+  });
+  it("what such a check uses is as far off as it really is", () => {
+    const names = ["start", "checkOwner", "one", "deep", "far"];
+    const calls = (name: string, other: string) =>
+      big(name, 3000).replace(`  return ${name}Done;`, `  ${other}();\n  return ${name}Done;`);
+    const files = {
+      ...route("start(); one();", ["one", "start"]),
+      "lib/all.ts": `export function start() { checkOwner(); return startDone; }\n${calls("checkOwner", "far")}${calls("one", "deep")}${big("far", 3000)}${big("deep", 3000)}`,
+    };
+    expect(taken(files, names)).toEqual(["start", "checkOwner", "one", "deep"]);
   });
   it.each([
     ["in one call", "(fn)", "", "api(list)"],
@@ -1215,6 +1297,16 @@ describe("when not everything fits", () => {
     );
     expect(taken({ ...files, "lib/all.ts": works }, ["one", "two"])).toEqual(["one", "two"]);
   });
+  it("code with a part in it that is left out is there once, and is not said to be missing", () => {
+    const run = `const run = async () => {\n  if (req.method === "POST") { save(req.body); }\n${lines(5000)}  return one();\n};`;
+    const files = pages(
+      `if (req.method !== "GET" && req.method !== "POST") return res.status(405).end();\n${run}\nres.json(await run());`,
+      'import { one } from "../../lib/all";\n',
+    );
+    const all = { ...files, "lib/all.ts": works };
+    expect(taken(all, ["one"])).toEqual(["one"]);
+    expect(codeOf(all).notShown).toEqual([]);
+  });
   const middleware = (body: string) =>
     `import { far } from "./lib/all";\nexport function middleware(req) {\n  ${body}\n  far();\n}\nexport const config = { matcher: "/api/:path*" };\n`;
   it("middleware that asks who somebody is: itself first, and what it uses last", () => {
@@ -1226,6 +1318,18 @@ describe("when not everything fits", () => {
     };
     expect(codeOf(files).sent).toContain("if (!req.cookies.session) return no()");
     expect(taken(files, names)).toEqual(WORK);
+  });
+  it.each(["currentUser", "prepare"])("also after what is further off in the route: %s", (name) => {
+    const names = ["start", "one", "two", "deep"];
+    const files = {
+      ...route("start(); one(); two();", ["one", "start", "two"]),
+      "lib/all.ts": `${works}export function start() { deep(); return startDone; }\n${big("deep", 3000)}${big(name, 3000)}`,
+      "middleware.ts": middleware(`if (!req.cookies.session) return no();\n  ${name}();`).replaceAll(
+        "far",
+        name,
+      ),
+    };
+    expect(taken(files, [...names, name])).toEqual(names);
   });
   it("middleware that asks who somebody is comes before what the route uses", () => {
     const long = middleware(`${lines(2000)}  if (!req.cookies.session) return no();`);
@@ -1413,18 +1517,37 @@ describe("code that asks about an address, next to an app of Next", () => {
   });
   it("a test is none, in whatever app", async () => {
     expect(
-      (await listed({ "src/main.ts": "start();", "src/main.test.ts": ASKS, "e2e/app.ts": ASKS })).routes,
+      (
+        await listed({
+          "src/main.ts": "start();",
+          "src/main.test.ts": ASKS,
+          "e2e/app.ts": ASKS,
+          "src/__mocks__/app.ts": ASKS,
+          "src/__e2e__/app.ts": ASKS,
+        })
+      ).routes,
     ).toEqual([]);
   });
   it("a file that is a route of Next is not read by the rules of others as well", async () => {
     const express = 'import express from "express";\nconst app = express();\napp.use(load());\n';
     const files = {
       "package.json": PACKAGE,
-      "pages/api/a.ts": `${express}export default (req, res) => res.json(app.get("x"));`,
+      "pages/api/a.ts": `${express}app.get(somewhere(), list);\nexport default (req, res) => res.json(app.get("x"));`,
     };
     const { routes, notes } = await listed(files);
     expect(routes).toEqual(["GET /api/a"]);
     expect(notes.filter((n) => !n.includes("took GET"))).toEqual([]);
+  });
+});
+
+describe("what is said about Next.js itself", () => {
+  it("it is no longer a framework that cannot be read", () => {
+    const files = filesOf({ "app/page.tsx": "export default () => 1;" });
+    expect(unreadFrameworks(files)).toEqual([]);
+    expect(whyNoRoutes({ files, notes: [] })).toMatchObject({
+      status: "no_routes",
+      reason: expect.stringContaining("This code uses Next.js, but no route is in it."),
+    });
   });
 });
 

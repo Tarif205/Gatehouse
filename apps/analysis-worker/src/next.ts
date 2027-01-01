@@ -210,7 +210,7 @@ class Reader extends NextMethods {
       return { address: appAddress(folders), raw: `/${folders.join("/")}`, isPages: false };
     }
     const pages = under(p.pages);
-    if (!pages || /(^|\/)__tests__\/|\.(test|spec|d)\.\w+$/.test(path)) return undefined;
+    if (!pages || /(^|\/)__(tests|mocks|e2e)__\/|\.(test|spec|d)\.\w+$/.test(path)) return undefined;
     const parts = [...pages.slice(0, -1), bare(pages.at(-1) ?? "")];
     return parts[0] === "api"
       ? { address: pagesAddress(parts), raw: `/${parts.join("/")}`, isPages: true }

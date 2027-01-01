@@ -56,6 +56,24 @@ it("Express that a file of the app passes on is still Express", () => {
 describe("a function that is written with all the ways to call it", () => {
   const ways = (head: string) => `${head}(id: string): string;\n${head}(id: number): string;\n`;
   const H = `import { Orders, open } from "./orders";\n`;
+  /** What is sent for a route that makes this call. */
+  const sentFor = (call: string, orders: string) => {
+    const files = asFiles({
+      "app.ts": `${H}${APP}app.get("/a", (req, res) => res.json(${call}));`,
+      "orders.ts": orders,
+    });
+    const [evidence] = expressApp(files).routes;
+    const candidate = {
+      method: "GET",
+      path: "/a",
+      foundIn: "code",
+      notInOpenApi: true,
+      evidence,
+    } as Candidate;
+    const code = routeCode(candidate, files);
+    if (!code.ok) throw new Error(code.reason);
+    return { text: code.files.map((f) => f.text).join("\n"), notShown: code.notShown };
+  };
   it.each([
     [
       "a function",
@@ -72,22 +90,27 @@ describe("a function that is written with all the ways to call it", () => {
       "new Orders(1).open()",
       `export class Orders {\nconstructor(id: string);\nconstructor(id: number);\nconstructor(private id: unknown) { start("THE CODE"); }\nopen() { return this.id; }\n}`,
     ],
-  ])("is sent with what it does: %s", (_name, call, orders) => {
-    const files = asFiles({
-      "app.ts": `${H}${APP}app.get("/a", (req, res) => res.json(${call}));`,
-      "orders.ts": orders,
-    });
-    const [evidence] = expressApp(files).routes;
-    const candidate = {
-      method: "GET",
-      path: "/a",
-      foundIn: "code",
-      notInOpenApi: true,
-      evidence,
-    } as Candidate;
-    const code = routeCode(candidate, files);
-    expect(code.ok && code.files.map((f) => f.text).join("\n")).toContain("THE CODE");
-    expect(code.ok && code.notShown).toEqual([]);
+  ])("is sent with what it does, and without those ways: %s", (_name, call, orders) => {
+    const { text, notShown } = sentFor(call, orders);
+    expect(text).toContain("THE CODE");
+    expect(text).not.toMatch(/id: (string|number)/);
+    expect(notShown).toEqual([]);
+  });
+  it.each([
+    [
+      "one of the class and one of each thing",
+      "Orders.open(1)",
+      `export class Orders {\nstatic open(id) { return "THE CODE"; }\nopen() { return 2; }\n}`,
+    ],
+    [
+      "one that is somewhere else",
+      "open(1)",
+      "export declare function open(id): THE_CODE;\nexport const x = 1;",
+    ],
+  ])("that is none of those: %s", (_name, call, orders) => {
+    const { text, notShown } = sentFor(call, orders);
+    expect(text).toMatch(/THE.CODE/);
+    expect(notShown).toEqual([]);
   });
   it("is followed to where the routes are", () => {
     const inMaker = `class Setup { constructor(a: Express); constructor(a: Express, b: string); constructor(a: Express, b?: string) { a.get("/x", h); } }\nnew Setup(app);`;

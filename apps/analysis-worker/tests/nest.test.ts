@@ -1250,6 +1250,13 @@ describe("what Nest puts in the place of a name", () => {
     expect(sent).toContain("IN_SQL");
     expect(notShown).toEqual([]);
   });
+  it("of a class that is written with all the ways to make one", () => {
+    const code = `@Injectable() class Orders { find() { return "FOUND"; } }\n@Injectable() class Users { find() { return "NOT_THIS"; } }\n@Controller("a") class A { constructor(orders: Orders); constructor(private orders: Orders, most?: number) {} @Get() a() { return this.orders.find(); } }`;
+    const { sent, notShown } = codeOf(app(code));
+    expect(sent).toContain("FOUND");
+    expect(sent).not.toContain("NOT_THIS");
+    expect(notShown).toEqual([]);
+  });
   it("on a field instead of in the constructor", () => {
     const code = `@Injectable() class Orders { find() { return "FOUND"; } }\n@Controller("a") class A { @Inject() private orders: Orders; @Inject("X") private x: Shop; @Get() a() { return this.orders.find(); } }`;
     const { sent, notShown } = codeOf(app(code));

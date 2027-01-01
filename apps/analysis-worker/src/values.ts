@@ -488,7 +488,7 @@ export function givenByName(p: ts.ParameterDeclaration | ts.VariableDeclaration,
   return p.name.elements.find((e) => ts.isIdentifier(e.name) && e.name.text === name);
 }
 /** The part of `{ app: server }` that takes the caller's `app`. */
-export function givenAs(p: ts.ParameterDeclaration, key: string) {
+export function givenAs(p: ts.ParameterDeclaration | ts.VariableDeclaration, key: string) {
   if (!ts.isObjectBindingPattern(p.name)) return undefined;
   return p.name.elements.find((e) => (e.propertyName ?? e.name).getText() === key);
 }

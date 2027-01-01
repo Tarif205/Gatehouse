@@ -95,17 +95,14 @@ export class Shapes extends Values {
     if (!fn || !isFunction(fn.node)) return undefined;
     const [back, more] = returned(fn.node);
     if (!back || more) return undefined;
-    const params = fn.node.parameters.map((p) => [p, this.round.get(p)] as const);
-    params.forEach(([p], i) => {
+    const { parameters } = fn.node;
+    parameters.forEach((p, i) => {
       const item = n.arguments[i];
       if (item) this.round.set(p, { file, item });
     });
     const v = this.value(back, fn.file);
     const out = v && look(v);
-    for (const [p, before] of params) {
-      if (before) this.round.set(p, before);
-      else this.round.delete(p);
-    }
+    for (const p of parameters) this.round.delete(p);
     return out;
   }
   private ofCall(n: ts.CallExpression, file: Parsed): Named[] | undefined {

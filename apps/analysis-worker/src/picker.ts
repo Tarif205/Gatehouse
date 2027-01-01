@@ -293,7 +293,7 @@ export class Picker {
       const { away } = u.use;
       if ((worth && away === undefined) || LOGS.test(u.use.name)) this.last.push(u);
       else if (away === undefined || worth) (isPart ? first : next).push(u);
-      else (this.checks[away] ??= []).push(u);
+      else this.checks[away] = [...(this.checks[away] ?? []), u];
     }
     next.unshift(...first);
     this.belongs.push(...steps.map((step) => ({ step, depth })));
