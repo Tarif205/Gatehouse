@@ -54,7 +54,7 @@ Ordinary code builds the list from two places: the app's own API description and
 HelpDesk's description mentions only two of its four operations, and one of the missing two has a security
 problem.
 
-Express and Fastify apps are read too, also when their routes are split over many files. A route that cannot be read for
+Express, Fastify and NestJS apps are read too, also when their routes are split over many files. A route that cannot be read for
 certain is never guessed: the Found in code page names the file and line. If no route is understood at all, the analysis
 stops **before** the AI, says which framework it saw, and suggests adding an `openapi.json` file.
 
@@ -249,8 +249,9 @@ Publishing asks for a tick when customers lose a tool.
 
 The AI may word the same tool differently each time, and a tool with a new name or text counts as changed, so its customers
 would lose it. **Keep the live wording** puts the live name and texts back with one click. It is only there when nothing else
-is different: the address, the inputs, whether the customer is asked first, whether it is safe to repeat, and the code this
-tool uses. Who clicked it is recorded. It approves and publishes nothing.
+is different: the address, the name, type and limits of every input and which are required, whether the customer is asked
+first, whether it is safe to repeat, and the code this tool uses. The sentences that explain an input may differ: they count
+as wording too, and are put back with the rest. Who clicked it is recorded. It approves and publishes nothing.
 
 - **Risk** is Low (only reads), Medium (adds or changes) or High (deletes, ends or pays). A fixed rule decides from the
   address, not the AI.
@@ -273,7 +274,8 @@ tests too.
 
 For each operation, the AI is sent only the code that operation uses: the route, the checks that run before it, and the
 helpers it calls, also from other files. Everything else stays behind. If a helper could not be read, the AI is told, and
-the proposal shows a warning, "The AI was not shown …", so that a check nobody saw is not taken for granted.
+the proposal shows a warning, "The AI was not shown …", so that a check nobody saw is not taken for granted. In a big app
+one warning can name many helpers, because together they are too long for one question.
 
 If some tools got no answer, for example because the free AI service allows no more questions today, the analysis is
 **Incomplete**. It says how many tools are done, and why the rest is not. The finished ones can be reviewed already.
@@ -292,7 +294,7 @@ A value that would leave the address, or turn it into the address of another ope
 contacted.
 
 If no route was read, nothing broke, so it is not called a failure. The analysis shows **Not supported yet**, for example
-"this looks like a NestJS app", or **No routes found**. The AI was not asked anything. An analysis that a possible secret
+"this looks like a Next.js app", or **No routes found**. The AI was not asked anything. An analysis that a possible secret
 stopped shows **Stopped: possible secret**.
 
 ### Customer demo (`/customers`)

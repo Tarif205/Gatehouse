@@ -557,7 +557,7 @@ describe("deciding", () => {
     });
 
     it("offers to keep the live wording only where the server says it can", () => {
-      const words = { toolName: "old_name", effect: "Adds one.", description: "Adds." };
+      const words = { toolName: "old_name", effect: "Adds one.", description: "Adds.", inputSchema: {} };
       const page = (tools: ReviewedTool[], canKeep = true) =>
         renderToStaticMarkup(
           <QueryClientProvider client={new QueryClient()}>

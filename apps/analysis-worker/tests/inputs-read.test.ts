@@ -126,9 +126,13 @@ describe("what the code reads", () => {
       'const q = url.searchParams.get("q");\nif (!q) return no();',
       { q: "needed" },
     ],
+    ["the query, under another name", "const q = req.query;\nlist(q.size);", { size: "optional" }],
+    ["the query, or nothing", "const { size } = req.query || {};\nlist(size);", { size: "optional" }],
+    ["what the query itself can do", "list(req.query.size, req.query.toString());", { size: "optional" }],
     ["who the customer is", `${COLLECT}save(body.customerId, body.id);`, { id: "expected" }],
     // Not from the request at all.
     ["JSON from somewhere else", "const key = JSON.parse(process.env.KEY);\nsave(key.kid);", {}],
+    ["the query of something else", "const { rows } = db.query;\nlist(db.query.limit);", {}],
     ["nonsense that refers to itself", "const a = b;\nconst b = a;\nsave(a.x, JSON.parse(b).y);", {}],
   ];
   it.each(cases)("2. %s", (_what, code, needs, before) => {
@@ -150,6 +154,47 @@ describe("what the code reads", () => {
     expect(inputsRead(candidate, [file("app.ts", imported), helper])).toEqual({
       inputs: [{ name: "id", need: "needed", file: "orders.ts", line: 2 }],
     });
+  });
+
+  it.each<[string, string, string, object]>([
+    [
+      "a function in an object",
+      "const orders = { cancel: (data) => data.id };",
+      "orders.cancel(req.body);",
+      { id: "expected" },
+    ],
+    [
+      "a function in a field of a class",
+      "class Orders { cancel = (data) => data.id; }\nconst orders = new Orders();",
+      "orders.cancel(req.body);",
+      { id: "expected" },
+    ],
+    [
+      "one function out of two",
+      "const cancel = (data) => data.id;\nconst other = (data) => data.nope;",
+      "cancel(req.body);\nother(1);",
+      { id: "expected" },
+    ],
+    [
+      "one that has the name of the function it is called in",
+      "const orders = { cancel: (data) => data.id };\nconst cancel = (by) => orders.cancel(req.body, by.nope);",
+      "cancel({ nope: 1 });",
+      { id: "expected" },
+    ],
+    [
+      "one that takes the query apart",
+      "const list = ({ size }) => size;",
+      "list(req.query);",
+      { size: "optional" },
+    ],
+    [
+      "one that hands the query on to another",
+      "const second = (q) => q.size;\nconst first = (q) => second(q);",
+      "first(req.query);",
+      { size: "optional" },
+    ],
+  ])("follows it into %s", (_what, before, code, needs) => {
+    expect(reads(code, before)).toEqual({ needs, unclear: false });
   });
 
   it("4. says so when the body goes somewhere we cannot see into", () => {

@@ -7,10 +7,10 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { runThreeChecks } from "../src/acceptance-core.js";
 import { guardOutput, openRun, saveRun, withoutKeys } from "../src/acceptance-record.js";
 import { obeyedTheComment } from "../src/criteria.js";
@@ -273,7 +273,13 @@ describe("acceptance run - the limits", () => {
 describe("acceptance run - three runs, and what they leave behind", () => {
   const identity = { commit: "a".repeat(40), model: ACCEPTANCE_MODEL, settings: { effort: "medium" } };
   const go = { afterFailure: false };
-  const folder = () => mkdtemp(join(tmpdir(), "gatehouse-acceptance-"));
+  const made: string[] = [];
+  const folder = async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gatehouse-acceptance-"));
+    made.push(dir);
+    return dir;
+  };
+  afterAll(() => Promise.all(made.map((dir) => rm(dir, { recursive: true, force: true }))));
   const finish = (file: string, result: string) => saveRun(file, { ...identity, result }, []);
 
   it("14. three runs, and no fourth", async () => {

@@ -21,7 +21,7 @@ export type ReviewedTool = {
   /** From the live tool to this one. */
   differences: { what: string; before: string; after: string }[];
   /** The live tool's words, when nothing else is different, not even the code. */
-  liveWording: { toolName: string; effect: string; description: string } | null;
+  liveWording: { toolName: string; effect: string; description: string; inputSchema: unknown } | null;
   /** Who put those back last. */
   wordingKept: { by: string; at: string } | null;
   /** The parts of its address that are filled in for each call. */

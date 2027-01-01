@@ -15,7 +15,7 @@
 
 import { execFile } from "node:child_process";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -34,9 +34,11 @@ const REPO = process
 
 let sql: ReturnType<typeof connect>;
 
+const thrownAway: string[] = [];
 /** A throwaway git repository, so a planted secret never has to live in our own history. */
 async function throwawayRepo(files: Record<string, string>): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "gatehouse-fake-repo-"));
+  thrownAway.push(dir);
   for (const [path, content] of Object.entries(files)) {
     const full = join(dir, path);
     await mkdir(join(full, ".."), { recursive: true });
@@ -71,6 +73,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  for (const dir of thrownAway) await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   await sql`DELETE FROM "job" WHERE project_slug = 'helpdesk'`;
   await sql.end();
 });

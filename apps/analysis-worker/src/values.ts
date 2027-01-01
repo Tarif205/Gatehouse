@@ -21,16 +21,44 @@ import type { CodeRoute } from "./reader.js";
 
 export type RouteNote = { file: string; line: number; message: string };
 /**
- * One piece of code that belongs to a route: a call, or an object that describes the route.
- * `args` are the parts of it that are code to follow.
+ * One piece of code that belongs to a route. Of a call on an app or a router, `args` are the parts that
+ * are code to follow. Anything else is taken whole: an object that describes the route, a method, a
+ * statement. Only of a class it is the head, because its members come when something asks for them.
  */
 export type Step = {
   file: Parsed;
-  call: ts.CallExpression | ts.NewExpression | ts.ObjectLiteralExpression;
+  call: ts.Node;
   args: ts.Node[];
-  /** A function written inside it that holds other routes: those are not this route's code. */
-  leaveOut?: ts.Node;
+  /** Written inside it and not this route's code: a function or methods that hold other routes. */
+  leaveOut?: readonly ts.Node[];
+  /** It is taken whole, and what is written around it does not belong to the route. */
+  isAlone?: true;
+  /** It hardly ever is a check, so it comes after everything the route calls. */
+  isLast?: true;
+  /** What the framework calls on it by itself: `validate`. */
+  asks?: readonly string[];
+  /** What makes the app or router that it is about, the parameter that stands for one, or what it is in. */
+  of?: ts.Node;
+  /** What leads to `of`: `protect(app)` for the `app` in `protect`, or where a module is imported. */
+  by?: readonly Step[];
 };
+/** Where something is written: in what, and what leads to that. */
+export type Where = Required<Pick<Step, "of" | "by">>;
+/** Something that may be a check, and whose code we do not have. The AI and the developer are told. */
+export type Missing = { name: string; why: string; file: Parsed; at: ts.Node };
+export const MAY_CHECK = "we could not follow it, and it may hold a check";
+/** What a framework knows about a piece of code that is not written in it. */
+export type Linked = {
+  /** Other code that belongs to it, without being named in it. */
+  steps: Step[];
+  /** What it uses that we do not have. */
+  missing: Missing[];
+  /** For `this.orders.close(id)`, the classes that `close` can be of. None when it is a package's. */
+  of?: ReadonlyMap<ts.Node, readonly ts.Node[]>;
+  /** The parts of it that only write a page with documentation. What they name is not used. */
+  docs?: ReadonlySet<ts.Node>;
+};
+export type Links = (file: Parsed, code: ts.Node) => Linked;
 /** `before` is what runs before it: that is where a sign-in check usually is. */
 export type AppRoute = CodeRoute & { route: Step[]; before: Step[] };
 /**
@@ -44,10 +72,19 @@ export const IS_CODE = /\.(ts|tsx|js|mjs|cjs)$/i;
 /** Apps made in tests are not the app. */
 const IS_TEST = /(^|\/)(__tests__|__mocks__|tests?|specs?|e2e)\/|\.(test|spec)\.\w+$/i;
 
+/** Whether a piece of code is in another one, or is that one. */
+export const contains = (outer: ts.Node, inner: ts.Node | undefined) =>
+  ts.findAncestor(inner, (n) => n === outer) !== undefined;
 export const plain = (n: ts.Expression): ts.Expression => {
   const u = unwrap(n);
   return ts.isAwaitExpression(u) || ts.isNonNullExpression(u) ? plain(u.expression) : u;
 };
+/** What something is written in, past brackets and `as Check[]`: `const checks = ([...] as Check[])`. */
+export function holderOf(n: ts.Node): ts.Node {
+  let p = n.parent;
+  while (ts.isExpression(p) && plain(p) === n) p = p.parent;
+  return p;
+}
 export type AnyFunction = ts.FunctionLikeDeclaration;
 /** Something a function is given: a whole parameter, or `app` in `({ app }) => ...`. */
 export const isGiven = (n: ts.Node): n is ts.ParameterDeclaration | ts.BindingElement =>
@@ -63,11 +100,23 @@ export const isFunction = (n: ts.Node): n is AnyFunction => ts.isFunctionLike(n)
 export const functionAround = (n: ts.Node) => ts.findAncestor(n.parent, isFunction);
 export const lineOf = (f: Parsed, n: ts.Node) =>
   f.sf.getLineAndCharacterOfPosition(n.getStart(f.sf)).line + 1;
+export const isRun = (n: ts.Node): n is ts.CallExpression | ts.NewExpression =>
+  ts.isCallExpression(n) || ts.isNewExpression(n);
 /** The `get` of `router.get(...)`. */
-export const calledMember = (c: Step["call"]) =>
-  !ts.isObjectLiteralExpression(c) && ts.isPropertyAccessExpression(c.expression)
-    ? c.expression.name
-    : undefined;
+export const calledMember = (c: ts.Node) =>
+  ts.isCallExpression(c) && ts.isPropertyAccessExpression(c.expression) ? c.expression.name : undefined;
+
+/** What gets something new here: `auth` in `auth = check`, and `checks` in `checks.push(check)`. */
+export function changedBy(n: ts.Node): ts.Expression | undefined {
+  if (ts.isBinaryExpression(n)) {
+    const { kind } = n.operatorToken; // also += and ??=
+    const isChange = kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+    return isChange ? n.left : undefined;
+  }
+  const e = ts.isCallExpression(n) ? n.expression : undefined;
+  const isMore = e && ts.isPropertyAccessExpression(e) && /^(push|unshift)$/.test(e.name.text);
+  return isMore ? e.expression : undefined;
+}
 
 export class Values {
   protected readonly modules: Modules;
@@ -77,6 +126,9 @@ export class Values {
   protected readonly round = new Map<ts.Node, { file: Parsed; item: ts.Expression }>();
   protected readonly notes: RouteNote[] = [];
   protected readonly handed = new Map<ts.Node, { step: Step; value: ts.Node }[]>();
+  private readonly leads = new Map<ts.Node, Step[]>();
+  /** What a list or a name gets after it was made: `modules.push(...)` and `path = ...`. By what it was. */
+  protected readonly added = new Map<ts.Node, { raw: ts.Expression; file: Parsed; isWhole: boolean }[]>();
 
   constructor(files: readonly EvidenceFile[]) {
     this.modules = new Modules(files);
@@ -100,24 +152,53 @@ export class Values {
     }
   }
 
+  /** For each piece of code, before anything is read: a list may be made in one file and filled in another. */
+  protected findAdded(n: ts.Node, file: Parsed) {
+    const to = changedBy(n);
+    const of = to && this.value(to, file)?.node;
+    if (!of) return;
+    const isWhole = ts.isBinaryExpression(n);
+    const all = isWhole ? [n.right] : [...(n as ts.CallExpression).arguments];
+    const more = all.filter((raw) => plain(raw) !== of).map((raw) => ({ raw, file, isWhole }));
+    if (more.length > 0) this.added.set(of, [...(this.added.get(of) ?? []), ...more]);
+  }
+
   /** Once, or once for each item when the call is in a loop over a list that can be read. */
   protected eachRound(file: Parsed, call: ts.Node, read: () => void, isOneEach?: (body: ts.Node) => boolean) {
     const loop = loopAround(call);
     const list = loop && this.value(loop.over, file);
-    const items = list && ts.isArrayLiteralExpression(list.node) ? [...list.node.elements] : [];
-    if (!loop || !list || items.length === 0) return read();
+    if (!loop || !list || !ts.isArrayLiteralExpression(list.node)) return read();
+    const more = this.added.get(list.node) ?? [];
+    const items = [...list.node.elements.map((raw) => ({ raw, file: list.file })), ...more];
+    // A list that is replaced by another one is not known.
+    if (items.length === 0 || more.some((m) => m.isWhole)) return read();
     // What is made in the loop is another one each time. Read as one, their addresses would mix.
     if (isOneEach?.(loop.body)) return read();
-    for (const item of items) {
-      this.round.set(loop.variable, { file: list.file, item });
+    for (const { raw, file: from } of items) {
+      this.round.set(loop.variable, { file: from, item: raw });
       read();
     }
     this.round.delete(loop.variable);
   }
 
+  /** The calls that give a parameter its app, or the places where a module is imported. */
+  protected leadsTo(to: ts.Node): Step[] {
+    const known = this.leads.get(to) ?? [];
+    this.leads.set(to, known); // the same list each time, so one that is found later is in it too
+    return known;
+  }
+  protected lead(to: ts.Node, step: Step) {
+    const known = this.leadsTo(to);
+    if (!known.some((s) => s.call === step.call)) known.push(step);
+  }
+  /** A call on an app or a router, or one that is given it. `of` is what makes that, or the parameter. */
+  protected stepOn(of: ts.Node, step: Step): Step {
+    return { ...step, of, by: this.leadsTo(of) };
+  }
+
   /** Remembers what a call gives to the function it runs. `but` is the parameter for the app itself. */
   protected hand(fn: AnyFunction, step: Step, but?: ts.Node) {
-    const given = "arguments" in step.call ? (step.call.arguments ?? []) : [];
+    const given = isRun(step.call) ? (step.call.arguments ?? []) : [];
     fn.parameters.forEach((p, i) => {
       const whole = given[i];
       if (!whole) return;
@@ -225,7 +306,8 @@ export class Values {
       const whole = this.value(round.item, round.file);
       const part = ts.isBindingElement(node) ? node : givenByName(node, name ?? "");
       if (!part) return ts.isIdentifier(node.name) ? whole : undefined;
-      return whole && this.member(whole, (part.propertyName ?? part.name).getText());
+      const given = whole && this.member(whole, (part.propertyName ?? part.name).getText());
+      return given ?? (part.initializer && this.value(part.initializer, file)); // ({ path = "" })
     }
     if (ts.isVariableStatement(node)) {
       const all = node.declarationList.declarations;
@@ -270,7 +352,7 @@ export class Values {
       for (const p of [...node.properties].reverse()) {
         if (p.name && nameOf(p.name) === name) return this.settle({ file, node: p });
         const rest = ts.isSpreadAssignment(p) ? this.value(p.expression, file) : undefined;
-        const found = rest && this.member(rest, name);
+        const found = rest && this.once(p, () => this.member(rest, name)); // it can be made of itself
         if (found) return found;
       }
       return undefined;
@@ -278,6 +360,10 @@ export class Values {
     if (ts.isNewExpression(node)) {
       const made = this.value(node.expression, file);
       return made && this.member(made, name);
+    }
+    if (ts.isEnumDeclaration(node)) {
+      const from = node.members.find((x) => nameOf(x.name) === name)?.initializer;
+      return from && { file, node: from };
     }
     if (!ts.isClassLike(node)) return undefined;
     const m = node.members.find((x) => x.name?.getText(file.sf) === name);
@@ -331,7 +417,9 @@ export class Values {
   /** The app's own code, and not a package or something built in. */
   protected isOwn(raw: ts.Expression, file: Parsed): boolean {
     let n = plain(raw);
+    const given: ts.Expression[] = [];
     while (ts.isPropertyAccessExpression(n) || ts.isCallExpression(n)) {
+      if (ts.isCallExpression(n)) given.push(...n.arguments);
       if (ts.isCallExpression(n) && /^(require|import)$/.test(n.expression.getText(file.sf))) {
         const [spec] = n.arguments;
         return !spec || !ts.isStringLiteralLike(spec) || this.isOwnModule(file, { from: spec.text });
@@ -341,7 +429,8 @@ export class Values {
     if (!ts.isIdentifier(n)) return true;
     const d = this.lookup(n.text, n);
     if (d?.imported) return this.isOwnModule(file, d.imported);
-    if (!d?.node) return false;
+    // Object.values(guards): what is built in passes on what it is given.
+    if (!d?.node) return given.some((a) => !ts.isLiteralExpression(a) && this.isOwn(a, file));
     // const server = http.createServer(app)
     const from = ts.isVariableDeclaration(d.node) ? d.node.initializer : undefined;
     return from ? (this.once(n, () => this.isOwn(from, file)) ?? true) : true;
@@ -368,9 +457,17 @@ export class Values {
       const [a, b] = [this.text(n.left, file), this.text(n.right, file)];
       return a === undefined || b === undefined ? undefined : a + b;
     }
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+      // ROUTE.substring(1), to take a slash off
+      const [from, more] = n.arguments;
+      if (!/^(substring|slice)$/.test(n.expression.name.text) || more || !from) return undefined;
+      if (!ts.isNumericLiteral(from)) return undefined;
+      return this.text(n.expression.expression, file)?.slice(Number(from.text));
+    }
     if (!ts.isIdentifier(n) && !ts.isPropertyAccessExpression(n)) return undefined;
     const v = this.value(n, file);
-    if (!v || v.node === n || !ts.isExpression(v.node)) return undefined;
+    // let path = "/a"; if (LIVE) path = "/b"; is not the same every time.
+    if (!v || v.node === n || !ts.isExpression(v.node) || this.added.has(v.node)) return undefined;
     const { node } = v;
     return this.once(node, () => this.text(node, v.file));
   }

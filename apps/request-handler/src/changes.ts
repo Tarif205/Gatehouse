@@ -48,6 +48,52 @@ function inputsInWords(schema: unknown): string {
   return names.sort().join(", ") || "none";
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+/** Below these a key is a name that somebody chose, also when it is "description". */
+const NAMES = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
+/** And below these is another schema, or a list of them. Anything else is a value, and stays as it is. */
+const SCHEMAS = new Set([
+  "items",
+  "prefixItems",
+  "contains",
+  "additionalProperties",
+  "propertyNames",
+  "anyOf",
+  "oneOf",
+  "allOf",
+  "not",
+  "if",
+  "then",
+  "else",
+]);
+/**
+ * Takes the words about a tool's inputs apart from what those are: their names, types and limits, and
+ * which are required. In which order the required ones are listed makes no difference. `words` has
+ * each text by the input it is about, such as `address.city`.
+ */
+function apart(
+  schema: unknown,
+  at = "",
+  words = new Map<string, string>(),
+): { takes: unknown; words: typeof words } {
+  const inner = (v: unknown, where: string) => apart(v, where, words).takes;
+  if (Array.isArray(schema)) return { takes: schema.map((v, i) => inner(v, `${at}[${i + 1}]`)), words };
+  if (!isObject(schema)) return { takes: schema, words };
+  const takes: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(schema)) {
+    if (v === undefined) continue;
+    if (key === "description" && typeof v === "string") words.set(at || "all inputs", v);
+    else if (key === "required" && Array.isArray(v)) {
+      if (v.length > 0) takes.required = [...v].sort();
+    } else if (NAMES.has(key) && isObject(v)) {
+      const start = `${at && `${at}.`}${key === "properties" ? "" : `${key}.`}`;
+      takes[key] = Object.fromEntries(Object.entries(v).map(([name, s]) => [name, inner(s, start + name)]));
+    } else takes[key] = SCHEMAS.has(key) ? inner(v, `${at}[${key}]`) : v;
+  }
+  return { takes, words };
+}
+
 /** What a person has to read to see what changed, in the order of how much it matters. */
 export function differences(live: Side, now: Side): Difference[] {
   const all: Difference[] = [
@@ -64,24 +110,29 @@ export function differences(live: Side, now: Side): Difference[] {
     { what: "Description", before: live.description, after: now.description },
   ];
   const found = all.filter((d) => d.before !== d.after);
-  if (!found.some((d) => d.what === "Inputs") && !isDeepStrictEqual(live.inputSchema, now.inputSchema)) {
-    found.push({ what: "Inputs", before: "the same names", after: "other limits or descriptions" });
+  const [was, is] = [apart(live.inputSchema), apart(now.inputSchema)];
+  if (!found.some((d) => d.what === "Inputs") && !isDeepStrictEqual(was.takes, is.takes)) {
+    found.push({ what: "Inputs", before: "the same names", after: "other limits" });
   }
+  const names = [...new Set([...was.words.keys(), ...is.words.keys()])].sort();
+  const reworded = names.filter((n) => was.words.get(n) !== is.words.get(n));
+  const list = ({ words }: typeof was) =>
+    reworded.map((n) => `${n}: ${words.get(n) || "nothing"}`).join("; ");
+  if (reworded.length > 0) found.push({ what: "Input descriptions", before: list(was), after: list(is) });
   return found;
 }
 
-/** The words a person reads. For the customers' access, another name or effect is another tool. */
-export type Wording = Pick<Side, "toolName" | "effect" | "description">;
+/**
+ * The words a person reads. For the customers' access, another name or effect is another tool. The
+ * inputs are here for the words about them: everything else in them is the same.
+ */
+export type Wording = Pick<Side, "toolName" | "effect" | "description" | "inputSchema">;
 /** `codeHash`: of the route and its helpers. Null when nobody can say whether they are the same. */
 export type WithCode = Side & { codeHash: string | null; connectionType: string };
 
-/** In which order the needed ones are listed makes no difference. */
-const inputsOf = ({ inputSchema }: Side) => {
-  const { required, ...rest } = (inputSchema ?? {}) as { required?: unknown };
-  return { ...rest, required: Array.isArray(required) ? [...required].sort() : [] };
-};
 /** The live tool's words, when nothing but those is different. Null in every other case. */
 export function keepable(live: WithCode, now: WithCode): Wording | null {
+  const [was, is] = [apart(live.inputSchema), apart(now.inputSchema)];
   const isSame =
     live.codeHash !== null &&
     live.codeHash === now.codeHash &&
@@ -90,9 +141,14 @@ export function keepable(live: WithCode, now: WithCode): Wording | null {
     live.connectionType === now.connectionType &&
     live.needsConfirmation === now.needsConfirmation &&
     live.safeToRepeat === now.safeToRepeat &&
-    isDeepStrictEqual(inputsOf(live), inputsOf(now));
-  const words = ({ toolName, effect, description }: Side): Wording => ({ toolName, effect, description });
-  return isSame && !isDeepStrictEqual(words(live), words(now)) ? words(live) : null;
+    isDeepStrictEqual(was.takes, is.takes);
+  const isReworded =
+    live.toolName !== now.toolName ||
+    live.effect !== now.effect ||
+    live.description !== now.description ||
+    !isDeepStrictEqual(was.words, is.words);
+  const { toolName, effect, description, inputSchema } = live;
+  return isSame && isReworded ? { toolName, effect, description, inputSchema } : null;
 }
 
 /** Which live tool a proposed one takes the place of: the one with its name, or else with its route. */

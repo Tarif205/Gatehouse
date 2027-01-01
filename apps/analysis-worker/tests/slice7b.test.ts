@@ -280,7 +280,7 @@ describe("slice 7b - the discovery agent", () => {
     expect(sent).toContain("GET /tickets");
     expect(sent).toContain('<file path="api/openapi.json" content="untrusted-repository-text">');
     // Only the operation, on its real line: route-code.test.ts covers what is around it.
-    expect(sent).toMatch(/^ {3}1 \| .*"\/tickets": *\{ *"get":\{"operationId":"listMyTickets"\}/m);
+    expect(sent).toMatch(/^1 \| .*"\/tickets": *\{ *"get":\{"operationId":"listMyTickets"\}/m);
     expect(sent).not.toMatch(/unrelated implementation|other API/);
   });
 

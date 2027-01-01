@@ -58,8 +58,8 @@ function KeepWording({ tool, review, keep, actor }: KeepProps) {
       }}
     >
       <p>
-        Only the words are different. The code, the address, the inputs and both answers are the same as in
-        version {review.live?.number}. You can put the live words back
+        Only the words are different. The code, the address, what each input takes and both answers are the
+        same as in version {review.live?.number}. You can put the live words back
         {tool.comparison === "unchanged" ? "." : ", and then its customers keep their access."}
       </p>
       <label>

@@ -26,37 +26,29 @@ import type { EvidenceFile } from "./analyse.js";
 import { fromExpressPath } from "./express.js";
 import { type AutoloadOptions, autoloaded, startedByCli } from "./fastify-autoload.js";
 import { boundNames, type Found, type Parsed } from "./modules.js";
+import { type Schema, Shapes, spot } from "./shapes.js";
 import {
   type AppRoute,
   assigned,
   calledMember,
+  contains,
   givenByName,
   type Handed,
   IS_CODE,
   isFunction,
   isGiven,
+  type Links,
   lineOf,
+  MAY_CHECK,
+  type Missing,
   nameOf,
   plain,
   type RouteNote,
   returned,
   type Step,
-  Values,
   VERBS,
 } from "./values.js";
 
-/** An input that the route's `schema` names. Fastify itself refuses a call without a required one. */
-export type InSchema = {
-  name: string;
-  required: boolean;
-  from: "body" | "query";
-  file: string;
-  line: number;
-};
-/** `hidden`: the schema says something about this part that could not be read. */
-export type Schema = { inputs: InSchema[]; hasBody: boolean; hidden?: { file: string; line: number } };
-/** Something that may be a check, and whose code we do not have. The AI and the developer are told. */
-export type Missing = { name: string; why: string; file: Parsed; at: ts.Node };
 export type FastifyRoute = AppRoute & { schema?: Schema; missing: Missing[] };
 /** `app.decorate("authenticate", ...)`: from then on `app.authenticate` is that. */
 export type Decorator = { name: string; step: Step };
@@ -65,8 +57,8 @@ export type FastifyApp = {
   notes: RouteNote[];
   decorators: Decorator[];
   handed: Handed;
-  /** What this code uses of the app, as in `app.assertOwner(order)`, that nothing in the code adds to it. */
-  unknownIn: (file: Parsed, code: ts.Node) => Missing[];
+  /** What code uses of the app, as in `app.assertOwner(order)`, that nothing in the code adds to it. */
+  links: Links;
 };
 
 const USES_FASTIFY = /["'](fastify|fastify-plugin|@fastify\/[\w-]+)["']/;
@@ -106,7 +98,6 @@ const mayCheck = (name: string) => !/^@fastify\//.test(name) || /auth|jwt|sessio
 /** These find routes in files or in a description by themselves, which cannot be followed. */
 const FINDS_ROUTES = /(auto-?routes?|file-?routes?|openapi-glue|fastify-decorators|fastify-now)$/i;
 const NOT_ADDED = "we could not find where it is added to the app";
-const MAY_CHECK = "we could not follow it, and it may hold a check";
 
 /** What runs before a route, or may do so: then `missing` says what of it we do not have. */
 type Hook = { step: Step; missing?: Missing };
@@ -133,7 +124,6 @@ type Instance = {
   children: Child[];
 };
 type Level = { hooks: Hook[]; way: Step[] };
-type Part = Found & { name: string };
 type Plugin = { file: Parsed; fn: ts.FunctionLikeDeclaration; isSame: boolean };
 /** One file of a folder that is loaded: a plugin, an object that is a route, or something else that may check. */
 type Loaded = {
@@ -153,7 +143,7 @@ const READ_OPTIONS = words(`
 const UNREADABLE =
   "This address is a pattern, or is worked out while the program runs, so the routes here are missing.";
 
-class Reader extends Values {
+class Reader extends Shapes {
   private readonly instances = new Map<ts.Node, Instance>();
   /** Parameters that are given an app, as `fastify` is in `async function orders(fastify) {}`. */
   private readonly given = new Set<ts.Node>();
@@ -179,6 +169,7 @@ class Reader extends Values {
         n.forEachChild(visit); // the inner part of a chain comes first, as it runs first
         if (ts.isCallExpression(n)) calls.push({ file, call: n });
         if (ts.isNewExpression(n)) made.push({ file, call: n });
+        this.findAdded(n, file);
       };
       visit(file.sf);
     }
@@ -212,7 +203,8 @@ class Reader extends Values {
       );
     }
     const { found: routes, notes, decorators, handed } = this;
-    return { routes, notes, decorators, handed, unknownIn: (file, code) => this.unknownIn(file, code) };
+    const links: Links = (file, code) => ({ steps: [], missing: this.unknownIn(file, code) });
+    return { routes, notes, decorators, handed, links };
   }
 
   private noteAt(file: Parsed, line: number, message: string) {
@@ -544,7 +536,7 @@ class Reader extends Values {
 
   /** Puts a loaded folder in the app: one wall around the files that share hooks. */
   private useFolder(file: Parsed, call: ts.CallExpression, app: Instance, list: Loaded[]) {
-    const step: Step = { file, call, args: [] };
+    const step = this.stepOn(app.node, { file, call, args: [] });
     const shared = new Map<string, Instance>();
     for (const l of list) {
       if (l.hook) app.hooks.push(l.hook);
@@ -556,13 +548,18 @@ class Reader extends Values {
           app.children.push({ node: into.node, step, prefix: "", isSame: false });
           for (const h of l.hooks) {
             const node = h.fn.parameters[0];
-            if (node) into.children.push({ node, step, prefix: "", isSame: true });
+            if (!node) continue;
+            this.lead(node, step);
+            into.children.push({ node, step, prefix: "", isSame: true });
           }
         }
       }
       const node = l.plugin?.fn.parameters[0];
       const isSame = l.plugin?.isSame ?? false;
-      if (node) into.children.push({ node, step, prefix: l.prefix(), isSame });
+      if (node) {
+        this.lead(node, step);
+        into.children.push({ node, step, prefix: l.prefix(), isSame });
+      }
       if (l.route) {
         const holder = this.madeUp(l.route.file, false);
         this.addObject(holder, l.route, [], step);
@@ -583,7 +580,9 @@ class Reader extends Values {
       }
       if (this.given.has(p) && app.children.some((c) => c.step?.call === call && c.node === p)) continue;
       this.given.add(p);
-      app.children.push({ node: p, step: { file, call, args: [] }, prefix: "", isSame: true });
+      const step = this.stepOn(app.node, { file, call, args: [] });
+      this.lead(p, step);
+      app.children.push({ node: p, step, prefix: "", isSame: true });
     }
   }
 
@@ -608,19 +607,19 @@ class Reader extends Values {
     if (!first) return;
     if (name === "register") return this.register(file, call, app);
     if (name === "route") return this.routeObject(file, call, app, first);
+    const step = this.stepOn(app.node, { file, call, args: name === "use" ? args : args.slice(1) });
     if (name === "addHook") {
       const which = this.text(first, file);
-      if (which && NOT_BEFORE.has(which)) return;
-      app.hooks.push({ step: { file, call, args: args.slice(1) } });
+      if (!which || !NOT_BEFORE.has(which)) app.hooks.push({ step });
       return;
     }
     if (name === "use") {
-      app.hooks.push({ step: { file, call, args } });
+      app.hooks.push({ step });
       return;
     }
     if (/^decorate(Request|Reply)?$/.test(name)) {
       const key = this.text(first, file);
-      if (key) this.decorators.push({ name: key, step: { file, call, args: args.slice(1) } });
+      if (key) this.decorators.push({ name: key, step });
       else {
         this.note(
           file,
@@ -643,7 +642,7 @@ class Reader extends Values {
           ? args[1]
           : undefined;
     app.routes.push({
-      steps: [{ file, call, args: args.slice(1) }],
+      steps: [step],
       methods: [name.toUpperCase()],
       url: this.text(first, file),
       raw: first.getText(file.sf),
@@ -679,11 +678,11 @@ class Reader extends Values {
   private register(file: Parsed, call: ts.CallExpression, app: Instance) {
     const [first, options] = call.arguments;
     if (!first) return;
-    const args = [...call.arguments];
+    const whole = this.stepOn(app.node, { file, call, args: [...call.arguments] });
     const unread = (message: string) => {
       this.note(file, call, message);
       const name = first.getText(file.sf).slice(0, 60);
-      app.hooks.push({ step: { file, call, args }, missing: { name, why: MAY_CHECK, file, at: first } });
+      app.hooks.push({ step: whole, missing: { name, why: MAY_CHECK, file, at: first } });
     };
     if (this.isAutoload(first, file)) {
       const list = this.load(file, call);
@@ -703,14 +702,15 @@ class Reader extends Values {
         unread("We could not follow what is registered here. If it has routes, they are missing.");
       } else if (FINDS_ROUTES.test(from)) {
         unread("This package looks for routes by itself, so those are missing.");
-      } else if (mayCheck(from)) app.hooks.push({ step: { file, call, args } });
+      } else if (mayCheck(from)) app.hooks.push({ step: whole });
       return;
     }
     const node = p.fn.parameters[0];
     if (!node) return;
     const inline = contains(call, p.fn) ? p.fn.body : undefined;
     // Its options come along when the plugin uses them.
-    const step: Step = { file, call, args: [], ...(inline && { leaveOut: inline }) };
+    const step: Step = { ...whole, args: [], ...(inline && { leaveOut: [inline] }) };
+    this.lead(node, step);
     this.hand(p.fn, step, node);
     const prefix = !options ? "" : this.prefix(options, file);
     app.children.push({ node, step, prefix, isSame: p.isSame });
@@ -761,19 +761,13 @@ class Reader extends Values {
     return out;
   }
 
-  /** The text of one part of an object. */
-  private textOf(of: Found, name: string): string | undefined {
-    const m = this.member(of, name);
-    return m && ts.isExpression(m.node) ? this.text(m.node, m.file) : undefined;
-  }
-
   private routeObject(file: Parsed, call: ts.CallExpression, app: Instance, first: ts.Expression) {
     const v = this.value(first, file);
     if (!v || !ts.isObjectLiteralExpression(v.node)) {
       this.note(file, call, "We could not read what this route is, so it is missing.");
       return;
     }
-    this.addObject(app, v, [first], { file, call, args: [] });
+    this.addObject(app, v, [first], this.stepOn(app.node, { file, call, args: [] }));
   }
   /** `{ method: "GET", url: "/x", handler }`. `use` is the call that makes a route of it. */
   private addObject(app: Instance, v: Found, args: ts.Expression[], use: Step) {
@@ -969,88 +963,13 @@ class Reader extends Values {
     if (!parts) return { ...out, hidden: spot(s ?? options) };
     for (const p of parts) {
       if (!/^(body|query(string)?)$/.test(p.name)) continue;
-      const from = p.name === "body" ? ("body" as const) : ("query" as const);
       const v = this.settle(p);
       const read = v && this.shape(v);
-      if (read) out.inputs.push(...read.map((i) => ({ ...i, from })));
+      if (read) out.inputs.push(...read);
       else out.hidden ??= spot(p);
-      if (read && from === "body") out.hasBody = true;
+      if (read && p.name === "body") out.hasBody = true;
     }
     return out;
-  }
-
-  /** The names in a JSON schema, a Zod object or a TypeBox object. Undefined when it is none of them. */
-  private shape(v: Found): Omit<InSchema, "from">[] | undefined {
-    if (ts.isCallExpression(v.node)) {
-      // z.object({ ... }) and Type.Object({ ... })
-      const name = calledMember(v.node)?.text ?? "";
-      if (/^(strict|passthrough|loose|strip|describe|meta|openapi|refine|superRefine)$/.test(name)) {
-        const on = this.value((v.node.expression as ts.PropertyAccessExpression).expression, v.file);
-        return on && this.shape(on);
-      }
-      const [first] = v.node.arguments;
-      const o = first && /^(strict|loose)?object$/i.test(name) ? this.value(first, v.file) : undefined;
-      return (
-        o &&
-        this.parts(o)?.map((p) => ({
-          name: p.name,
-          required: !this.mayBeLeftOut(this.settle(p)),
-          ...spot(p),
-        }))
-      );
-    }
-    const own = this.parts(v);
-    if (!own || own.some((p) => /^(\$ref|allOf|anyOf|oneOf|if)$/.test(p.name))) return undefined;
-    const [properties, required] = ["properties", "required"].map((n) => own.find((p) => p.name === n));
-    // Before version 5 the word `properties` could be left out.
-    const isShort = !properties && !required && !own.some((p) => p.name === "type");
-    const all = properties ? this.settle(properties) : isShort ? v : undefined;
-    const parts = all && this.parts(all);
-    const r = required && this.settle(required);
-    const list = r && ts.isArrayLiteralExpression(r.node) ? [...r.node.elements] : undefined;
-    const names = list?.map((e) => this.text(e, (r as Found).file)) ?? [];
-    if (!parts || (required && !list) || names.includes(undefined)) return undefined;
-    // A name may be required without a word on what it is.
-    const others = (names as string[]).filter((n) => !parts.some((p) => p.name === n));
-    return [
-      ...parts.map((p) => ({ name: p.name, required: names.includes(p.name), ...spot(p) })),
-      ...others.map((name) => ({ name, required: true, ...spot(r as Found) })),
-    ];
-  }
-  /** Zod and TypeBox: `z.string().optional()` and `Type.Optional(...)`. What is inside it does not count. */
-  private mayBeLeftOut(v: Found | undefined): boolean {
-    if (!v || !ts.isCallExpression(v.node)) return false;
-    const e = v.node.expression;
-    const name = (ts.isPropertyAccessExpression(e) ? e.name : e).getText();
-    if (/^(optional|nullish|default|catch)$/i.test(name)) return true;
-    return ts.isPropertyAccessExpression(e) && this.mayBeLeftOut(this.value(e.expression, v.file));
-  }
-
-  // --- the parts of an object ----------------------------------------------------------------
-
-  /** Whether it has this part, also through `...another`. */
-  private has({ file, node }: Found, name: string): boolean {
-    if (!ts.isObjectLiteralExpression(node)) return false;
-    return node.properties.some((p) => {
-      if (!ts.isSpreadAssignment(p)) return p.name !== undefined && nameOf(p.name) === name;
-      const rest = this.value(p.expression, file);
-      return rest !== undefined && (this.once(p, () => this.has(rest, name)) ?? false);
-    });
-  }
-  /** All of them, also those from `...another`. Undefined when one of them cannot be followed. */
-  private parts({ file, node }: Found): Part[] | undefined {
-    if (!ts.isObjectLiteralExpression(node)) return undefined;
-    const out = new Map<string, Part>(); // the last one wins, as it does when the code runs
-    for (const p of node.properties) {
-      if (ts.isSpreadAssignment(p)) {
-        const rest = this.value(p.expression, file);
-        const inner = rest && this.once(p, () => this.parts(rest));
-        if (!inner) return undefined;
-        for (const x of inner) out.set(x.name, x);
-      } else if (!p.name || ts.isComputedPropertyName(p.name)) return undefined;
-      else out.set(nameOf(p.name), { file, node: p, name: nameOf(p.name) });
-    }
-    return [...out.values()];
   }
 }
 
@@ -1059,13 +978,6 @@ const REQUEST = /^_?req(uest)?$|^FastifyRequest\b/i;
 const REQUEST_OR_REPLY = /^_?(req(uest)?|rep(ly)?|res)$|^Fastify(Request|Reply)\b/i;
 const isOne = (p: ts.ParameterDeclaration, of: RegExp) =>
   of.test(p.name.getText()) || of.test(p.type?.getText() ?? "");
-
-const spot = ({ node }: Found) => {
-  const sf = node.getSourceFile();
-  return { file: sf.fileName, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1 };
-};
-const contains = (outer: ts.Node, inner: ts.Node) =>
-  outer.getSourceFile() === inner.getSourceFile() && outer.pos <= inner.pos && inner.end <= outer.end;
 
 /** What a file gives as a whole: `export default x`, or `module.exports = x`. */
 function defaultOf(sf: ts.SourceFile): ts.Expression | undefined {
@@ -1115,7 +1027,7 @@ const NOTHING: FastifyApp = {
   notes: [],
   decorators: [],
   handed: new Map(),
-  unknownIn: () => [],
+  links: () => ({ steps: [], missing: [] }),
 };
 const read = new WeakMap<readonly EvidenceFile[], FastifyApp>();
 export function fastifyApp(files: readonly EvidenceFile[]): FastifyApp {

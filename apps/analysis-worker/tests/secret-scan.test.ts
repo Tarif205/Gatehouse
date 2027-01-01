@@ -10,13 +10,13 @@
  *     removed from what is sent
  */
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Analysis } from "../../request-handler/src/analyses.js";
 import { startAnalysis } from "../../request-handler/src/analysis-jobs.js";
 import { makeSql } from "../../request-handler/src/db.js";
@@ -187,6 +187,7 @@ beforeEach(async () => {
   repo = await mkdtemp(join(tmpdir(), "gatehouse-secret-"));
   await run("git", ["-C", repo, "init", "-q"]);
 });
+afterEach(() => rm(repo, { recursive: true, force: true, maxRetries: 3 }));
 afterAll(async () => {
   await seed();
   await new Promise((r) => api.close(r));
@@ -363,7 +364,7 @@ it("a helper that could not be read is named to the AI, and to the developer wha
       'if (req.method === "GET" && path === "/things") if (isOwner()) list();\nimport { isOwner } from "./gone.js";\n',
   });
   const { analysis, sent } = await analyse();
-  expect(sent.join()).toMatch(/<not-shown [^>]*>\nisOwner \(used at src\/app.ts line 1\)\n<\/not-shown>/);
+  expect(sent.join()).toMatch(/<not-shown [^>]*>\nused in src\/app.ts: isOwner \(line 1\)\n<\/not-shown>/);
   expect(analysis.status).toBe("ready_for_review");
   const found = await sql`select f.level, f.message, f.file, f.line from finding f
     where f.message like 'The AI was not shown "isOwner"%'`;
@@ -375,4 +376,61 @@ it("a helper that could not be read is named to the AI, and to the developer wha
       line: 1,
     },
   ]);
+});
+
+/** A helper that takes more than half of what one question may hold. */
+const long = (name: string) => `const ${name} = () => [\n${'  "a line of this helper",\n'.repeat(240)}];\n`;
+it("helpers that did not fit are one warning that names them all, beside the one that was not found", async () => {
+  await commit({
+    "src/app.ts": `if (req.method === "GET" && path === "/things") list(isOwner(), first(), second(), third());
+import { isOwner } from "./gone.js";
+import { first, second, third } from "./long.js";
+`,
+    "src/long.ts": `export ${long("first")}export ${long("second")}export ${long("third")}`,
+  });
+  const { sent } = await analyse();
+  expect(sent.join()).toContain("used in src/app.ts: isOwner (line 1), second (line 1), third (line 1)");
+  const found = await sql`select f.message from finding f where f.message like 'The AI was not shown %'`;
+  expect(found.map((f) => f.message).sort()).toEqual([
+    expect.stringMatching(/"isOwner", which this uses: .*whether it keeps customers/),
+    expect.stringMatching(
+      /"second", "third", which this uses: together they are too long .*whether they keep customers/,
+    ),
+  ]);
+});
+
+it("one helper that did not fit has a warning too", async () => {
+  await commit({
+    "src/app.ts": `if (req.method === "GET" && path === "/things") list(first(), second());
+import { first, second } from "./long.js";
+`,
+    "src/long.ts": `export ${long("first")}export ${long("second")}`,
+  });
+  await analyse();
+  const found = await sql`select f.message from finding f where f.message like 'The AI was not shown %'`;
+  expect(found.map((f) => f.message)).toEqual([
+    expect.stringMatching(/"second", which this uses: it did not fit\. .*whether it keeps customers/),
+  ]);
+});
+
+it("when no helper is missing, nothing is said about it", async () => {
+  await commit({ "src/app.ts": 'if (req.method === "GET" && path === "/things") list();\n' });
+  const { sent } = await analyse();
+  expect(sent.join()).toContain("/things");
+  expect(sent.join()).not.toContain("<not-shown content");
+  expect(await sql`select 1 from finding f where f.message like 'The AI was not shown %'`).toEqual([]);
+});
+
+it("the AI is told of the nearest thirty helpers it cannot see, and the developer of all", async () => {
+  const names = Array.from({ length: 33 }, (_, i) => `help${i}`);
+  const uses = names.map((n) => `${n}()`).join(", ");
+  await commit({
+    "src/app.ts": `if (req.method === "GET" && path === "/things") list(${uses});
+import { ${names.join(", ")} } from "./gone.js";
+`,
+  });
+  const { sent } = await analyse();
+  expect(sent.join()).toMatch(/, help29 \(line 1\)\nand 3 more\n<\/not-shown>/);
+  const found = await sql`select f.message from finding f where f.message like 'The AI was not shown "help%'`;
+  expect(found).toHaveLength(33);
 });

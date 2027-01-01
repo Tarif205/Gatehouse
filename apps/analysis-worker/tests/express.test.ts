@@ -67,6 +67,12 @@ const list = [{ path: "/a", route: a }, { path: "/b", route: b }];\n`;
     expect(read(TWO + code)).toEqual(both);
   });
 
+  it("an item that leaves something out gets what is usual", () => {
+    const list = `[{ route: a }, { path: "/b", route: b }]`;
+    const code = `${TWO}${list}.forEach(({ path = "/a", route }) => app.use(path, route));`;
+    expect(read(code)).toEqual(both);
+  });
+
   it("a list of functions that add routes", () => {
     const code = `${APP}const one = (x) => x.get("/one", h); const two = (x) => x.get("/two", h);
 [one, two].forEach((add) => add(app));`;
@@ -85,6 +91,18 @@ const o = Router(); app.use("/o", o); two(o);\n[one, two].forEach((add) => add(a
     const got = read(`${TWO}[...more, { path: "/c", route: a }].forEach((r) => app.use(r.path, r.route));`);
     expect(got.routes).toEqual(["GET /c/x"]);
     expect(got.notes).toContain("app.js:5");
+  });
+
+  it("a list that gets more later, also in another file", () => {
+    const more = `list.push({ path: "/c", route: a });`;
+    const loop = `for (const r of list) app.use(r.path, r.route);`;
+    expect(read(`${TWO}${more}\n${loop}`).routes).toEqual([...both.routes, "GET /c/x"]);
+    const files = {
+      "app.js": `${APP}import { list } from "./list.js";\nimport "./more.js";\n${loop}`,
+      "list.js": `export const list = [];`,
+      "more.js": `import { Router } from "express";\nimport { list } from "./list.js";\nconst a = Router(); a.get("/x", h);\n${more}`,
+    };
+    expect(read(files).routes).toEqual(["GET /c/x"]);
   });
 
   it("what runs in front of the list is sent with each route", () => {
@@ -112,6 +130,14 @@ app.use(check);\nlist.forEach((r) => app.use(r.path, r.route));`,
     ],
     ["a list with more in it", `[...more, ...list].forEach((r) => app.use(r.path, r.route));`],
     ["another function than forEach", `list.reduce((r) => app.use(r.path, r.route));`],
+    [
+      "a list that is worked out and gets more",
+      `const all = load();\nall.push({ path: "/c", route: a });\nfor (const r of all) app.use(r.path, r.route);`,
+    ],
+    [
+      "a list that is replaced by another one",
+      `let all = list;\nif (process.env.X) all = [];\nall = other;\nfor (const r of all) app.use(r.path, r.route);`,
+    ],
   ])("%s: no address is made up, and it is reported", (_name, code) => {
     const got = read(TWO + code);
     expect(got.routes).toEqual([]);
@@ -596,6 +622,15 @@ describe("what cannot be followed is reported, not guessed", () => {
     expect(routes).toEqual([]);
     expect(notes).toEqual(lines.map((l) => `app.js:${l}`));
   });
+  it("an app where everything calls everything comes to an end, and that is said", () => {
+    const names = Array.from({ length: 14 }, (_, i) => `f${i}`);
+    const calls = names.map((f) => `${f}(r);`).join(" ");
+    const code = names.map((f) => `function ${f}(r) { ${calls} }`).join("\n");
+    const { routes, notes, says } = read(`${APP}${code}\nf0(app);\napp.get("/a", h);`);
+    expect(routes).toEqual(["GET /a"]);
+    expect(notes).toHaveLength(1);
+    expect(says).toContain("routes and checks may be missing");
+  });
   it("and the routes beside it are still found", () => {
     const { routes, notes } = read(`${APP}app.get("/a*", h);\napp.get("/b", h);`);
     expect([routes, notes]).toEqual([["GET /b"], ["app.js:3"]]);
@@ -788,9 +823,14 @@ describe("when nothing is understood", () => {
   it.each([
     ["the framework", { "package.json": pkg("hono") }, "Not supported yet – this looks like a Hono app."],
     [
-      "NestJS, which has Express in it",
-      { "package.json": pkg("express", "@nestjs/core") },
-      "this looks like a NestJS app.",
+      "Next.js, also when Express is in it",
+      { "package.json": pkg("express", "next") },
+      "this looks like a Next.js app.",
+    ],
+    [
+      "GraphQL, also in an app that is read",
+      { "package.json": pkg("@nestjs/core", "@nestjs/graphql") },
+      "this looks like a GraphQL app.",
     ],
     [
       "two of them",
@@ -918,12 +958,33 @@ describe("the sample apps, from the button to the answer", () => {
     });
   });
 
-  it("NestJS: nothing is sent, and the reason is on the analysis", async () => {
+  it("NestJS: each operation is asked about, with the check that is in another file", async () => {
     const { analysis, sent } = await analyse("nest-shop");
+    expect(analysis?.found?.map((f) => `${f.method} ${f.path}`)).toEqual([
+      "GET /api/customers/{customerId}/orders",
+      "GET /api/orders",
+      "GET /api/orders/{orderId}",
+      "GET /api/orders/{orderId}/delivery",
+      "GET /api/products",
+      "POST /api/orders",
+      "POST /api/orders/cancel",
+    ]);
+    expect(analysis?.proposals).toHaveLength(7);
+    const about = (route: string) => sent.find((t) => t.includes(route)) ?? "";
+    expect(about("GET /api/orders/{orderId}/delivery")).toContain("order.customer !== customer");
+    for (const text of sent) {
+      expect(text.includes("class CustomerGuard")).toBe(!text.includes("GET /api/products"));
+      expect(text).not.toContain("not-shown");
+    }
+    expect(analysis?.notRead).toMatchObject([{ file: "src/products/products.controller.ts", line: 11 }]);
+  });
+
+  it("Next.js: nothing is sent, and the reason is on the analysis", async () => {
+    const { analysis, sent } = await analyse("next-shop");
     expect(sent).toEqual([]);
     expect(analysis).toMatchObject({ status: "not_supported", proposals: [], modelId: null, found: [] });
-    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a NestJS app.");
+    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a Next.js app.");
     // Kept with it too, so that it is also said when an openapi.json gives some of the routes.
-    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("NestJS") }]);
+    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("Next.js") }]);
   });
 });

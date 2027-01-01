@@ -16,17 +16,14 @@
 import { identityInputs, pathParameters } from "@packages/shared";
 import ts from "typescript";
 import type { EvidenceFile } from "./analyse.js";
-import type { Schema } from "./fastify.js";
-import { unwrap } from "./modules.js";
+import { type Parsed, unwrap } from "./modules.js";
+import type { Given } from "./nest-inputs.js";
 import { appRoute, type RouteCode, routeCode, stops } from "./route-code.js";
+import type { Named, Schema } from "./shapes.js";
+import { contains } from "./values.js";
 import type { Candidate } from "./work-list.js";
 
-export type InputRead = {
-  name: string;
-  need: "needed" | "expected" | "optional";
-  file: string;
-  line: number;
-};
+export type InputRead = Named;
 export type InputsRead = {
   inputs: InputRead[];
   /** The body is handed on whole somewhere, so there may be inputs we could not name. */
@@ -37,6 +34,8 @@ export type InputsRead = {
 const STRENGTH = ["expected", "lookup", "optional", "needed"] as const;
 type Use = (typeof STRENGTH)[number];
 const stronger = (a: Use, b: Use): Use => (STRENGTH.indexOf(a) > STRENGTH.indexOf(b) ? a : b);
+/** Left out of an address, a filter changes nothing. Only what the code refuses without is needed. */
+const asQuery = (use: Use): Use => (use === "expected" ? "optional" : use);
 const calledName = (c: ts.CallExpression) =>
   ts.isPropertyAccessExpression(c.expression)
     ? c.expression.name.text
@@ -54,29 +53,40 @@ const isRequest = (n: ts.Expression): boolean => {
     : ts.isPropertyAccessExpression(u) && /^(req|request)$/.test(u.name.text);
 };
 
-/** `req.query` */
-const isQuery = (n: ts.Expression): boolean => {
-  const u = plain(n);
-  return ts.isPropertyAccessExpression(u) && u.name.text === "query" && isRequest(u.expression);
-};
-
 type Declared = ts.VariableDeclaration | ts.BindingElement | ts.ParameterDeclaration;
 
 class Reader {
-  private readonly bodies = new Set<ts.Node>(); // parameters that are given the body
+  /** Parameters that are given the body, or the query. */
+  private readonly bodies = new Set<ts.Node>();
+  private readonly queries = new Set<ts.Node>();
   private readonly found = new Map<string, { use: Use; at: ts.Node }>();
   /** Names being followed right now: `const a = b, b = a` is nonsense, and must not hang us. */
   private readonly following = new Set<ts.Node>();
   private unclear: ts.Node | undefined;
-  constructor(private readonly code: Extract<RouteCode, { ok: true }>["picked"]) {}
+  /** `given`: what the framework gives to which parameter, as in `@Body() order` and `@Query("page") page`. */
+  constructor(
+    private readonly code: Extract<RouteCode, { ok: true }>,
+    private readonly given: readonly Given[],
+  ) {
+    for (const { param, from, name } of given) {
+      if (name === undefined) (from === "body" ? this.bodies : this.queries).add(param);
+    }
+  }
 
   read(): InputsRead {
+    const known = () => this.bodies.size + this.queries.size;
     // A helper that is given the body may give it to another, so go round until nothing is new.
-    for (let before = -1; before !== this.bodies.size; ) {
-      before = this.bodies.size;
-      this.each((n) => ts.isCallExpression(n) && this.passOn(n));
+    for (let before = -1; before !== known(); ) {
+      before = known();
+      this.each((n, file) => ts.isCallExpression(n) && this.passOn(n, file));
     }
-    this.each((n) => this.look(n));
+    for (const { param, from, name } of this.given) {
+      if (name === undefined) continue;
+      const use = ts.isIdentifier(param.name) ? this.needOfName(param.name) : "expected";
+      const mayBeMissing = from === "query" || param.questionToken || param.initializer;
+      this.add(name, param, mayBeMissing ? asQuery(use) : use);
+    }
+    this.each((n, file) => this.look(n, file));
     const inputs = [...this.found].map(([name, { use, at }]) => ({
       name,
       need: use === "lookup" ? ("needed" as const) : use,
@@ -87,15 +97,15 @@ class Reader {
   }
 
   /** Every node that lies wholly inside the picked code. */
-  private each(visit: (n: ts.Node) => unknown) {
-    for (const { sf, ranges } of this.code) {
+  private each(visit: (n: ts.Node, file: Parsed) => unknown) {
+    for (const { file, ranges } of this.code.picked) {
       const walk = (n: ts.Node) => {
-        const [from, to] = [n.getStart(sf), n.end];
+        const [from, to] = [n.getStart(file.sf), n.end];
         if (!ranges.some(([a, b]) => from < b && to > a)) return;
-        if (ranges.some(([a, b]) => a <= from && to <= b)) visit(n);
+        if (ranges.some(([a, b]) => a <= from && to <= b)) visit(n, file);
         n.forEachChild(walk);
       };
-      walk(sf);
+      walk(file.sf);
     }
   }
 
@@ -194,26 +204,49 @@ class Reader {
     return /body|json/i.test(name) && isRequest(first); // await readBody(req)
   }
 
-  /** `close(body, customer)`: that parameter of `close` is the body too. By name, as the picker goes. */
-  private passOn(call: ts.CallExpression) {
-    call.arguments.forEach((arg, i) => {
-      if (!this.isBody(arg)) return;
-      const name = calledName(call);
-      this.each((n) => {
-        const fn =
-          ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)
-            ? n
-            : ts.isVariableDeclaration(n) && n.initializer && ts.isFunctionLike(n.initializer)
-              ? n.initializer
-              : undefined;
-        if (!fn || (n as ts.NamedDeclaration).name?.getText() !== name) return;
-        const p = fn.parameters[i];
-        if (p) this.bodies.add(p);
-      });
-    });
+  /** `req.query`, or a name for it. */
+  private isQuery(raw: ts.Expression): boolean {
+    const n = plain(raw);
+    if (ts.isPropertyAccessExpression(n)) return n.name.text === "query" && isRequest(n.expression);
+    if (ts.isBinaryExpression(n) && isFallback(n)) return this.isQuery(n.left);
+    const d = ts.isIdentifier(n) ? this.declarationOf(n) : undefined;
+    if (!d || this.queries.has(d)) return d !== undefined;
+    const from = ts.isVariableDeclaration(d) && d.initializer;
+    return from ? this.once(d, false, () => this.isQuery(from)) : false;
   }
 
-  private look(n: ts.Node) {
+  /** `close(body, customer)`: that parameter of `close` is the body too. */
+  private passOn(call: ts.CallExpression, file: Parsed) {
+    call.arguments.forEach((arg, i) => {
+      const to = this.isBody(arg) ? this.bodies : this.isQuery(arg) ? this.queries : undefined;
+      if (!to) return;
+      for (const { parameters } of this.runBy(call, file)) if (parameters[i]) to.add(parameters[i]);
+    });
+  }
+  /** The functions a call may run. By name, as the picker goes, when it is not known what the name is of. */
+  private runBy(call: ts.CallExpression, file: Parsed): ts.SignatureDeclaration[] {
+    const name = calledName(call);
+    const e = call.expression;
+    const of = this.code.links(file, e).of?.get(e);
+    // The `create` of `this.orders.create(body)` is not the `create` this is written in.
+    const isOther = ts.isPropertyAccessExpression(e);
+    const out: ts.SignatureDeclaration[] = [];
+    this.each((n) => {
+      const fn =
+        ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)
+          ? n
+          : (ts.isVariableDeclaration(n) || ts.isPropertyDeclaration(n) || ts.isPropertyAssignment(n)) &&
+              n.initializer &&
+              ts.isFunctionLike(n.initializer)
+            ? n.initializer
+            : undefined;
+      if (!fn || (n as ts.NamedDeclaration).name?.getText() !== name) return;
+      if (of ? of.includes(n.parent) : !(isOther && contains(fn, call))) out.push(fn);
+    });
+    return out;
+  }
+
+  private look(n: ts.Node, file: Parsed) {
     // parsed.ticketId, parsed["ticketId"]
     if (ts.isPropertyAccessExpression(n) && this.isBody(n.expression)) {
       if (!isCall(n)) this.add(n.name.text, n, this.needOf(n));
@@ -223,22 +256,23 @@ class Reader {
       else this.unclear ??= n;
     } else if ((ts.isVariableDeclaration(n) || ts.isParameter(n)) && ts.isObjectBindingPattern(n.name)) {
       const isBody = this.bodies.has(n) || (n.initializer && this.isBody(n.initializer));
-      if (isBody) this.takeApart(n.name);
-      else if (n.initializer && isQuery(n.initializer)) this.takeApart(n.name, true);
+      const isQuery = this.queries.has(n) || (n.initializer && this.isQuery(n.initializer));
+      if (isBody || isQuery) this.takeApart(n.name, !isBody);
     } else if (ts.isCallExpression(n)) {
-      this.lookInCall(n);
-    } else if (ts.isSpreadAssignment(n) && this.isBody(n.expression)) {
+      this.lookInCall(n, file);
+    } else if (ts.isNewExpression(n) && n.arguments?.some((a) => this.isBody(a))) {
       this.unclear ??= n;
-    }
+    } else if (ts.isSpreadAssignment(n) || ts.isPropertyAssignment(n)) {
+      // { ...body } and { data: body }
+      if (this.isBody(ts.isSpreadAssignment(n) ? n.expression : n.initializer)) this.unclear ??= n;
+    } else if (ts.isShorthandPropertyAssignment(n) && this.isBody(n.name)) this.unclear ??= n;
     // req.query.status
-    if (ts.isPropertyAccessExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
-      if (n.expression.name.text === "query" && isRequest(n.expression.expression)) {
-        this.addQuery(n.name.text, n);
-      }
+    if (ts.isPropertyAccessExpression(n) && !isCall(n) && this.isQuery(n.expression)) {
+      this.addQuery(n.name.text, n);
     }
   }
 
-  private lookInCall(n: ts.CallExpression) {
+  private lookInCall(n: ts.CallExpression, file: Parsed) {
     // url.searchParams.get("status")
     const [first] = n.arguments;
     if (calledName(n) === "get" && first && ts.isStringLiteralLike(first)) {
@@ -248,15 +282,7 @@ class Reader {
     }
     // Handed on whole, to something that is neither a parser nor a function we can see into.
     if (/^parse(Async)?$/.test(calledName(n))) return;
-    if (n.arguments.some((a) => this.isBody(a)) && !this.seesInto(n)) this.unclear ??= n;
-  }
-
-  private seesInto(call: ts.CallExpression): boolean {
-    const name = calledName(call);
-    return [...this.bodies].some((p) => {
-      const fn = p.parent as ts.SignatureDeclaration;
-      return (fn.name ?? (fn.parent as ts.NamedDeclaration).name)?.getText() === name;
-    });
+    if (n.arguments.some((a) => this.isBody(a)) && this.runBy(n, file).length === 0) this.unclear ??= n;
   }
 
   private takeApart(pattern: ts.ObjectBindingPattern, isFromQuery = false) {
@@ -271,14 +297,12 @@ class Reader {
         : ts.isIdentifier(e.name)
           ? this.needOfName(e.name)
           : "expected";
-      this.add(name, e, isFromQuery && need === "expected" ? "optional" : need);
+      this.add(name, e, isFromQuery ? asQuery(need) : need);
     }
   }
 
-  /** Left out of an address, a filter changes nothing. Only what the code refuses without is needed. */
   private addQuery(name: string, at: ts.Expression) {
-    const use = this.needOf(at);
-    this.add(name, at, use === "expected" ? "optional" : use);
+    this.add(name, at, asQuery(this.needOf(at)));
   }
 
   private add(name: string, at: ts.Node, use: Use) {
@@ -444,13 +468,10 @@ export function inputNotes(
   return notes;
 }
 
-/** A Fastify route's own schema. Fastify refuses a call without what it requires, before our code runs. */
+/** What the framework itself is told about the inputs. It may refuse a call before the route's code runs. */
 function withSchema(read: InputsRead, schema: Schema): InputsRead {
   const inputs = new Map(read.inputs.map((i) => [i.name, i]));
-  for (const { name, required, file, line } of schema.inputs) {
-    if (required) inputs.set(name, { name, need: "needed", file, line });
-    else if (!inputs.has(name)) inputs.set(name, { name, need: "optional", file, line });
-  }
+  for (const i of schema.inputs) if (i.need === "needed" || !inputs.has(i.name)) inputs.set(i.name, i);
   // Handed on whole, but the schema has the names. One we could not read is unclear by itself.
   const unclear = schema.hidden ?? (schema.hasBody ? undefined : read.unclear);
   return { inputs: [...inputs.values()], ...(unclear && { unclear }) };
@@ -460,8 +481,9 @@ export function inputsRead(candidate: Candidate, files: EvidenceFile[]): InputsR
   let out: InputsRead = { inputs: [] };
   if (candidate.evidence) {
     const code = routeCode(candidate, files);
-    if (code.ok) out = new Reader(code.picked).read();
     const route = appRoute(candidate, files);
+    const given = route && "given" in route ? route.given : [];
+    if (code.ok) out = new Reader(code, given).read();
     if (route && "schema" in route && route.schema) out = withSchema(out, route.schema);
   }
   // The code is the truth, and the app's own description of itself is the next best thing.

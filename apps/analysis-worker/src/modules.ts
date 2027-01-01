@@ -117,37 +117,51 @@ export class Modules {
     }
     return best?.to ?? [];
   }
-  /** The app's own code, also behind a nickname that no tsconfig explains: `@/auth`, `~/auth`, `#auth`. */
+  /** The app's own code, also behind a nickname that no tsconfig explains: `@/auth`, `~/auth`, `src/auth`. */
   isOwn(from: string, spec: string): boolean {
     return (
-      /^(\.|@\/|~|#)/.test(spec) ||
+      /^(\.|@\/|~|#|src\/)/.test(spec) ||
       this.shortcut(from, spec).length > 0 ||
       this.locate(from, spec) !== undefined
     );
   }
-  /** From the nearest tsconfig.json or jsconfig.json. One that it `extends` is not read. */
+  /** From the nearest tsconfig.json or jsconfig.json, or one that it `extends`. */
   private shortcutsFor(dir: string): Shortcuts | undefined {
     if (this.shortcuts.has(dir)) return this.shortcuts.get(dir);
     let out: Shortcuts | undefined;
     const file = ["tsconfig.json", "jsconfig.json"]
       .map((n) => this.byPath.get(posix.join(dir, n)))
       .find((f) => f?.text !== undefined);
-    if (file) {
-      const options = ts.parseConfigFileTextToJson(file.path, file.text ?? "").config?.compilerOptions ?? {};
-      const hasBase = typeof options.baseUrl === "string";
-      out = {
-        base: posix.join(dir, hasBase ? options.baseUrl : "."),
-        hasBase,
-        paths: Object.entries(options.paths ?? {}).map(([k, v]) => [
-          k,
-          Array.isArray(v) ? v.filter((t) => typeof t === "string") : [],
-        ]),
-      };
-    } else if (dir !== "." && dir !== "/") {
+    if (file) out = this.shortcutsIn(file);
+    else if (dir !== "." && dir !== "/") {
       out = this.shortcutsFor(posix.dirname(dir));
     }
     this.shortcuts.set(dir, out);
     return out;
+  }
+  private shortcutsIn(file: EvidenceFile, seen = new Set<EvidenceFile>()): Shortcuts {
+    seen.add(file);
+    const dir = posix.dirname(file.path);
+    const read = ts.parseConfigFileTextToJson(file.path, file.text ?? "").config ?? {};
+    const options = read.compilerOptions ?? {};
+    // The last one wins, and one of a package has nothing to say about where this app's files are.
+    const others = (Array.isArray(read.extends) ? read.extends : [read.extends])
+      .filter((e: unknown): e is string => typeof e === "string" && e.startsWith("."))
+      .map((e: string) => posix.join(dir, e))
+      .map((p: string) => this.byPath.get(p) ?? this.byPath.get(`${p}.json`))
+      .filter((f?: EvidenceFile): f is EvidenceFile => f !== undefined && !seen.has(f))
+      .map((f: EvidenceFile) => this.shortcutsIn(f, seen));
+    const from = others.findLast((o: Shortcuts) => o.hasBase);
+    const hasBase = typeof options.baseUrl === "string";
+    const paths = Object.entries(options.paths ?? {}).map(([k, v]): [string, string[]] => [
+      k,
+      Array.isArray(v) ? v.filter((t) => typeof t === "string") : [],
+    ]);
+    const base = hasBase ? posix.join(dir, options.baseUrl) : from?.base;
+    if (options.paths) return { base: base ?? dir, hasBase: base !== undefined, paths };
+    // Paths are read from where they are written, or from the `baseUrl` that is used there.
+    const other = others.findLast((o: Shortcuts) => o.paths.length > 0);
+    return { base: base ?? other?.base ?? dir, hasBase: base !== undefined, paths: other?.paths ?? [] };
   }
 
   private at(path: string): EvidenceFile | undefined {
