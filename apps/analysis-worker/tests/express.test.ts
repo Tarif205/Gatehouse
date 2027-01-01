@@ -53,6 +53,74 @@ it("Express that a file of the app passes on is still Express", () => {
   expect(read({ "app.js": code, "web.js": web })).toEqual({ routes: ["GET /a/b"], ...none });
 });
 
+describe("a function that is written with all the ways to call it", () => {
+  const ways = (head: string) => `${head}(id: string): string;\n${head}(id: number): string;\n`;
+  const H = `import { Orders, open } from "./orders";\n`;
+  /** What is sent for a route that makes this call. */
+  const sentFor = (call: string, orders: string) => {
+    const files = asFiles({
+      "app.ts": `${H}${APP}app.get("/a", (req, res) => res.json(${call}));`,
+      "orders.ts": orders,
+    });
+    const [evidence] = expressApp(files).routes;
+    const candidate = {
+      method: "GET",
+      path: "/a",
+      foundIn: "code",
+      notInOpenApi: true,
+      evidence,
+    } as Candidate;
+    const code = routeCode(candidate, files);
+    if (!code.ok) throw new Error(code.reason);
+    return { text: code.files.map((f) => f.text).join("\n"), notShown: code.notShown };
+  };
+  it.each([
+    [
+      "a function",
+      "open(1)",
+      `${ways("export function open")}export function open(id: unknown) { return "THE CODE"; }`,
+    ],
+    [
+      "a method",
+      "new Orders().open(1)",
+      `export class Orders {\n${ways("open")}open(id: unknown) { return "THE CODE"; }\n}`,
+    ],
+    [
+      "what makes a thing",
+      "new Orders(1).open()",
+      `export class Orders {\nconstructor(id: string);\nconstructor(id: number);\nconstructor(private id: unknown) { start("THE CODE"); }\nopen() { return this.id; }\n}`,
+    ],
+  ])("is sent with what it does, and without those ways: %s", (_name, call, orders) => {
+    const { text, notShown } = sentFor(call, orders);
+    expect(text).toContain("THE CODE");
+    expect(text).not.toMatch(/id: (string|number)/);
+    expect(notShown).toEqual([]);
+  });
+  it.each([
+    [
+      "one of the class and one of each thing",
+      "Orders.open(1)",
+      `export class Orders {\nstatic open(id) { return "THE CODE"; }\nopen() { return 2; }\n}`,
+    ],
+    [
+      "one that is somewhere else",
+      "open(1)",
+      "export declare function open(id): THE_CODE;\nexport const x = 1;",
+    ],
+  ])("that is none of those: %s", (_name, call, orders) => {
+    const { text, notShown } = sentFor(call, orders);
+    expect(text).toMatch(/THE.CODE/);
+    expect(notShown).toEqual([]);
+  });
+  it("is followed to where the routes are", () => {
+    const inMaker = `class Setup { constructor(a: Express); constructor(a: Express, b: string); constructor(a: Express, b?: string) { a.get("/x", h); } }\nnew Setup(app);`;
+    const inMethod = `class Setup { constructor(a: Express); constructor(private a: Express, b?: string) {} start(): void; start(b?: string) { this.a.get("/x", h); } }\nnew Setup(app).start();`;
+    const inFunction = `function setup(a: Express): void; function setup(a: Express, b?: string) { a.get("/x", h); }\nsetup(app);`;
+    for (const code of [inMaker, inMethod, inFunction])
+      expect(read({ "app.ts": `${APP}${code}` })).toEqual({ routes: ["GET /x"], ...none });
+  });
+});
+
 describe("a loop over a list that is written out", () => {
   const TWO = `${APP}const a = Router(); a.get("/x", h); const b = Router(); b.post("/y", h);
 const list = [{ path: "/a", route: a }, { path: "/b", route: b }];\n`;
@@ -823,9 +891,9 @@ describe("when nothing is understood", () => {
   it.each([
     ["the framework", { "package.json": pkg("hono") }, "Not supported yet – this looks like a Hono app."],
     [
-      "Next.js, also when Express is in it",
-      { "package.json": pkg("express", "next") },
-      "this looks like a Next.js app.",
+      "Koa, also when Express is in it",
+      { "package.json": pkg("express", "koa") },
+      "this looks like a Koa app.",
     ],
     [
       "GraphQL, also in an app that is read",
@@ -834,8 +902,8 @@ describe("when nothing is understood", () => {
     ],
     [
       "two of them",
-      { "a/package.json": pkg("next"), "b/package.json": pkg("koa") },
-      "looks like a Next.js and Koa app.",
+      { "a/package.json": pkg("hono"), "b/package.json": pkg("koa") },
+      "looks like a Koa and Hono app.",
     ],
     [
       "the language",
@@ -979,12 +1047,35 @@ describe("the sample apps, from the button to the answer", () => {
     expect(analysis?.notRead).toMatchObject([{ file: "src/products/products.controller.ts", line: 11 }]);
   });
 
-  it("Next.js: nothing is sent, and the reason is on the analysis", async () => {
+  it("Next.js: each operation is asked about, each method without the code of the others", async () => {
     const { analysis, sent } = await analyse("next-shop");
+    expect(analysis?.found?.map((f) => `${f.method} ${f.path}`)).toEqual([
+      "GET /api/customers/{customerId}/orders",
+      "GET /api/orders",
+      "GET /api/orders/{orderId}",
+      "GET /api/orders/{orderId}/delivery",
+      "GET /api/products",
+      "POST /api/orders",
+      "POST /api/orders/cancel",
+    ]);
+    expect(analysis?.proposals).toHaveLength(7);
+    const about = (route: string) => sent.find((t) => t.includes(route)) ?? "";
+    // What the AI is told to ask for, and the check that stands in front of every address but one.
+    expect(about("POST /api/orders/cancel")).toContain(
+      "orderId (app/api/orders/cancel/route.ts line 4), required",
+    );
+    expect(about("POST /api/orders/cancel")).toContain("o.customer === customer");
+    for (const text of sent) expect(text.includes("status: 401")).toBe(!text.includes("GET /api/products"));
+    expect(about("GET /api/orders\n")).not.toContain("req.body");
+    expect(analysis?.notRead).toMatchObject([{ file: "app/api/pictures/[...path]/route.ts", line: 1 }]);
+  });
+
+  it("Koa: nothing is sent, and the reason is on the analysis", async () => {
+    const { analysis, sent } = await analyse("koa-shop");
     expect(sent).toEqual([]);
     expect(analysis).toMatchObject({ status: "not_supported", proposals: [], modelId: null, found: [] });
-    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a Next.js app.");
+    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a Koa app.");
     // Kept with it too, so that it is also said when an openapi.json gives some of the routes.
-    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("Next.js") }]);
+    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("Koa") }]);
   });
 });

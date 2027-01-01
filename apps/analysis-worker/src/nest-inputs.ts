@@ -12,7 +12,7 @@ import ts from "typescript";
 import type { Parsed } from "./modules.js";
 import { NestLinks } from "./nest-links.js";
 import { type Class, type Decorator, extendedBy } from "./nest-parts.js";
-import { type Named, type Schema, spot } from "./shapes.js";
+import { all, cut, type Named, type Schema, sentIn, spot } from "./shapes.js";
 import { nameOf, plain } from "./values.js";
 
 /** A parameter of a route that is given the body or the query: all of it, or the part with this name. */
@@ -41,7 +41,7 @@ export class NestInputs extends NestLinks {
         }
         const how = { isChecked: isChecked || [d, ...pipes].some((p) => this.isChecking(p)) };
         const read = this.fromPipes([d, ...pipes]) ?? (param.type && this.ofType(param.type, file, how));
-        if (read) schema.inputs.push(...read.map((i) => (from === "query" ? asQuery(i) : i)));
+        if (read) schema.inputs.push(...sentIn(from, from === "query" ? read.map(asQuery) : read));
         else if (param.type && !isOpen(param.type)) schema.hidden ??= spot({ file, node: param });
         if (read && from === "body") schema.hasBody = true;
       });
@@ -185,20 +185,5 @@ function isRefusedWithout(pipes: ts.Expression[]): boolean {
 const promised = (i: Named): Named => (i.need === "needed" ? { ...i, need: "expected" } : i);
 /** Left out of an address, a filter changes nothing. Only what is refused without it is needed. */
 const asQuery = (i: Named): Named => (i.need === "expected" ? { ...i, need: "optional" } : i);
-/** All names of several parts. The last one wins. Undefined when one part could not be read. */
-function all(parts: (Named[] | undefined)[]): Named[] | undefined {
-  const out = new Map<string, Named>();
-  for (const p of parts) {
-    if (!p) return undefined;
-    for (const i of p) out.set(i.name, i);
-  }
-  return [...out.values()];
-}
-function cut(kind: string, of: Named[], names: (string | undefined)[]): Named[] | undefined {
-  if (kind === "Partial") return of.map((i) => ({ ...i, need: "optional" }));
-  if (kind !== "Pick" && kind !== "Omit") return of;
-  if (names.includes(undefined)) return undefined;
-  return of.filter((i) => names.includes(i.name) === (kind === "Pick"));
-}
 /** `any` and its like say nothing, so what the code reads is all there is to go by. */
 const isOpen = (t: ts.TypeNode) => /^(any|unknown|object|Record<string, (any|unknown)>)$/.test(t.getText());

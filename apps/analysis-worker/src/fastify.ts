@@ -26,7 +26,7 @@ import type { EvidenceFile } from "./analyse.js";
 import { fromExpressPath } from "./express.js";
 import { type AutoloadOptions, autoloaded, startedByCli } from "./fastify-autoload.js";
 import { boundNames, type Found, type Parsed } from "./modules.js";
-import { type Schema, Shapes, spot } from "./shapes.js";
+import { type Schema, sentIn, Shapes, spot } from "./shapes.js";
 import {
   type AppRoute,
   assigned,
@@ -965,7 +965,7 @@ class Reader extends Shapes {
       if (!/^(body|query(string)?)$/.test(p.name)) continue;
       const v = this.settle(p);
       const read = v && this.shape(v);
-      if (read) out.inputs.push(...read);
+      if (read) out.inputs.push(...sentIn(p.name === "body" ? "body" : "query", read));
       else out.hidden ??= spot(p);
       if (read && p.name === "body") out.hasBody = true;
     }

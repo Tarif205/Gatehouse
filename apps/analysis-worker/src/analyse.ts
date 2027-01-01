@@ -20,13 +20,14 @@ import { inputNotes, inputsRead } from "./inputs-read.js";
 import { finishJob, type Job, type Limits, LimitWatch, saveProgress, stillRunning } from "./job-runner.js";
 import type { ChosenModel, ProviderName } from "./model.js";
 import { nestApp } from "./nest.js";
+import { nextApp } from "./next.js";
 import { type CandidateOutcome, earlierDraft, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
 import { type ScanOutcome, type Secret, scanText } from "./redact.js";
 import { draftAndValidate } from "./review.js";
 import { codeHash, routeCode } from "./route-code.js";
 import { neededInputs } from "./validator.js";
-import type { AppRoute, RouteNote } from "./values.js";
+import { type AppRoute, IS_CODE, IS_TEST, type RouteNote } from "./values.js";
 import { buildWorkList } from "./work-list.js";
 
 /** Files worth reading at all. Everything else is listed but not opened. */
@@ -92,7 +93,8 @@ export async function readSource(
   notSecrets: ReadonlySet<string> = new Set(),
 ): Promise<ReadResult> {
   const files: EvidenceFile[] = [];
-  const routes: CodeRoute[] = [];
+  /** Found by what the code compares, without a framework that knows better. */
+  const compared: CodeRoute[] = [];
   const excluded: { path: string; reason: string }[] = [];
   const secrets: FoundSecret[] = [];
   let openapi: OpenApiOperation[] = [];
@@ -136,8 +138,8 @@ export async function readSource(
     });
 
     // The reader works on the STRIPPED text, so a secret cannot reach the index either.
-    if (/\.(ts|tsx|js|mjs|cjs)$/i.test(path)) {
-      routes.push(...routesInSource(absolute, text, dir));
+    if (IS_CODE.test(path) && !IS_TEST.test(path)) {
+      compared.push(...routesInSource(absolute, text, dir));
     }
     if (/(^|\/)openapi\.json$/i.test(path)) {
       const read = readOpenApi(path, text);
@@ -147,18 +149,23 @@ export async function readSource(
   }
 
   // The address of one route may come from several files, so they are read together.
+  const next = nextApp(files);
   const apps: { routes: AppRoute[]; notes: RouteNote[] }[] = [
     expressApp(files),
     fastifyApp(files),
     nestApp(files),
+    next,
   ];
+  const routes = compared.filter((r) => !next.isInside(r.file));
   for (const { method, path, rawPath, file, line } of apps.flatMap((a) => a.routes)) {
     routes.push({ method, path, rawPath, file, line });
   }
 
   // Each goes by its own rules, so what one of them could not follow another may have read.
   const isRead = (n: RouteNote, own: (typeof apps)[number]) =>
-    apps.some((a) => a !== own && a.routes.some((r) => r.file === n.file && r.line === n.line));
+    apps.some((a) => a !== own && a.routes.some((r) => r.file === n.file && r.line === n.line)) ||
+    // A file that is a route of Next is never one of Express as well, whatever it looks like.
+    (own !== next && [...next.routes, ...next.notes].some((x) => x.file === n.file));
   const notes = apps.flatMap((a) => a.notes.filter((n) => !isRead(n, a)));
 
   if (openapi.length === 0 && !openapiProblem) openapiProblem = "no OpenAPI description found";
@@ -264,6 +271,8 @@ export async function runOneJob(
       SELECT file, fingerprint FROM "not_a_secret" WHERE project_slug = ${job.projectSlug}`;
     const notSecrets = new Set(cleared.map((c) => clearedKey(c.file, c.fingerprint)));
     const read = await readSource(code.dir, code.commitSha, notSecrets);
+    // What was read is in memory now. Asking the AI can take long, and needs no copy on the disk.
+    await code.dispose();
     const policy = await readPolicy(sql, job, read, notSecrets);
 
     await sql`

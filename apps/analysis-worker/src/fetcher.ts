@@ -16,11 +16,11 @@
  */
 
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { appFromEnv, connectGithub, type GithubPlaces, GithubProblem } from "@packages/github";
+import { type Copy, newCopy } from "./copies.js";
 
 const run = promisify(execFile);
 
@@ -33,7 +33,7 @@ export type FetchedCode = {
   dir: string;
   /** The full commit sha the copy came from. */
   commitSha: string;
-  /** Call when finished with the copy. */
+  /** Deletes the copy. Call it as soon as the files were read. */
   dispose: () => Promise<void>;
 };
 
@@ -54,16 +54,14 @@ async function fetchFromGithub(
   const app = appFromEnv();
   if (!app) throw new GithubProblem("no GitHub App is set up in .env, so the code cannot be read");
   const repo = await connectGithub(app, places).open(source.repositoryId, source.repository);
-  let dir: string | undefined;
-  const dispose = async () => {
-    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 3 });
-  };
+  let copy: Copy | undefined;
   try {
     if (repo.sizeKb > MOST_KB) {
       throw new GithubProblem(`${repo.fullName} is larger than 1 GB, which is more than Gatehouse reads`);
     }
     const commitSha = await repo.commit(source.ref);
-    dir = await mkdtemp(join(tmpdir(), "gatehouse-code-"));
+    copy = await newCopy();
+    const { dir, dispose, signal } = copy;
     const store = join(dir, "store");
     const code = join(dir, "code");
     await mkdir(code);
@@ -87,7 +85,7 @@ async function fetchFromGithub(
       env[`GIT_CONFIG_KEY_${i}`] = key;
       env[`GIT_CONFIG_VALUE_${i}`] = value;
     });
-    const git = (args: string[]) => run("git", args, { env, timeout: FETCH_MS });
+    const git = (args: string[]) => run("git", args, { env, signal, timeout: FETCH_MS });
     try {
       await git(["init", "--quiet", "--bare", "--template=", store]);
       // Counts above the repository's own .gitattributes, which could ask for a filter to be run.
@@ -127,7 +125,7 @@ async function fetchFromGithub(
     await rm(store, { recursive: true, force: true, maxRetries: 3 });
     return { dir: source.subpath ? join(code, source.subpath) : code, commitSha, dispose };
   } catch (err) {
-    await dispose();
+    await copy?.dispose();
     throw err;
   } finally {
     await repo.close();
@@ -138,9 +136,8 @@ export async function fetchCode(source: CodeSource, github?: GithubPlaces): Prom
   if (source.kind === "github") return fetchFromGithub(source, github);
 
   const commitSha = await resolveCommit(source.repoPath, source.ref);
-  const dir = await mkdtemp(join(tmpdir(), "gatehouse-code-"));
+  const { dir, dispose, signal } = await newCopy();
   const indexFile = join(dir, ".gatehouse-index");
-  const dispose = () => rm(dir, { recursive: true, force: true });
 
   try {
     // Writes the chosen commit's files into our own directory, using a THROWAWAY index:
@@ -157,7 +154,7 @@ export async function fetchCode(source: CodeSource, github?: GithubPlaces): Prom
         "--",
         source.subpath ?? ".",
       ],
-      { env: { ...process.env, GIT_INDEX_FILE: indexFile } },
+      { env: { ...process.env, GIT_INDEX_FILE: indexFile }, signal },
     );
     await rm(indexFile, { force: true });
   } catch (err) {

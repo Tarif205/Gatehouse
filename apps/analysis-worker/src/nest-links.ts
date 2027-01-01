@@ -14,7 +14,16 @@
 import ts from "typescript";
 import type { Parsed } from "./modules.js";
 import { type Class, extendedBy, Parts } from "./nest-parts.js";
-import { isFunction, type Linked, type Missing, nameOf, plain, returned, type Step } from "./values.js";
+import {
+  constructorOf,
+  isFunction,
+  type Linked,
+  type Missing,
+  nameOf,
+  plain,
+  returned,
+  type Step,
+} from "./values.js";
 
 /** What Nest calls by itself on a guard, a pipe, an interceptor or middleware. */
 export const CALLED_BY_NEST = [
@@ -322,7 +331,7 @@ export class NestLinks extends Parts {
 
 /** What its constructor keeps: `constructor(private orders: OrdersService)`. */
 const keptBy = (c: ts.ClassLikeDeclaration) =>
-  c.members.find(ts.isConstructorDeclaration)?.parameters.filter((p) => p.modifiers?.length) ?? [];
+  constructorOf(c)?.parameters.filter((p) => p.modifiers?.length) ?? [];
 function hasMember(c: ts.Node, name: string, isStatic: boolean): boolean {
   if (!ts.isClassLike(c)) return false;
   const isOne = (m: ts.ClassElement) =>

@@ -1250,6 +1250,13 @@ describe("what Nest puts in the place of a name", () => {
     expect(sent).toContain("IN_SQL");
     expect(notShown).toEqual([]);
   });
+  it("of a class that is written with all the ways to make one", () => {
+    const code = `@Injectable() class Orders { find() { return "FOUND"; } }\n@Injectable() class Users { find() { return "NOT_THIS"; } }\n@Controller("a") class A { constructor(orders: Orders); constructor(private orders: Orders, most?: number) {} @Get() a() { return this.orders.find(); } }`;
+    const { sent, notShown } = codeOf(app(code));
+    expect(sent).toContain("FOUND");
+    expect(sent).not.toContain("NOT_THIS");
+    expect(notShown).toEqual([]);
+  });
   it("on a field instead of in the constructor", () => {
     const code = `@Injectable() class Orders { find() { return "FOUND"; } }\n@Controller("a") class A { @Inject() private orders: Orders; @Inject("X") private x: Shop; @Get() a() { return this.orders.find(); } }`;
     const { sent, notShown } = codeOf(app(code));
@@ -1745,6 +1752,21 @@ describe("what a route asks for", () => {
     ],
   ])("in the address: %s", (_name, args, more, is) => {
     expect(inputs(args, { ...more, method: "Get" })).toBe(is);
+  });
+  it("one that is looked for where Gatehouse does not send it is said", () => {
+    const told = (verb: string, args: string) => {
+      const code = `class C { @IsInt() id: number; @IsOptional() more: string; }\n@UsePipes(new ValidationPipe()) @Controller("a") class A { @${verb}() a(${args}) { return 1; } }`;
+      return codeOf(app(code), "/a", verb.toUpperCase()).inputs.told?.map((t) => t.message);
+    };
+    expect(told("Post", "@Query() x: C")).toEqual([
+      'Your app takes "id" from the address. With POST, Gatehouse sends every input in the request\'s body, so this tool cannot work yet.',
+    ]);
+    expect(told("Post", '@Query("no", ParseIntPipe) no: number')).toEqual([
+      expect.stringContaining('takes "no" from'),
+    ]);
+    expect(told("Delete", "@Body() x: C")).toEqual([expect.stringContaining("With DELETE, Gatehouse sends")]);
+    expect(told("Post", "@Body() x: C")).toBeUndefined();
+    expect(told("Get", "@Query() x: C")).toBeUndefined();
   });
   it("who the customer is never is one, and other parameters are none", () => {
     expect(inputs(`@Param("id") id, @Headers("x") h, @Body("userId") u: string, @Body("a") a: string`)).toBe(

@@ -36,6 +36,7 @@ import {
 } from "./nest-parts.js";
 import type { Schema } from "./shapes.js";
 import {
+  ABOUT_PERSON,
   type AppRoute,
   assigned,
   calledMember,
@@ -78,9 +79,6 @@ const FOR_ALL = /^APP_(GUARD|INTERCEPTOR|PIPE)$/;
 /** Whether something from a package may be a check, so the AI is shown that it is there. Its name says so. */
 const MAY_BE_CHECK =
   /auth|guard|jwt|session|csrf|passport|keycloak|casl|acl|rbac|permission|oidc|saml|firebase|supabase|clerk|cerbos/i;
-/** Words in the code of what runs before a route that is about who is asking. One without them comes last. */
-const ABOUT_PERSON =
-  /auth|user|customer|member|account|session|cookie|token|jwt|forbid|\b40[13]\b|permission|role|tenant|api-?key|login|sign-?in|guard|verif|access/i;
 /** Decorators of other packages that add routes, or put a route somewhere we cannot see. */
 const MAKES_ROUTES = /crud|route|endpoint|contract|implement|handler|^api$/i;
 

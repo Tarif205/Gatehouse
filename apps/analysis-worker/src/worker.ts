@@ -14,6 +14,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { guardOutput } from "./acceptance-record.js";
 import { runOneJob } from "./analyse.js";
+import { keepClean } from "./copies.js";
 import { connect, type Sql } from "./db.js";
 import { DEMO_LABEL, demoMode } from "./demo-mode.js";
 import { claimNextJob, failLostJobs, finishJob } from "./job-runner.js";
@@ -71,6 +72,7 @@ async function main() {
     );
     process.exit(2);
   }
+  await keepClean(say);
   const mode = demoMode(chosen);
   const sql = connect();
   const id = `worker-${randomUUID()}`;
@@ -90,6 +92,7 @@ async function main() {
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  process.once("SIGHUP", stop); // its window was closed
 
   say(`ready, model ${chosen.modelId}. Waiting for an analysis to be started from the dashboard.`);
   for (;;) {

@@ -795,7 +795,12 @@ app.post("/a", { schema: ${schema} }, ${handler});`,
     ["a part of what is required is", `{ body: { properties: { a: {} }, required: ["a", ...names()] } }`],
     ["nothing about the parts", `{ body: { type: "object" } }`],
     ["a part has a name that is worked out", `{ body: z.object({ [KEY]: z.number() }) }`],
-    ["changed after it was made", `{ body: z.object({ a: z.number() }).partial() }`],
+    ["a list of them", `{ body: z.object({ a: z.number() }).array() }`],
+    ["only the names of one", `{ body: z.object({ a: z.number() }).keyof() }`],
+    ["more of one we cannot see", `{ body: made.up.extend({ a: z.number() }) }`],
+    ["one that is added to it we cannot see", `{ body: z.object({ a: z.number() }).merge(made.up) }`],
+    ["one of several we cannot see", `{ body: z.union([z.object({ a: z.number() }), made.up]) }`],
+    ["which names are taken is worked out", `{ body: z.object({ a: z.number() }).pick(made.up) }`],
   ])("%s is unclear, and said", (_name, schema) => {
     expect(inputs(schema, "async () => 1").unclear).toBe(true);
   });
@@ -817,9 +822,149 @@ app.get("/a", { ...all, preHandler: [] }, h);`;
       b: "needed",
     });
   });
+  it("one that asks for something where Gatehouse does not send it is said, and only there", () => {
+    const told = (method: string, part: string) => {
+      const schema = `{ ${part}: { required: ["orderId"], properties: { orderId: {}, why: {} } } }`;
+      const code = `${APP}app.${method.toLowerCase()}("/a", { schema: ${schema} }, async () => 1);`;
+      return codeOf(code, "/a", method).inputs.told?.map((t) => t.message);
+    };
+    expect(told("POST", "querystring")).toEqual([
+      'Your app takes "orderId" from the address. With POST, Gatehouse sends every input in the request\'s body, so this tool cannot work yet.',
+    ]);
+    expect(told("DELETE", "body")).toEqual([
+      expect.stringContaining("from the request's body. With DELETE,"),
+    ]);
+    expect(told("POST", "body")).toBeUndefined();
+    expect(told("GET", "querystring")).toBeUndefined();
+    // What a handler also takes from where it is sent does arrive.
+    const both = `${APP}app.post("/a", { schema: { querystring: { required: ["orderId"], properties: { orderId: {} } } } }, async (request) => save(request.body.orderId));`;
+    expect(codeOf(both, "/a", "POST").inputs).toMatchObject({
+      inputs: [{ name: "orderId", need: "needed" }],
+    });
+    expect(codeOf(both, "/a", "POST").inputs.told).toBeUndefined();
+  });
   it("without a schema for the body, data that is handed on whole is still unclear", () => {
     expect(inputs(`{ querystring: { properties: {} } }`).unclear).toBe(true);
   });
+});
+
+describe("a schema that is made of others", () => {
+  const MADE = `import * as yup from "yup";
+import Joi from "joi";
+import { Unseen } from "elsewhere";
+${APP}const base = z.object({ a: z.number(), b: z.string() });
+const other = z.object({ b: z.string().optional(), c: z.number() });
+const B = Type.Object({ a: Type.Number(), b: Type.String() });
+const C = Type.Object({ b: Type.Optional(Type.String()), c: Type.Number() });
+const paged = (more) => z.object({ page: z.number().optional(), ...more });
+const paging = ({ most }) => ({ page: z.number().max(most).optional() });
+const count = () => z.coerce.number().optional();
+const loop = loop.extend({ a: z.number() });
+const either = (x) => { if (x) return z.object({ a: z.number() }); return z.object({ b: z.number() }); };
+`;
+  const needs = (schema: string, before = "") => {
+    const first = before && `app.post("/b", { schema: { body: ${before} } }, async () => 1);\n`;
+    const code = `${MADE}${first}app.post("/a", { schema: { body: ${schema} } }, async () => 1);`;
+    const { inputs, unclear } = codeOf(code, "/a", "POST").inputs;
+    const names = (need: string) =>
+      inputs
+        .filter((i) => i.need === need)
+        .map((i) => i.name)
+        .sort()
+        .join(" ");
+    return unclear ? "unclear" : `${names("needed")} | ${names("optional")}`;
+  };
+  it.each([
+    [
+      "the same names",
+      "a b | ",
+      ["base.strict().describe('x')", "base.refine((o) => o.a)", "base.transform(f)"],
+    ],
+    ["all of it may be left out", " | a b", ["base.optional()", "base.default({})", "base.nullish()"]],
+    [
+      "every name may be",
+      " | a b",
+      ["base.partial()", "base.deepPartial()", "Type.Partial(B)", `Type.Partial(B, { $id: "x" })`],
+    ],
+    ["one name may be", "b | a", ["base.partial({ a: true })"]],
+    ["one is needed again", "a | b", ["base.partial().required({ a: true })"]],
+    ["all are", "b c | ", ["other.required()", "Type.Required(C)"]],
+    ["one of them", "a | ", ["base.pick({ a: true })", `Type.Pick(B, ["a"])`]],
+    ["all but one", "b | ", ["base.omit({ a: true })", `Type.Omit(B, ["a"])`]],
+    [
+      "more names, and the last one counts",
+      "a c | b",
+      [
+        "base.extend({ b: z.string().optional(), c: z.number() })",
+        "base.extend(other.shape)",
+        "base.safeExtend(other.shape)",
+        "base.merge(other)",
+        "z.object({ ...base.shape, ...other.shape })",
+      ],
+    ],
+    ["what one has", "a b | ", ["z.object(base.shape)"]],
+    ["what it has is worked on first", " | a b", ["z.preprocess((x) => x, base)"]],
+    [
+      "one of two",
+      "b | a c",
+      [
+        "z.union([base, z.object({ b: z.string(), c: z.number() })])",
+        `z.discriminatedUnion("b", [base, z.object({ b: z.string(), c: z.number() })])`,
+        "base.or(z.object({ b: z.string(), c: z.number() }))",
+        "Type.Union([B, Type.Object({ b: Type.String(), c: Type.Number() })])",
+      ],
+    ],
+    [
+      "two at once",
+      "a b c | ",
+      ["base.and(other)", "z.intersection(other, base)", "Type.Intersect([B, C])", "Type.Composite([C, B])"],
+    ],
+    ["a function of the app's own", "a | page", ["paged({ a: z.number() })"]],
+    ["one that gives names", "a | page", ["z.object({ ...paging({ most: 50 }), a: z.number() })"]],
+    ["the names taken from one we cannot see", " | a", ["Unseen.pick({ a: true })"]],
+    [
+      "in these a name may be left out unless they say otherwise",
+      "a | b",
+      [
+        "yup.object({ a: yup.string().required(), b: yup.string() })",
+        "yup.object().shape({ a: yup.string().required(), b: yup.string() })",
+        "yup.object({ a: yup.string().required(), b: yup.string() }).required()",
+        "Joi.object({ a: Joi.string().required(), b: Joi.string() })",
+        "Joi.object().keys({ a: Joi.string().required(), b: Joi.string() })",
+      ],
+    ],
+    ["one that is made of itself", "unclear", ["loop"]],
+    ["a function that gives one of two", "unclear", ["either(1)"]],
+  ])("%s", (_name, expected, schemas) => {
+    for (const s of schemas) expect(`${s} -> ${needs(s)}`).toBe(`${s} -> ${expected}`);
+  });
+  it("a function gives something else for each call of it", () => {
+    const [a, b] = ["paged({ a: z.number() })", "paged({ b: z.number() })"];
+    expect(needs(b, a)).toBe("b | page");
+    expect(needs(b, "paged()")).toBe("b | page");
+    expect(needs("paged()", a)).toBe("unclear");
+  });
+  it.each([
+    "z.any()",
+    "z.unknown()",
+    "z.undefined()",
+    "z.void()",
+    "z.preprocess((x) => x, z.string())",
+    "z.coerce.boolean()",
+    "z.string().or(z.undefined())",
+    "z.union([z.string(), z.undefined()])",
+    "z.string().catch('')",
+    "z.string().prefault('')",
+    "count()",
+  ])("%s may be left out", (part) => {
+    expect(needs(`z.object({ a: ${part} })`)).toBe(" | a");
+  });
+  it.each(["z.coerce.number()", "z.string().nullable()", "z.string().or(z.number())", "z.boolean()"])(
+    "%s may not",
+    (part) => {
+      expect(needs(`z.object({ a: ${part} })`)).toBe("a | ");
+    },
+  );
 });
 
 describe("the sample Fastify shop", () => {

@@ -51,7 +51,24 @@ export function boundNames(name: ts.BindingName): string[] {
     ? [name.text]
     : name.elements.flatMap((e) => (ts.isBindingElement(e) ? boundNames(e.name) : []));
 }
+/**
+ * `function open(id: string): Order;` right above the function itself. It is one more way to call it, and
+ * says nothing of what it does.
+ */
+export function isOverload(n: ts.Node): boolean {
+  const isOne = ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n);
+  if (!isOne || n.body) return false;
+  const { parent } = n;
+  const all: readonly ts.Node[] = ts.isClassLike(parent)
+    ? parent.members
+    : ts.isBlock(parent) || ts.isSourceFile(parent) || ts.isModuleBlock(parent)
+      ? parent.statements
+      : [];
+  const next = all[all.indexOf(n) + 1] as ts.NamedDeclaration | undefined;
+  return next?.kind === n.kind && next.name?.getText() === n.name?.getText();
+}
 export function declared(st: ts.Node): string[] {
+  if (isOverload(st)) return [];
   if (ts.isVariableStatement(st)) return st.declarationList.declarations.flatMap((d) => boundNames(d.name));
   if (
     ts.isFunctionDeclaration(st) ||

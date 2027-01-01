@@ -21,6 +21,7 @@ import {
   type Found,
   type Imported,
   importedAs,
+  isOverload,
   Modules,
   type Parsed,
   parse,
@@ -48,10 +49,13 @@ export type Range = [from: number, to: number];
  * as well, and goes without a word when it does not fit.
  * `isHanded`: a check or a route is made of it, as in `app.use(auth)`, or it decides about one. So it matters
  * what it gets later.
+ * `away`: it may be a check (see `near`), and this is how many calls from the route it really is.
  */
-type Use = { name: string; member?: string; at: ts.Node; worth?: Worth; isHanded?: boolean };
+type Use = { name: string; member?: string; at: ts.Node; worth?: Worth; isHanded?: boolean; away?: number };
 type Worth = "less" | "data";
-type How = { worth?: Worth; isPart?: boolean; isHanded?: boolean };
+type How = { worth?: Worth; isPart?: boolean; isHanded?: boolean; away?: number };
+/** That a member is used, and how far from the route: see `depth` and `away`. */
+type Asked = { depth: number; away?: number };
 /** Who asked for a helper: that is where it is said that it is missing. */
 type Asker = Use & { file: Parsed };
 /** A class or an object of functions. Only the members something asks for are picked from it. */
@@ -153,9 +157,32 @@ function usesIn(root: ts.Node, isSkipped: (n: ts.Node) => boolean = () => false)
   return { names, members };
 }
 
+/** What is left of a range when these are cut out of it. They are in order. */
+function without([from, to]: Range, cuts: readonly Range[]): Range[] {
+  const out: Range[] = [];
+  let at = from;
+  for (const [a, b] of cuts) {
+    if (b <= at || a >= to) continue;
+    if (a > at) out.push([at, a]);
+    at = b;
+  }
+  return at < to ? [...out, [at, to]] : out;
+}
+
 export class Picker {
+  /** What is sent. `whole` is the same with what was cut out of it, for whoever goes through the code. */
   readonly ranges = new Map<Parsed, Range[]>();
+  readonly whole = new Map<Parsed, Range[]>();
   readonly notShown: NotShown[] = [];
+  /** Code that is never done for this operation, as what a handler does for another method. */
+  never: ReadonlySet<ts.Node> = new Set();
+  /**
+   * Names of functions that are handed the request, where they are called, and how many calls from the route
+   * that is. Who is asking is only known from the request. So these count as half as far, and so does what is
+   * called like a check. That decides about the order, and about nothing else.
+   */
+  near: ReadonlyMap<ts.Node, number> = new Map();
+  isCheck: (name: string) => boolean = () => false;
   /** Checks and helpers kept on the app itself. One comes along when something asks for its name. */
   kept: readonly Decorator[] = [];
   /** Where a function that sets up a part of the app gets its parameters from. */
@@ -167,15 +194,17 @@ export class Picker {
   /** Packages of which everybody knows what they do, so the line that imports them is not shown. */
   isKnown: (name: string) => boolean = () => false;
 
+  private readonly cuts = new Map<Parsed, Range[]>();
   private readonly modules: Modules;
   private readonly ownPackages = new Set<string>();
   private readonly taken = new Set<ts.Node>();
   private readonly containers: Container[] = [];
   /** The members something asks for, and how far from the route: of one class when it is known which. */
-  private readonly asked = new Map<ts.Node | "any", Map<string, number>>();
+  private readonly asked = new Map<ts.Node | "any", Map<string, Asked>>();
   private readonly otherRoutes = new Set<ts.Node>();
   /** The names to look for, by how many calls from the route they are. */
   private readonly queue: { file: Parsed; use: Use }[][] = [];
+  private readonly checks: { file: Parsed; use: Use }[][] = [];
   /** What belongs to code that was picked, and is not named in it. */
   private belongs: { step: Step; depth: number }[] = [];
   /** Further away than any helper, such as what callers hand in: it waits until those are done. */
@@ -206,12 +235,22 @@ export class Picker {
 
   // --- what is taken ------------------------------------------------------------------------
 
-  /** Takes a range as it is. For the route itself and what runs before it. */
+  /** Takes a range, but for what is never done in it. For the route itself and what runs before it. */
   take(file: Parsed, from: number, to: number) {
-    const list = this.ranges.get(file) ?? [];
+    const [list, whole] = [this.ranges.get(file) ?? [], this.whole.get(file) ?? []];
     this.ranges.set(file, list);
-    list.push([from, to]);
-    this.size += sizeOf(file, from, to);
+    this.whole.set(file, whole);
+    whole.push([from, to]);
+    list.push(...without([from, to], this.cutsIn(file)));
+    this.size += this.sizeOf(file, from, to);
+  }
+  private sizeOf(file: Parsed, from: number, to: number): number {
+    return without([from, to], this.cutsIn(file)).reduce((size, piece) => size + sizeOf(file, ...piece), 0);
+  }
+  private cutsIn(file: Parsed): Range[] {
+    const cuts = this.cuts.get(file) ?? cutsIn(file.sf, this.never);
+    this.cuts.set(file, cuts);
+    return cuts;
   }
   takeNode(file: Parsed, n: ts.Node) {
     if (this.taken.has(n)) return;
@@ -220,30 +259,47 @@ export class Picker {
     this.follow(file, n);
   }
   /** `isPart`: it only says where something is, as the type of `this.orders` does. That is no call. */
-  follow(file: Parsed, n: ts.Node, { worth, isPart, isHanded }: How = {}) {
+  follow(file: Parsed, n: ts.Node, { worth, isPart, isHanded, away: here = this.depth }: How = {}) {
     const { steps, missing, of, docs } = this.links(file, n);
-    const { names, members } = usesIn(n, (x) => docs?.has(x) ?? false);
-    const depth = this.depth + (isPart ? 0 : 1);
+    const { names, members } = usesIn(n, (x) => this.never.has(x) || (docs?.has(x) ?? false));
+    const depth = here + (isPart ? 0 : 1);
     this.deepest = Math.max(this.deepest, depth);
+    const awayOf = (at: ts.Node, name: string) => {
+      const isCalled = ts.isCallExpression(at.parent) && at.parent.expression === at;
+      const isCheck = isCalled && !worth && this.isCheck(name);
+      const away = this.near.get(at) ?? (isCheck ? depth : undefined);
+      this.deepest = Math.max(this.deepest, Math.ceil((away ?? 0) / 2));
+      return away;
+    };
     for (const { name, at } of members) {
-      for (const c of of?.get(at) ?? (["any"] as const)) this.asks(name, c, depth);
+      const away = awayOf(at, name);
+      const asked = away === undefined || worth ? { depth, away } : { depth: Math.ceil(away / 2), away };
+      for (const c of of?.get(at) ?? (["any"] as const)) this.asks(name, c, asked);
     }
     const handed = isHanded ? handedIn(n) : [];
-    const uses = names.map((use) => ({ file, use: { ...use, worth, isHanded: handed.includes(use.at) } }));
-    const isLast = ({ use }: { use: Use }) => worth !== undefined || LOGS.test(use.name);
-    this.last.push(...uses.filter(isLast));
-    const next = uses.filter((u) => !isLast(u));
-    const rest = this.queue[depth] ?? [];
-    this.queue[depth] = isPart ? [...next, ...rest] : [...rest, ...next];
+    const uses = names.map((use) => {
+      const more = { worth, isHanded: handed.includes(use.at), away: awayOf(use.at, use.member ?? use.name) };
+      return { file, use: { ...use, ...more } };
+    });
+    const next = this.queue[depth] ?? [];
+    this.queue[depth] = next;
+    const first: typeof next = [];
+    for (const u of uses) {
+      const { away } = u.use;
+      if ((worth && away === undefined) || LOGS.test(u.use.name)) this.last.push(u);
+      else if (away === undefined || worth) (isPart ? first : next).push(u);
+      else this.checks[away] = [...(this.checks[away] ?? []), u];
+    }
+    next.unshift(...first);
     this.belongs.push(...steps.map((step) => ({ step, depth })));
     this.isNew ||= steps.length > 0;
     for (const m of missing) this.miss(m.name, m.why, m.file, m.at);
   }
-  asks(name: string, of: ts.Node | "any" = "any", depth = this.depth) {
-    const names = this.asked.get(of) ?? new Map<string, number>();
+  asks(name: string, of: ts.Node | "any" = "any", how: Asked = { depth: this.depth }) {
+    const names = this.asked.get(of) ?? new Map<string, Asked>();
     this.asked.set(of, names);
-    if (names.has(name)) return;
-    names.set(name, depth);
+    if ((names.get(name)?.depth ?? Number.POSITIVE_INFINITY) <= how.depth) return;
+    names.set(name, how);
     this.isNew = true;
   }
   private holds(c: Container) {
@@ -255,10 +311,10 @@ export class Picker {
     this.holds({ file, members: members.filter((m) => m !== self), of: self.parent });
   }
   private isTaken(file: Parsed, from: number, to = from + 1) {
-    return this.ranges.get(file)?.some(([a, b]) => a <= from && to <= b) ?? false;
+    return this.whole.get(file)?.some(([a, b]) => a <= from && to <= b) ?? false;
   }
   private fits(file: Parsed, ...pieces: Range[]) {
-    return pieces.reduce((size, [from, to]) => size + sizeOf(file, from, to), this.size) <= this.most;
+    return pieces.reduce((size, [from, to]) => size + this.sizeOf(file, from, to), this.size) <= this.most;
   }
   get tooBig() {
     return this.size > this.most;
@@ -313,14 +369,14 @@ export class Picker {
     }
   }
   private takeCode(step: Step) {
-    const { file, call, args, leaveOut, isAlone } = step;
+    const { file, call, args, leaveOut, isAlone, isApart } = step;
     const parts = ts.isClassLike(call) ? partsOf(call) : undefined;
     if (!isRun(call)) for (const n of leaveOut ?? []) this.otherRoutes.add(n);
     if (parts) return this.takeHead(file, call, parts);
     this.taken.add(call);
     for (const piece of piecesOf(step)) this.take(file, ...piece);
     if (!isAlone && isRun(call)) for (const a of args) this.follow(file, a, { isHanded: true });
-    else this.follow(file, call);
+    else this.follow(file, call, isApart && { worth: "less" });
     if (isAlone) return;
     // { method: "GET", url: "/x", handler }, which something else turns into a route
     if (ts.isObjectLiteralExpression(call)) this.within(file, call.properties, call);
@@ -364,7 +420,7 @@ export class Picker {
   finish() {
     for (;;) {
       this.settle();
-      const now = this.queue[this.depth]?.shift();
+      const now = this.nextCheck() ?? this.queue[this.depth]?.shift();
       const next = now ? -1 : this.after.findIndex(({ depth }) => depth <= this.depth);
       if (now) this.resolve(now.file, now.use);
       else if (next >= 0) for (const a of this.after.splice(next, 1)) this.helper(a.file, a.node, a.by, true);
@@ -373,6 +429,13 @@ export class Picker {
         this.isNew = true;
       } else if (!this.further()) return;
     }
+  }
+  private nextCheck() {
+    for (const line of this.checks.slice(0, 2 * this.depth + 1)) {
+      const next = line?.shift();
+      if (next) return next;
+    }
+    return undefined;
   }
   /** Takes what is asked for by now, and what comes with that without being another call away. */
   private settle() {
@@ -413,9 +476,10 @@ export class Picker {
 
   private takeAsked({ file, members, of }: Container) {
     for (const m of members) {
-      if (this.taken.has(m) || this.waiting.has(m) || !this.isAsked(m, of)) continue;
+      if (this.taken.has(m) || this.waiting.has(m) || isOverload(m) || !this.isAsked(m, of)) continue;
       const name = (m as ts.NamedDeclaration).name?.getText(file.sf) ?? unnamed(m);
-      const by = { name, at: m, file };
+      const { away } = this.asked.get(of)?.get(name) ?? this.asked.get("any")?.get(name) ?? {};
+      const by = { name, at: m, file, away };
       if (isMade(m)) {
         // It runs when the app starts, and not for a request. What it is given is known at once.
         this.holds({ file, members: m.parameters.filter((p) => p.modifiers?.length), of });
@@ -426,7 +490,7 @@ export class Picker {
     }
   }
   private isWanted(name: string, of: ts.Node | "any"): boolean {
-    return (this.asked.get(of)?.get(name) ?? Number.POSITIVE_INFINITY) <= this.depth;
+    return (this.asked.get(of)?.get(name)?.depth ?? Number.POSITIVE_INFINITY) <= this.depth;
   }
   private isAsked(m: ts.Node, of: ts.Node): boolean {
     const name = (m as ts.NamedDeclaration).name;
@@ -469,7 +533,9 @@ export class Picker {
     const to = (parts?.pos ?? n.end) + comma;
     // A name from inside code that is taken already, as a variable of a function is.
     if (this.isTaken(file, from, to)) return void this.taken.add(n);
-    if (!isItsTurn && sizeOf(file, from, to) > this.most / 3) return this.putAfter(file, n, by);
+    // What the route itself hands the request to, or is wrapped in, decides who gets in: that may take more.
+    const room = this.most / (by.away === 1 ? 2 : 3);
+    if (!isItsTurn && this.sizeOf(file, from, to) > room) return this.putAfter(file, n, by);
     if (!this.fits(file, [from, to])) {
       if (by.worth !== "data") this.miss(by.name, DID_NOT_FIT, by.file, by.at);
       return;
@@ -485,7 +551,7 @@ export class Picker {
     }
     // `private orders: OrdersService` says what `this.orders` is.
     const isPart = ts.isParameter(n) || (ts.isPropertyDeclaration(n) && !isFunction(n)) || isMark(by.at);
-    this.follow(file, n, { worth: isData(n) ? "data" : by.worth, isPart });
+    this.follow(file, n, { worth: isData(n) ? "data" : by.worth, isPart, away: by.away });
   }
   /** `Status.Open` and `rights.seeOrders`: of a long list of values only the one that is used. */
   private takeChoice(file: Parsed, list: ts.Node, by: Asker): boolean {
@@ -613,6 +679,24 @@ export class Picker {
       this.helper(f.file, f.node, { ...use, file });
     }
   }
+}
+
+/** What is left out of a file because it is never done. */
+export function cutsIn(sf: ts.SourceFile, never: ReadonlySet<ts.Node>): Range[] {
+  // Half of an expression stays, because without it nobody can read the other half.
+  const here = [...never].filter((n) => n.getSourceFile() === sf && !ts.isExpression(n));
+  return here.map((n) => cutOf(sf, n)).sort(([a], [b]) => a - b);
+}
+/** What goes when a piece of code is never done: what is in the brackets of a branch, or all of it. */
+function cutOf(sf: ts.SourceFile, n: ts.Node): Range {
+  if (ts.isBlock(n)) return [n.getStart(sf) + 1, n.end - 1];
+  const { parent } = n;
+  if (ts.isIfStatement(parent)) {
+    // Without brackets, an `if` or an `else` that is left alone would be about the next line.
+    if (n === parent.elseStatement) return [parent.thenStatement.end, n.end];
+    if (!parent.elseStatement) return cutOf(sf, parent);
+  }
+  return [startOf(sf, n), n.end + (ts.isObjectLiteralExpression(n.parent) && sf.text[n.end] === "," ? 1 : 0)];
 }
 
 /** The names that are used as they are: `auth`, `[auth]`, `{ preHandler: auth }`, `!isOpen`. Not inside of a call. */

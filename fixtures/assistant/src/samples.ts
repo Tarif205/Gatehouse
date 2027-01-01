@@ -1,6 +1,6 @@
 /**
  * DEV-ONLY. Adds the apps in fixtures/samples to the local database as projects, so that an analysis
- * of an Express, a Fastify or a NestJS app can be tried on the website. It adds what is missing and changes
+ * of an Express, a Fastify, a NestJS or a Next.js app can be tried on the website. It adds what is missing and changes
  * nothing else.
  */
 import postgres from "postgres";
@@ -15,6 +15,7 @@ const SAMPLES = [
   { slug: "sample-fastify", name: "Sample: Fastify shop", folder: "fastify-shop" },
   { slug: "sample-nest", name: "Sample: NestJS shop", folder: "nest-shop" },
   { slug: "sample-next", name: "Sample: Next.js shop", folder: "next-shop" },
+  { slug: "sample-koa", name: "Sample: Koa shop", folder: "koa-shop" },
 ];
 const sql = postgres(process.env.DATABASE_URL, { max: 1, onnotice: () => {} });
 for (const s of SAMPLES) {
