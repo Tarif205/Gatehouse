@@ -47,6 +47,8 @@ function codeOf(files: Files, path = "/api/a", method = "GET") {
   const candidate = { method, path, foundIn: "code", notInOpenApi: true, evidence } as Candidate;
   const code = routeCode(candidate, all);
   if (!code.ok) throw new Error(code.reason);
+  // The place of a route is always in the code that is sent for it.
+  expect(code.shown.get(evidence.file)?.has(evidence.line)).toBe(true);
   return {
     sent: code.files.map((f) => `${f.path}\n${f.text}`).join("\n"),
     notShown: code.notShown.map((n) => n.name),
@@ -816,7 +818,51 @@ describe("which methods a route of the older kind answers", () => {
     const twice = pages(
       'if (!["GET", "POST"].includes(req.method)) return res.status(405).end();\nif (req.method === "GET") return res.json(1);\nsave(req.body); res.json(2);',
     );
-    expect(lines(twice)).toEqual(["GET:2", "POST:2"]);
+    expect(lines(twice)).toEqual(["GET:3", "POST:1"]);
+  });
+  it.each<[string, Files, string[]]>([
+    [
+      "named twice: the first time",
+      pages(
+        'if (req.method === "PUT") tell();\nif (req.method === "PUT") return res.json(save(req.body));\nres.status(405).end();',
+      ),
+      ["PUT:2"],
+    ],
+    [
+      "in a choice that has a part for another one",
+      pages(
+        'switch (req.method) {\ncase "POST":\ncase "PUT": if (req.method === "POST") { add(req.body); } return res.json(save(req.body));\ndefault: res.status(405).end(); }',
+      ),
+      ["POST:3", "PUT:4"],
+    ],
+    [
+      "in what something else is told",
+      {
+        "pages/api/a.ts":
+          'const one = (req, res) => res.json(save(req.body));\nconst two = allow(["PUT"], one);\nexport default two;',
+      },
+      ["PUT:2"],
+    ],
+    [
+      "left out of the code that is sent for it: where the handler is",
+      pages('if (req.method !== "PUT") return res.status(405).end();\nres.json(save(req.body));'),
+      ["PUT:1"],
+    ],
+    [
+      "of which only what it does is left out",
+      pages('if (req.method !== "PUT") { return res.status(405).end(); }\nres.json(save(req.body));'),
+      ["PUT:2"],
+    ],
+    [
+      "in another file: where that is taken from",
+      {
+        "pages/api/a.ts": '// Orders.\nexport { default } from "../../lib/a";\n\n// The end.',
+        "lib/a.ts": `\n\n\n${pages('if (req.method === "PUT") res.json(save(req.body));')["pages/api/a.ts"]}`,
+      },
+      ["PUT:2"],
+    ],
+  ])("the place of a method that is %s", (_name, files, expected) => {
+    expect(nextApp(filesOf(files)).routes.map((r) => `${r.method}:${r.line}`)).toEqual(expected);
   });
 });
 
@@ -916,6 +962,15 @@ describe("only the code of this method is sent", () => {
     const { sent } = codeOf(pages(body));
     expect(sent).toMatch(has);
     expect(sent).not.toMatch(hasNot);
+  });
+  it("whatever the order in which it comes to them", () => {
+    const { sent } = codeOf(
+      pages(
+        'work(req, res);\nif (req.method === "POST") { tell(); }\nfunction work(req, res) {\nif (req.method === "POST") { save(req.body); }\nif (req.method === "GET") res.json(mine(req));\n}',
+      ),
+    );
+    expect(sent).toContain("mine(req)");
+    expect(sent).not.toMatch(/tell|save/);
   });
   it("what stands between that and a helper in the same file is not sent", () => {
     const handler = pages(

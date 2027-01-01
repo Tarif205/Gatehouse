@@ -24,7 +24,7 @@ type Asked = { words: Word[]; of?: VerbMap };
  * What some functions say about methods: each that is named, and what is chosen from by it. `gates` are
  * those around a handler that only let some methods in.
  */
-export type Said = { words: Map<string, Word>; maps: Set<VerbMap>; gates: Handler[] };
+export type Said = { words: Map<string, Word[]>; maps: Set<VerbMap>; gates: Handler[] };
 /**
  * `done` are the single statements and the choices that are done for a method, and `never` what is not.
  * `here` are those among them that are written where the request is answered, and not in a helper.
@@ -49,8 +49,8 @@ type Way = {
   isHere: boolean;
   away: number;
 };
-/** `isGuess`: nothing in the code says so. */
-export type Answer = { method: string; by?: Word; isGuess?: true };
+/** `by` are the places that say so, and `isGuess`: nothing in the code does. */
+export type Answer = { method: string; by?: readonly Word[]; isGuess?: true };
 /**
  * `unread`: we could not see what it answers. `unsaid`: the code does not say it, and a wrong guess would
  * do harm. `others`: it answers more than these, and the code does not say what.
@@ -176,7 +176,7 @@ export class NextMethods extends NextRequest {
         if (!isGate) continue;
         out.gates.push(h);
       }
-      for (const w of words) if (!out.words.has(w.word)) out.words.set(w.word, w);
+      for (const w of words) out.words.set(w.word, [...(out.words.get(w.word) ?? []), w]);
     }
     return out;
   }
@@ -335,7 +335,7 @@ export class NextMethods extends NextRequest {
       all.map((method) => ({ method, by: said.words.get(method) }));
     const answers = asAnswers(named);
     if (named.length === 0 && listed.length > 0) {
-      return { answers: listed.map((by) => ({ method: by.word, by })) };
+      return { answers: listed.map((w) => ({ method: w.word, by: [w] })) };
     }
     // Is there an answer for a method that is not named? GET is one of those, unless it has its own.
     const others = named.includes("GET") ? named.map(of) : [];

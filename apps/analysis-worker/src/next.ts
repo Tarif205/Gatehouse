@@ -22,6 +22,7 @@ import { declared, type Imported, type Parsed, parse } from "./modules.js";
 import { appAddress, mayRunFor, type NoAddress, pagesAddress, withSlash } from "./next-address.js";
 import { type Answer, NextMethods, type Said } from "./next-methods.js";
 import { type Handler, METHODS } from "./next-request.js";
+import { cutsIn } from "./picker.js";
 import type { Named } from "./shapes.js";
 import {
   ABOUT_PERSON,
@@ -469,10 +470,15 @@ class Reader extends NextMethods {
     e: Export,
     handlers: Handler[],
     said: Said,
-    { method, by, isGuess }: Answer,
+    { method, by = [], isGuess }: Answer,
   ) {
     const { file } = f;
-    const at = by?.file === file ? by.at : e.at;
+    const { never, near } = this.course(handlers, said, method);
+    // The first place where the code names the method, but for what is left out of the code that is sent for
+    // it, as `if (req.method !== "POST") return no();` is.
+    const cuts = cutsIn(file.sf, never);
+    const isShown = (n: ts.Node) => !cuts.some(([from, to]) => from <= n.getStart() && n.end <= to);
+    const at = by.find((w) => w.file === file && isShown(w.at))?.at ?? e.at;
     const mine = handlers.filter((h) => !h.verb || h.verb === method);
     const start = p.start.text ?? "";
     const asked = p.hasSlash ? withSlash(f.path) : f.path; // a matcher is about what is asked for, slash and all
@@ -486,7 +492,6 @@ class Reader extends NextMethods {
       );
     }
     const checks = p.checks.filter(({ to }) => !to || to.some((m) => mayRunFor(m, asked)));
-    const { never, near } = this.course(handlers, said, method);
     const line = lineOf(file, at);
     this.found.push({
       method,

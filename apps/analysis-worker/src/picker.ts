@@ -248,13 +248,8 @@ export class Picker {
     return without([from, to], this.cutsIn(file)).reduce((size, piece) => size + sizeOf(file, ...piece), 0);
   }
   private cutsIn(file: Parsed): Range[] {
-    let cuts = this.cuts.get(file);
-    if (!cuts) {
-      // Half of an expression stays, because without it nobody can read the other half.
-      const here = [...this.never].filter((n) => n.getSourceFile() === file.sf && !ts.isExpression(n));
-      cuts = here.map((n) => cutOf(file.sf, n)).sort(([a], [b]) => a - b);
-      this.cuts.set(file, cuts);
-    }
+    const cuts = this.cuts.get(file) ?? cutsIn(file.sf, this.never);
+    this.cuts.set(file, cuts);
     return cuts;
   }
   takeNode(file: Parsed, n: ts.Node) {
@@ -686,6 +681,12 @@ export class Picker {
   }
 }
 
+/** What is left out of a file because it is never done. */
+export function cutsIn(sf: ts.SourceFile, never: ReadonlySet<ts.Node>): Range[] {
+  // Half of an expression stays, because without it nobody can read the other half.
+  const here = [...never].filter((n) => n.getSourceFile() === sf && !ts.isExpression(n));
+  return here.map((n) => cutOf(sf, n)).sort(([a], [b]) => a - b);
+}
 /** What goes when a piece of code is never done: what is in the brackets of a branch, or all of it. */
 function cutOf(sf: ts.SourceFile, n: ts.Node): Range {
   if (ts.isBlock(n)) return [n.getStart(sf) + 1, n.end - 1];
