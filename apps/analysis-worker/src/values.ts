@@ -76,7 +76,7 @@ export type Handed = ReadonlyMap<ts.Node, readonly { step: Step; value: ts.Node 
 export const VERBS = new Set(["get", "post", "put", "patch", "delete"]);
 export const IS_CODE = /\.(ts|tsx|js|mjs|cjs)$/i;
 /** Apps made in tests are not the app. */
-export const IS_TEST = /(^|\/)(__tests__|__mocks__|tests?|specs?|e2e)\/|\.(test|spec)\.\w+$/i;
+export const IS_TEST = /(^|\/)(__(tests|mocks|e2e)__|tests?|specs?|e2e)\/|\.(test|spec)\.\w+$/i;
 
 /** Whether a piece of code is in another one, or is that one. */
 export const contains = (outer: ts.Node, inner: ts.Node | undefined) =>

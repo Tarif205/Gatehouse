@@ -111,6 +111,9 @@ function literalsIn(
   const walk = (n: ts.Node, depth: number) => {
     if (seen.has(n) || depth > 6) return;
     seen.add(n);
+    // const res = await fetch("/orders", { method: "POST" }); if (res.ok) ... asks what came back, and not
+    // what was asked for. The same goes for what is only handed to somebody in an object.
+    if (ts.isAwaitExpression(n) || (ts.isObjectLiteralExpression(n) && ts.isCallExpression(n.parent))) return;
     if (ts.isStringLiteralLike(n)) strings.push(n.text);
     else if (ts.isRegularExpressionLiteral(n)) regexes.push(n.text.replace(/^\/|\/[a-z]*$/g, ""));
     else if (ts.isIdentifier(n)) {

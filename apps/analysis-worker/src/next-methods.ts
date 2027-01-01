@@ -12,7 +12,7 @@
 import ts from "typescript";
 import type { Parsed } from "./modules.js";
 import { calleeOf, type Handler, isVerb, METHODS, NextRequest, type VerbMap } from "./next-request.js";
-import { calledMember, contains, isFunction, isGiven, nameOf, plain } from "./values.js";
+import { calledMember, contains, functionAround, isFunction, isGiven, nameOf, plain } from "./values.js";
 
 /** Stands for a method that the code never names. */
 const ANOTHER = "another";
@@ -401,6 +401,10 @@ export class NextMethods extends NextRequest {
   private mayChange(n: ts.Node, file: Parsed, seen: Set<ts.Node>): boolean {
     if (ts.isTaggedTemplateExpression(n)) return !/^`\s*(select|with)\b/i.test(n.template.getText());
     if (!ts.isCallExpression(n)) return false;
+    const e = plain(n.expression);
+    const d = ts.isIdentifier(e) ? this.lookup(e.text, e)?.node : undefined;
+    // withUser = (fn) => (req, res) => fn(req, res): what is wrapped in it is looked at by itself.
+    if (d && isGiven(d) && !contains(functionAround(n) ?? n, d)) return false;
     const to = this.value(n.expression, file);
     if (to && isFunction(to.node) && to.node.body) {
       if (seen.has(to.node)) return false;

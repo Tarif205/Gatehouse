@@ -12,7 +12,8 @@
  * becomes a note for the developer, and what may hold a check says so at every route.
  *
  * Known limits: `rewrites` and `redirects` in `next.config`, routes in `.jsx` files, one file for many
- * addresses (`[...slug]`), tRPC and GraphQL, and Server Actions. All but the first are reported.
+ * addresses (`[...slug]`), what a package like tRPC or `next-connect` looks up, and Server Actions. All but
+ * the first are reported.
  */
 import { posix } from "node:path";
 import ts from "typescript";
@@ -36,6 +37,7 @@ import {
   nameOf,
   plain,
   type RouteNote,
+  returned,
   type Step,
 } from "./values.js";
 
@@ -66,7 +68,15 @@ export type Asks = {
   /** The names in its address. The older kind of route finds them in `req.query`. */
   inQuery: readonly string[];
 };
-export type NextApp = { routes: NextRoute[]; notes: RouteNote[] };
+export type NextApp = {
+  routes: NextRoute[];
+  notes: RouteNote[];
+  /**
+   * Whether a file belongs to an app of Next that has routes. Only folders say what an address is there, so code
+   * in it that compares one asks about somebody else's. The app's own server is the exception.
+   */
+  isInside(path: string): boolean;
+};
 
 /** A folder with an app of Next in it. */
 type Place = {
@@ -92,15 +102,36 @@ type File = { file: Parsed; path: string; raw: string; isPages: boolean };
 const ENDINGS = ["tsx", "ts", "jsx", "js"];
 /** What gets the request and looks up by itself what to do with it. */
 const HANDS_ON =
-  /^(@trpc\/server|@apollo\/server|apollo-server|@as-integrations\/|graphql-(yoga|http)|@graphql-yoga\/|@orpc\/server|@ts-rest\/)/;
+  /^(@trpc\/server|@apollo\/server|apollo-server|@as-integrations\/|graphql-(yoga|http)|@graphql-yoga\/|@orpc\/server|@ts-rest\/|next-connect$|(@?hono|elysia)(\/|$))/;
 
 class Reader extends NextMethods {
   private readonly found: NextRoute[] = [];
 
   read(all: readonly EvidenceFile[]): NextApp {
     const places = this.placesIn(all);
-    for (const p of places) this.place(p, all);
-    return { routes: this.found, notes: this.notes };
+    const apps = places.filter((p) => {
+      const before = this.found.length;
+      this.place(p, all);
+      return this.found.length > before;
+    });
+    const last = apps.length > 1 ? this.found.at(-1) : undefined;
+    if (last) this.say(last.file, manyApps(apps.map((p) => p.dir)));
+    this.actions(places, all);
+    const servers = apps.flatMap((p) => p.missing).filter((m) => m.why === OWN_SERVER);
+    const isInside = (path: string) =>
+      apps.some((p) => isUnder(p.dir, path)) && !servers.some((m) => m.file.path === path);
+    return { routes: this.found, notes: this.notes, isInside };
+  }
+  /** Functions that only the app's own pages can call. Told once, because a big app has hundreds of them. */
+  private actions(places: readonly Place[], all: readonly EvidenceFile[]) {
+    const own = all.filter(
+      (f) =>
+        IS_CODE.test(f.path) &&
+        !IS_TEST.test(f.path) &&
+        /^[ \t]*(["'])use server\1[ \t;]*$/m.test(f.text ?? "") &&
+        places.some((p) => isUnder(p.dir, f.path)),
+    );
+    if (own[0]) this.say(own[0].path, serverActions(own.length));
   }
   /** About a file as a whole. */
   private say(file: string, message: string) {
@@ -317,7 +348,7 @@ class Reader extends NextMethods {
   /** `next({ dev })` in the app's own server. What that does first is not in Next's files. */
   private ownServer(p: Place) {
     for (const file of this.files) {
-      if (!file.path.startsWith(p.dir === "." ? "" : `${p.dir}/`)) continue;
+      if (!isUnder(p.dir, file.path)) continue;
       const visit = (n: ts.Node): boolean | undefined => {
         if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
           const from = this.origin(n.expression, file);
@@ -448,7 +479,8 @@ class Reader extends NextMethods {
     const at = by?.file === file ? by.at : e.at;
     const mine = handlers.filter((h) => !h.verb || h.verb === method);
     const start = p.start.text ?? "";
-    const path = start + (p.hasSlash ? withSlash(f.path) : f.path);
+    const asked = p.hasSlash ? withSlash(f.path) : f.path; // a matcher is about what is asked for, slash and all
+    const path = start + asked;
     const same = this.found.find((r) => r.method === method && bare(r.path) === bare(path));
     if (same) {
       return this.note(
@@ -457,7 +489,7 @@ class Reader extends NextMethods {
         `This has the same address as a route in ${same.file}, so only that one is listed.`,
       );
     }
-    const checks = p.checks.filter(({ to }) => !to || to.some((m) => mayRunFor(m, f.path)));
+    const checks = p.checks.filter(({ to }) => !to || to.some((m) => mayRunFor(m, asked)));
     const { never, near } = this.course(handlers, said, method);
     const line = lineOf(file, at);
     this.found.push({
@@ -495,18 +527,38 @@ class Reader extends NextMethods {
       inQuery: f.isPages ? [...f.raw.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1] as string) : [],
     };
   }
-  /** Whether a package gets the request and finds out by itself what is asked: tRPC, GraphQL. */
+  /** Whether a package gets the request and finds out by itself what is asked: tRPC, GraphQL, a router. */
   private isHandedOn(e: Export, handlers: readonly Handler[]): boolean {
     const isOne = (root: ts.Node, file: Parsed) => {
       const visit = (n: ts.Node): boolean | undefined =>
-        (ts.isCallExpression(n) && HANDS_ON.test(this.origin(n.expression, file)?.from ?? "")) ||
+        (ts.isCallExpression(n) &&
+          (HANDS_ON.test(this.origin(n.expression, file)?.from ?? "") ||
+            // router.run(req). One that is not given the request may only be asked for something.
+            (n.arguments.some((a) => this.isRequest(a)) && this.isRouter(n, file)))) ||
         ts.forEachChild(n, visit);
       return visit(root) ?? false;
     };
-    return isOne(pieceOf(e.node), e.file) || handlers.some((h) => h.fn.body && isOne(h.fn.body, h.file));
+    return (
+      (ts.isExpression(e.node) && this.isRouter(e.node, e.file)) ||
+      isOne(pieceOf(e.node), e.file) ||
+      handlers.some((h) => h.fn.body && isOne(h.fn.body, h.file))
+    );
+  }
+  /** `router`, `router.handler()` and `wrap().use(list)`, where such a package makes the `router`. */
+  private isRouter(raw: ts.Expression, file: Parsed): boolean {
+    let n = plain(raw);
+    while (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isPropertyAccessExpression(n))
+      n = plain(n.expression);
+    if (HANDS_ON.test(this.origin(n, file)?.from ?? "")) return true;
+    const v = this.value(n, file);
+    const from = v && isFunction(v.node) ? returned(v.node)[0] : v?.node;
+    return (
+      (v && from && ts.isExpression(from) && this.once(from, () => this.isRouter(from, v.file))) ?? false
+    );
   }
 }
 
+const isUnder = (dir: string, path: string) => dir === "." || path.startsWith(`${dir}/`);
 /** `/orders/{id}` and `/orders/{orderId}` are one address. */
 const bare = (path: string) => path.replace(/\{[^}]*\}/g, "{}");
 
@@ -553,7 +605,11 @@ const NO_METHOD = "We could not see which methods this file answers, so its rout
 const NOT_JSX = "Gatehouse does not read .jsx files, so the routes in this one are missing.";
 const UNSAFE = "This file could not be read safely, so its routes are missing.";
 const HANDED_ON =
-  "This hands every call on to a package that looks up what to do, such as tRPC or GraphQL. Gatehouse cannot read that yet.";
+  "This hands every call on to a package that looks up what to do, such as tRPC, GraphQL or next-connect. Gatehouse cannot read that yet.";
+const serverActions = (files: number) =>
+  `${files === 1 ? "This file has" : `${files} files, such as this one, have`} Server Actions. Only your app's own pages can call those, so they are not listed. What a tool should do needs a route of its own.`;
+const manyApps = (dirs: readonly string[]) =>
+  `There are ${dirs.length} Next.js apps here (${dirs.join(", ")}), and a project in Gatehouse is for one. Choose the folder of one app, then analyze again.`;
 const OWN_SERVER = "this app has a server of its own, which may hold a check or change the addresses";
 const UNCLEAR = {
   unread: NO_METHOD,
@@ -568,7 +624,7 @@ const NO_ADDRESS: Record<NoAddress["why"], string | undefined> = {
   odd: "This address is a pattern that Gatehouse cannot call, so it is not listed.",
 };
 
-const NOTHING: NextApp = { routes: [], notes: [] };
+const NOTHING: NextApp = { routes: [], notes: [], isInside: () => false };
 const known = new WeakMap<readonly EvidenceFile[], NextApp>();
 export function nextApp(files: readonly EvidenceFile[]): NextApp {
   let app = known.get(files);
