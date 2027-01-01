@@ -8,15 +8,18 @@
  *   - Alice's calls work, Bob is refused where he has no access, and the app never hears of it
  *   - a risky action asks first, a no does nothing, and only the person can say yes
  *   - an AI model is offered only the tools its customer may use, and picking another gets it nowhere
- *   - the page can only act as Alice or Bob, and only from the page itself
+ *   - the page acts only as the two who signed in, and only from the page itself
+ *   - signing in goes the real way, and ends when somebody ends it
  *   - what is shown as the result is what the product recorded
  */
 import type { ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { mintPass } from "../../../fixtures/dev-pass/src/mint.js";
 import { type AskModel, groq, MODEL } from "../../../fixtures/assistant/src/model.js";
 import { createAssistant, type Step } from "../../../fixtures/assistant/src/server.js";
+import type { Passes } from "../../../fixtures/assistant/src/sign-in.js";
 import { push } from "../src/db/push.js";
 import { seed } from "../src/db/seed-helpdesk.js";
 import { buildNodeServer } from "../src/server.js";
@@ -46,8 +49,27 @@ async function open(server: Server): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 let runtimeUrl: string;
-const start = (ask?: AskModel, at = runtimeUrl) =>
-  open(createAssistant({ runtimeUrl: at, accessUrl: `http://localhost:${REQUEST_HANDLER_PORT}`, ask }));
+const WEBSITE = "http://127.0.0.1:5173";
+const PEOPLE: Record<string, string> = { first: "alice", second: "bob" };
+/** Alice and Bob, signed in already. How that goes is in customer-sign-in.test.ts. */
+const both = {
+  of: async (app: string, slot: string) => {
+    const customerId = PEOPLE[slot] as string;
+    return { customerId, pass: await mintPass(customerId, app) };
+  },
+} as Passes;
+const start = (ask?: AskModel, at = runtimeUrl, passes = both) =>
+  open(
+    createAssistant({
+      runtimeUrl: at,
+      accessUrl: `http://localhost:${REQUEST_HANDLER_PORT}`,
+      website: WEBSITE,
+      passes,
+      ask,
+    }),
+  );
+const slotOf = (customer: string) =>
+  customer === "alice" ? "first" : customer === "bob" ? "second" : customer;
 let url: string;
 
 beforeAll(async () => {
@@ -83,7 +105,7 @@ async function post<T = Step>(path: string, body: object, base = url) {
   return { status: res.status, body: (await res.json()) as T & { error?: string } };
 }
 const call = async (customer: string, tool: string, args: object = {}, more: object = {}) =>
-  (await post("call", { customer, tool, args, ...more })).body;
+  (await post("call", { slot: slotOf(customer), tool, args, ...more })).body;
 const tickets = async () => (await hd.tickets()) as { id: number; owner: string; closed?: boolean }[];
 const yes = (step: Step, at = 0) => ({
   answer: {
@@ -153,22 +175,20 @@ describe("a tool the person picked", () => {
     expect((await call("alice", "create_ticket", { title: "x" })).recorded?.outcome).toBe("refused");
   });
 
-  it("5. can only be Alice or Bob, and only from a page that sends JSON", async () => {
-    expect((await post("call", { customer: "maya", tool: "list_my_tickets", args: {} })).status).toBe(422);
+  it("5. can only be one of the two, and only from a page that sends JSON", async () => {
+    expect((await post("call", { slot: "alice", tool: "list_my_tickets", args: {} })).status).toBe(422);
     const form = await fetch(`${url}/demo/call`, {
       method: "POST",
       headers: { "content-type": "text/plain" },
       body: JSON.stringify({
         app: "helpdesk",
-        customer: "alice",
+        slot: "first",
         tool: "create_ticket",
         args: { title: "x" },
       }),
     });
     expect(form.status).toBe(415);
-    expect((await post("call", { app: "../admin", customer: "alice", tool: "x", args: {} })).status).toBe(
-      422,
-    );
+    expect((await post("call", { app: "../admin", slot: "first", tool: "x", args: {} })).status).toBe(422);
     expect(await tickets()).toEqual([]);
   });
 
@@ -183,7 +203,7 @@ describe("a tool the person picked", () => {
       const as = { headers: { "content-type": "application/json", cookie } };
       const state = await globalThis.fetch(`${url}/demo/state?app=helpdesk`, as);
       expect(state.status).toBe(status);
-      const body = { app: "helpdesk", customer: "alice", tool: "create_ticket", args: { title: "x" } };
+      const body = { app: "helpdesk", slot: "first", tool: "create_ticket", args: { title: "x" } };
       const made = await globalThis.fetch(`${url}/demo/call`, {
         ...as,
         method: "POST",
@@ -197,8 +217,8 @@ describe("a tool the person picked", () => {
 
   it("6. says plainly that the runtime is not running, or that there is no AI", async () => {
     const lost = await start(undefined, "http://127.0.0.1:9");
-    expect((await post("call", { customer: "alice", tool: "x", args: {} }, lost)).status).toBe(502);
-    const none = await post("ask", { customer: "alice", message: "hello" });
+    expect((await post("call", { slot: "first", tool: "x", args: {} }, lost)).status).toBe(502);
+    const none = await post("ask", { slot: "first", message: "hello" });
     expect(none).toMatchObject({ status: 409, body: { error: expect.stringContaining("No AI model") } });
   });
 
@@ -212,9 +232,11 @@ describe("a tool the person picked", () => {
     });
     let calls = [row("bob", "list_my_tickets", 0), row("alice", "create_ticket", 0)];
     const records = createServer((_req, res) => res.end(JSON.stringify({ calls })));
-    const at = await open(createAssistant({ runtimeUrl, accessUrl: await open(records) }));
+    const at = await open(
+      createAssistant({ runtimeUrl, accessUrl: await open(records), website: WEBSITE, passes: both }),
+    );
     const list = async () =>
-      (await post("call", { customer: "alice", tool: "list_my_tickets", args: {} }, at)).body.recorded;
+      (await post("call", { slot: "first", tool: "list_my_tickets", args: {} }, at)).body.recorded;
     expect(await list()).toBeNull();
     calls = [row("alice", "list_my_tickets", 5)];
     expect(await list()).toBeNull();
@@ -238,7 +260,11 @@ describe("their own words, through an AI model", () => {
   const say = (text: string): Next => ({ kind: "say", text });
   const use = (tool: string, args: Record<string, unknown> = {}): Next => ({ kind: "call", tool, args });
   const talk = async (m: { ask: AskModel }, customer: string, message = "please") =>
-    await post<{ steps: Step[]; text: string | null }>("ask", { customer, message }, await start(m.ask));
+    await post<{ steps: Step[]; text: string | null }>(
+      "ask",
+      { slot: slotOf(customer), message },
+      await start(m.ask),
+    );
 
   it("7. the model picks, the runtime acts, and the model reads the answer", async () => {
     const m = model(use("create_ticket", { title: "From words" }), say("I made it."));

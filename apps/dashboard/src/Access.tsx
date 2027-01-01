@@ -16,6 +16,7 @@ import {
   type ToolAccess,
   whoMay,
 } from "./choices";
+import { Connections } from "./CustomerLogin";
 import { api } from "./data";
 import { RiskBadge } from "./Publish";
 
@@ -66,6 +67,7 @@ export function Access({
         history={() => setOpen("history")}
         goToProposed={goToProposed}
       />
+      <Connections slug={slug} search={search} />
       <Dialog open={open} close={() => setOpen(undefined)}>
         {open === "history" ? (
           <AccessHistory slug={slug} />

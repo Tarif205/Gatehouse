@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Boxes, Plus } from "lucide-react";
 import { useState } from "react";
 import { api, request } from "./data";
+import { CustomerLogin } from "./CustomerLogin";
 import { IdentityChoice } from "./Identity";
 import type { Identity } from "./review";
 import { type CodeSource, Repository } from "./Repository";
@@ -22,6 +23,10 @@ export type ProjectSettings = {
   /** What the live version sends, which may be an earlier choice. */
   liveIdentity: Identity | null;
   issuer: string;
+  /** Where the customers sign in. Null until somebody enters it. */
+  customerLogin: { issuer: string; clientId: string; idField: string } | null;
+  loginReturnUrl: string;
+  loginSecretName: string;
 };
 
 /** "Sara's Shop" as "sara-s-shop". Empty for a name with no Latin letters or digits: then it is asked for. */
@@ -244,9 +249,13 @@ export function Settings({
   const saveTo = (path: string) => async (body: Record<string, unknown>) => {
     await api(slug, path, body);
     await Promise.all(
-      [["settings", slug], ["dashboard", slug], ["projects"], ["analysis-review", slug]].map((queryKey) =>
-        client.invalidateQueries({ queryKey }),
-      ),
+      [
+        ["settings", slug],
+        ["dashboard", slug],
+        ["projects"],
+        ["analysis-review", slug],
+        ["connections", slug],
+      ].map((queryKey) => client.invalidateQueries({ queryKey })),
     );
   };
   return (
@@ -254,6 +263,7 @@ export function Settings({
       settings={settings.data}
       save={saveTo("settings")}
       saveIdentity={saveTo("identity")}
+      saveLogin={saveTo("customer-login")}
       learn={learn}
     />
   );
@@ -263,11 +273,13 @@ export function SettingsView({
   settings: s,
   save,
   saveIdentity,
+  saveLogin,
   learn,
 }: {
   settings: ProjectSettings;
   save: (body: Record<string, string>) => Promise<unknown>;
   saveIdentity: (body: Record<string, unknown>) => Promise<unknown>;
+  saveLogin: (body: Record<string, unknown>) => Promise<unknown>;
   learn: () => void;
 }) {
   return (
@@ -286,9 +298,16 @@ export function SettingsView({
           <b>How your app learns who the customer is.</b>{" "}
           {s.identity ? "Chosen." : "Not chosen yet, so nothing can be published. Choose it below."}
         </p>
+        <p>
+          <b>Your customers’ sign-in.</b>{" "}
+          {s.customerLogin
+            ? "Entered."
+            : "Not entered yet, so no customer can connect an assistant. Enter it below."}
+        </p>
       </section>
       <Repository slug={s.slug} source={s.source} />
       <IdentityChoice settings={s} save={saveIdentity} learn={learn} />
+      <CustomerLogin settings={s} save={saveLogin} />
       <section className="card">
         <h3>Details</h3>
         <small>

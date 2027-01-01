@@ -1,9 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { makeDb } from "../src/db/client.js";
 import { forgetIdentityKey, generateIdentityKeyPair, mintIdentityToken } from "../src/identity-token.js";
 import { createRuntime } from "../src/server.js";
+import { checkDevPass } from "../../../fixtures/dev-pass/src/check.js";
 import { signedInFetch } from "../../request-handler/tests/signed-in.js";
 
 /** As a signed-in developer. */
@@ -184,8 +188,47 @@ export const hd = {
 
 export function runtime() {
   const { db, sql } = makeDb();
-  const { fetchHandler, close } = createRuntime({ db });
+  const { fetchHandler, close } = createRuntime({ db, checkPass: checkDevPass });
   return { db, sql, fetchHandler, close };
+}
+
+/**
+ * For tests that start the product itself as a program: it takes no test pass. This stands in for
+ * the customers' sign-in, with a key of its own, and gives Alice a pass whose connection is open.
+ */
+export async function aliceSignedIn(sql: ReturnType<typeof makeDb>["sql"], port: number) {
+  const { privateKey, publicKey } = await generateKeyPair("RS256");
+  const keys = JSON.stringify({ keys: [{ ...(await exportJWK(publicKey)), alg: "RS256", kid: "1" }] });
+  const server = createServer((_req, res) => res.end(keys));
+  await new Promise<void>((r) => server.listen(0, "localhost", () => r()));
+  const issuer = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const links = `http://localhost:${port}`;
+  const connection = `test-${process.pid}-${port}`;
+  const pass = await new SignJWT({ customer_id: "alice", connection })
+    .setProtectedHeader({ alg: "RS256", kid: "1", typ: "at+jwt" })
+    .setIssuer(issuer)
+    .setAudience(`${links}/helpdesk`)
+    .setExpirationTime("10m")
+    .sign(privateKey);
+  return {
+    /** What the program has to be started with. */
+    env: { CUSTOMER_SIGN_IN_URL: issuer, MCP_URL: links },
+    /** Sends a request to it, with her pass or with the one that is in it. */
+    send: async (r: Request, as = pass) => {
+      await sql`
+        insert into assistant_connection (id, project_slug, customer_id, client_id, client_name, expires_at)
+        values (${connection}, 'helpdesk', 'alice', 'test', 'Test', now() + interval '1 hour')
+        on conflict (id) do nothing`;
+      const headers = new Headers(r.headers);
+      headers.set("authorization", `Bearer ${as}`);
+      return fetch(links + new URL(r.url).pathname, { method: "POST", headers, body: await r.text() });
+    },
+    close: async () => {
+      await sql`delete from assistant_connection where id = ${connection}`;
+      server.closeAllConnections();
+      server.close();
+    },
+  };
 }
 
 /**

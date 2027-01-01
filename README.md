@@ -38,10 +38,11 @@ Full index: [`agent-ready-mcp-platform_documents/README.md`](agent-ready-mcp-pla
 ```
 apps/tool-runtime      our one shared MCP server
 apps/request-handler   the developer's side: the access write path and publishing
+apps/customer-sign-in  where a customer lets their AI assistant use an app, and signs in at that app
 packages/shared        the capability record's shape - the one definition both sides agree on
 fixtures/              DEV-ONLY test scenery. Never shipped, never deployed.
   helpdesk             a stand-in for "the developer's running app"
-  dev-pass             mints a test pass while the sign-in service does not exist yet
+  dev-pass             mints a test pass for the automated tests. The product refuses it (slice 20)
 ```
 
 `fixtures/` sits **outside** `apps/` on purpose: `apps/*` are the product's containers, and
@@ -107,14 +108,43 @@ Or start the programs yourself, each in its own terminal:
 pnpm dev:helpdesk             # the fixture app        -> http://localhost:4001
 pnpm dev:runtime              # the tool runtime       -> http://localhost:8420
 pnpm dev:access               # the request handler    -> http://localhost:8421
+pnpm dev:sign-in              # the customers' sign-in -> http://localhost:8423
 pnpm dev:worker               # runs analyses started from the dashboard (free models only)
 ```
 
-Then mint a pass and point an MCP client at `http://localhost:8420/helpdesk`:
+### Connecting an AI assistant
+
+A customer needs only the MCP link. Each customer signs in with the account they already have at the app, on the app's
+own login page. Gatehouse never sees the password. In Claude Code:
 
 ```bash
-pnpm --filter @fixtures/dev-pass mint alice helpdesk
+claude mcp add --transport http helpdesk http://localhost:8420/helpdesk
 ```
+
+Then start `claude`, type `/mcp`, choose **helpdesk** and **Authenticate**. The browser opens:
+
+1. Gatehouse asks "Claude Code wants to use HelpDesk for you". Click **Allow** only if you started it yourself.
+2. HelpDesk's login page opens. For the demo, sign in as `alice` with `ALICE_PASSWORD` from `.env`.
+3. Claude Code is connected. It renews its pass by itself for 30 days, and then asks again.
+
+Signing in gives no tool: what a customer may use is decided on **Access control**. The connected assistants are listed
+there too, and the developer can end each one.
+
+If HelpDesk's page already shows the name of somebody else, click the round arrow next to it.
+
+### Your own app's login
+
+Any login that supports OpenID Connect should work, such as Auth0, Okta or Microsoft Entra. So far it was tried with Keycloak.
+
+1. At your login service, add an application (a "web application"). Its return address is shown in **Project settings →
+   Your customers' sign-in**. On this computer it is `http://localhost:8423/signed-in`.
+2. If you get a client secret, put it in `.env` under the name shown there, such as `LOGIN_SECRET_MY_SHOP`, and restart.
+3. In Project settings, enter the login address, the client ID, and the field with the customer's ID.
+
+**That ID must never change or be reused for somebody else,** and it must be the ID your app uses. An email address or a
+name is refused. A change of the login ends every connected assistant.
+
+`pnpm accounts:setup` does all of this for HelpDesk. **If you made the accounts before slice 20, run it once more.**
 
 ### Connecting GitHub
 
@@ -172,6 +202,7 @@ To take the permission away, open **Settings → Applications** on GitHub and un
 | 4001 | HelpDesk fixture | `HELPDESK_PORT` |
 | 4003 | Demo assistants (dev only) | `DEMO_ASSISTANT_PORT` |
 | 5173 | Dashboard | |
+| **8423** | Customer sign-in, for the MCP links | `PORT`, or `CUSTOMER_SIGN_IN_PORT` |
 | 8422 | Keycloak, where people sign in (local only) | |
 | 4101 | HelpDesk fixture, under test | kept apart from 4001 so a dev server and a test run cannot collide |
 | 4102 | Access write path, under test | as above |

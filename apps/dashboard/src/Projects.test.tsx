@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { type ProjectSettings, Projects, Settings, SettingsView, shortName } from "./Projects";
+import { type Connection, ConnectionsView } from "./CustomerLogin";
 import { PassGuide } from "./Identity";
 import { Proposals } from "./Proposals";
 
@@ -24,6 +25,9 @@ const settings: ProjectSettings = {
   identityChosen: null,
   liveIdentity: null,
   issuer: "https://gatehouse.example",
+  customerLogin: null,
+  loginReturnUrl: "https://sign-in.example/signed-in",
+  loginSecretName: "LOGIN_SECRET_MY_SHOP",
 };
 const nothing = async () => {};
 const view = (over: Partial<ProjectSettings> = {}) =>
@@ -32,6 +36,7 @@ const view = (over: Partial<ProjectSettings> = {}) =>
       settings={{ ...settings, ...over }}
       save={nothing}
       saveIdentity={nothing}
+      saveLogin={nothing}
       learn={() => {}}
     />,
   );
@@ -151,5 +156,64 @@ describe("how the app learns who the customer is", () => {
     expect(usual).toContain("Nothing is chosen for this project yet");
     expect(usual).toContain("X-Platform-Identity");
     expect(show(<PassGuide slug="my-shop" />)).toContain("This is an example");
+  });
+});
+
+describe("the customers' sign-in", () => {
+  it("says what to enter at the login, and never asks for the secret", () => {
+    const none = view();
+    expect(none).toContain("no customer can connect an assistant");
+    expect(none).toContain("Nothing is entered yet");
+    expect(none).toContain("https://sign-in.example/signed-in");
+    expect(none).toContain("LOGIN_SECRET_MY_SHOP");
+    expect(none).toContain("must never change or be reused");
+    expect(none).not.toMatch(/<input[^>]*name="[^"]*secret/i);
+    expect(none).not.toContain("A change ends every connected assistant");
+    expect(none).toMatch(/name="idField"[^>]*value="sub"/);
+  });
+  it("shows what is entered, and warns before a change", () => {
+    const login = { issuer: "https://login.shop.example", clientId: "gate-7", idField: "customer_no" };
+    const some = view({ customerLogin: login });
+    for (const v of Object.values(login)) expect(some).toContain(`value="${v}"`);
+    expect(some).toContain("A change ends every connected assistant");
+    expect(some).not.toContain("no customer can connect an assistant");
+  });
+  const connection = (over: Partial<Connection>): Connection => ({
+    id: "1",
+    customerId: "alice",
+    assistant: "Claude Code",
+    vouchedBy: null,
+    since: "2026-09-01T10:00:00Z",
+    lastUsed: "2026-09-01T11:00:00Z",
+    ...over,
+  });
+  const list = (connections?: Connection[], search = "", problem?: string) =>
+    show(
+      <ConnectionsView
+        connections={connections}
+        problem={problem}
+        search={search}
+        busy={false}
+        end={() => {}}
+      />,
+    );
+  it("lists the connected assistants, with who vouches for a name", () => {
+    const both = list([connection({}), connection({ id: "2", customerId: "bob", vouchedBy: "claude.ai" })]);
+    expect(both).toContain("Claude Code (its own claim)");
+    expect(both).toContain("Claude Code (claude.ai)");
+    expect(both).toContain("End the connection of alice with Claude Code");
+    expect(both).not.toContain("Yes, end it"); // asked first
+    const bob = list([connection({}), connection({ id: "2", customerId: "bob" })], "BOB");
+    expect(bob).toContain("<b>bob</b>");
+    expect(bob).not.toContain("<b>alice</b>");
+    expect(list([connection({ assistant: "" })])).toContain("An assistant without a name");
+  });
+  it("tells none, no match, and not known apart", () => {
+    expect(list([])).toContain("None yet.");
+    expect(list([connection({})], "zoe")).toContain("No customer or assistant matches");
+    expect(list()).toContain("Loading");
+    const failed = list(undefined, "", "It broke.");
+    expect(failed).toContain("It broke.");
+    expect(failed).not.toMatch(/None yet|Loading/);
   });
 });

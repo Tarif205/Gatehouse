@@ -16,7 +16,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mintPass } from "../../../fixtures/dev-pass/src/mint.js";
 import { push } from "../src/db/push.js";
 import { seed } from "../src/db/seed-helpdesk.js";
-import { callTool, callToolModern, runtime } from "./helpers.js";
+import { aliceSignedIn, callTool, callToolModern, runtime } from "./helpers.js";
 
 type Mode = "ok" | "held" | "slow" | "late" | "empty" | "hang" | "drop" | number;
 let mode: Mode = "ok";
@@ -154,17 +154,16 @@ describe("an action that may have happened is not done again", () => {
     // A real process, really killed, at the moment the app has acted.
     const port = 4103;
     const root = join(import.meta.dirname, "..", "..", "..");
+    const signedIn = await aliceSignedIn(rt.sql, port);
     child = spawn(
       process.execPath,
       [join(root, "node_modules/tsx/dist/cli.mjs"), join(root, "apps/tool-runtime/src/server.ts")],
-      { env: { ...process.env, PORT: undefined, TOOL_RUNTIME_PORT: String(port) }, stdio: "ignore" },
+      {
+        env: { ...process.env, PORT: undefined, TOOL_RUNTIME_PORT: String(port), ...signedIn.env },
+        stdio: "ignore",
+      },
     );
-    const overHttp = async (r: Request) =>
-      fetch(`http://localhost:${port}${new URL(r.url).pathname}`, {
-        method: "POST",
-        headers: r.headers,
-        body: await r.text(),
-      });
+    const overHttp = (r: Request) => signedIn.send(r);
     let up = false;
     for (let i = 0; i < 60 && !up; i++) {
       up = await fetch(`http://localhost:${port}/health`).then(
@@ -184,6 +183,7 @@ describe("an action that may have happened is not done again", () => {
     await create("C-1", overHttp).catch(() => undefined);
     expect(acted).toBe(1);
     await died;
+    await signedIn.close();
     expect(
       await fetch(`http://localhost:${port}/health`).then(
         () => "up",

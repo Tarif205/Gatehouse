@@ -574,6 +574,37 @@ CREATE TABLE IF NOT EXISTS "github_connection" (
   "repositories" jsonb NOT NULL,
   "connected_at" timestamp NOT NULL DEFAULT now()
 );
+
+-- Where an app's customers sign in: {issuer, clientId, idField}. Null until the developer enters it.
+ALTER TABLE "project" ADD COLUMN IF NOT EXISTS "customer_login" jsonb;
+-- A customer let one assistant use one app. Looked at on every call, so ending it counts at once.
+CREATE TABLE IF NOT EXISTS "assistant_connection" (
+  "id" text PRIMARY KEY,
+  "project_slug" text NOT NULL REFERENCES "project"("slug") ON DELETE CASCADE,
+  "customer_id" text NOT NULL,
+  "client_id" text NOT NULL,
+  "client_name" text NOT NULL,
+  -- The website that vouches for the name. Null when the assistant chose it itself.
+  "vouched_by" text,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "last_used_at" timestamptz NOT NULL DEFAULT now(),
+  "expires_at" timestamptz NOT NULL,
+  "ended_at" timestamptz,
+  "ended_by" text
+);
+CREATE INDEX IF NOT EXISTS "assistant_connection_idx" ON "assistant_connection" ("project_slug","created_at");
+-- What the customers' sign-in service remembers. Hashes of what others hold, never that itself.
+CREATE TABLE IF NOT EXISTS "sign_in_store" (
+  "model" text NOT NULL,
+  "id_hash" text NOT NULL,
+  "payload" jsonb NOT NULL,
+  "grant_id" text,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "expires_at" timestamptz,
+  "consumed_at" timestamptz,
+  PRIMARY KEY ("model","id_hash")
+);
+CREATE INDEX IF NOT EXISTS "sign_in_store_grant_idx" ON "sign_in_store" ("grant_id");
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

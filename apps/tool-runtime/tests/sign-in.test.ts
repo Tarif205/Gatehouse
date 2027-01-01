@@ -82,6 +82,9 @@ const ADDRESSES: [path: string, body?: object][] = [
   ["settings"],
   ["settings", { ...NEW }],
   ["identity", { type: "signed_token", header: "X-Who", audience: "a", appChecks: true }],
+  ["customer-login", { issuer: "https://a.example", clientId: "a", idField: "sub" }],
+  ["connections"],
+  ["connections/x/end", {}],
   ["github"],
   ["github/connect", { repositoryId: "1", branch: "main" }],
   ["github/disconnect", {}],
@@ -276,8 +279,8 @@ describe("the command that gives projects away", () => {
 it("the setup fills what is empty, each time with another value, and never what is there", () => {
   const first = missingValues({});
   const passwords = Object.entries(first).filter(([name]) => /PASSWORD|SECRET/.test(name));
-  expect(passwords).toHaveLength(7);
-  expect(new Set(passwords.map(([, v]) => v)).size).toBe(7);
+  expect(passwords).toHaveLength(8);
+  expect(new Set(passwords.map(([, v]) => v)).size).toBe(8);
   for (const [name, v] of passwords) expect(v.length, name).toBeGreaterThanOrEqual(12);
   expect(missingValues(first)).toEqual({});
   const { SARA_PASSWORD, ...others } = first;

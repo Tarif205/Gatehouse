@@ -32,6 +32,12 @@ import {
   githubFromEnv,
   githubState,
 } from "./github-source.js";
+import {
+  changeCustomerLogin,
+  customerLoginChangeSchema,
+  endConnection,
+  listConnections,
+} from "./customer-login.js";
 import { githubRoutes, readConnection } from "./github-connection.js";
 import { notSecrets, notSecretsSchema } from "./not-secrets.js";
 import {
@@ -119,6 +125,21 @@ export function createAccessApi(sql: Sql, signIn: SignIn, github: FindGithub = g
         if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
         const result = await chooseIdentity(sql, projectSlug, parsed.data);
         return result.ok ? json(res, 200, result) : json(res, 404, { error: result.reason });
+      }
+
+      // Where the app's customers sign in, and the assistants they have connected.
+      if (parts[2] === "customer-login" && req.method === "POST") {
+        const parsed = customerLoginChangeSchema.safeParse(await readBody("by"));
+        if (!parsed.success) return json(res, 422, { error: reasons(parsed.error) });
+        const result = await changeCustomerLogin(sql, projectSlug, parsed.data);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
+      }
+      if (parts[2] === "connections" && req.method === "GET" && !parts[3]) {
+        return json(res, 200, { connections: await listConnections(sql, projectSlug) });
+      }
+      if (parts[2] === "connections" && req.method === "POST" && parts[3] && parts[4] === "end") {
+        const result = await endConnection(sql, projectSlug, parts[3], me.username);
+        return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
       }
 
       // The one repository a project's code is read from. Developers only, like everything here.

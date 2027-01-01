@@ -288,7 +288,7 @@ export default function Home() {
               ],
               [
                 "What can I try today?",
-                "Sign in, and look at the example with made-up HelpDesk data or create a project for your own app. Developers sign in with an account. Your customers’ own sign-in does not exist yet: the demo uses test passes for them.",
+                "Sign in, and look at the example with made-up HelpDesk data or create a project for your own app. Developers sign in with an account. Customers connect their AI assistant with the MCP link, and sign in on your app’s own login page.",
               ],
             ].map(([q, a]) => (
               <details key={q}>

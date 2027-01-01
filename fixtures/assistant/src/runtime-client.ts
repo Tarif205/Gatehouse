@@ -2,13 +2,14 @@
  * DEV-ONLY. The customer's side of the MCP link: what any AI assistant does to use the tools.
  *
  * It talks to the real tool runtime over HTTP and decides nothing. Whatever it is refused, the
- * runtime refused. The passes are minted by the dev fixture, which stands in for sign-in.
+ * runtime refused. Its pass comes from signing in (sign-in.ts).
  */
-import { mintPass } from "../../dev-pass/src/mint.js";
-
 if (process.env.NODE_ENV === "production") {
   throw new Error("The demo assistant must never run in production.");
 }
+
+/** The pass does not count any more, for example because the connection was ended. */
+export class NotSignedIn extends Error {}
 
 const VERSION = "2026-07-28";
 
@@ -47,7 +48,7 @@ type Schema = {
 async function send(
   runtimeUrl: string,
   app: string,
-  customer: string,
+  pass: string,
   method: "tools/list" | "tools/call",
   params: Record<string, unknown>,
 ): Promise<NonNullable<Wire["result"]>> {
@@ -56,7 +57,7 @@ async function send(
     headers: {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
-      authorization: `Bearer ${await mintPass(customer, app, { expiresIn: "5m" })}`,
+      authorization: `Bearer ${pass}`,
       "mcp-protocol-version": VERSION,
       "mcp-method": method,
       ...(params.name ? { "mcp-name": String(params.name) } : {}),
@@ -77,6 +78,7 @@ async function send(
     }),
     signal: AbortSignal.timeout(30_000),
   });
+  if (res.status === 401) throw new NotSignedIn();
   const text = await res.text();
   const line = text.split("\n").find((l) => l.startsWith("data:"));
   const body = JSON.parse(line ? line.slice(5) : text) as Wire;
@@ -88,18 +90,18 @@ async function send(
 }
 
 /** The tools this customer may use right now. */
-export async function listTools(runtimeUrl: string, app: string, customer: string): Promise<Tool[]> {
-  return (await send(runtimeUrl, app, customer, "tools/list", {})).tools ?? [];
+export async function listTools(runtimeUrl: string, app: string, pass: string): Promise<Tool[]> {
+  return (await send(runtimeUrl, app, pass, "tools/list", {})).tools ?? [];
 }
 
 export async function callTool(
   runtimeUrl: string,
   app: string,
-  customer: string,
+  pass: string,
   call: { tool: string; args: Record<string, unknown> },
   answer?: { key: string; state: string; content: Record<string, unknown> | null },
 ): Promise<Reply> {
-  const result = await send(runtimeUrl, app, customer, "tools/call", {
+  const result = await send(runtimeUrl, app, pass, "tools/call", {
     name: call.tool,
     arguments: call.args,
     ...(answer && {

@@ -21,7 +21,9 @@ export type Step = {
   recorded: { outcome: string; appCalled: boolean } | null;
   question?: Question;
 };
-export type DemoState = { model: string | null; customers: { id: string; tools: AssistantTool[] }[] };
+/** One of the two places on the page. `id` is who signed in there, or null. */
+export type DemoCustomer = { slot: string; id: string | null; tools: AssistantTool[] };
+export type DemoState = { model: string | null; customers: DemoCustomer[] };
 
 export async function assistant<T>(path: string, body?: object): Promise<T> {
   let r: Response;

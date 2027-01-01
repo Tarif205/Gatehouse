@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { checkDevPass } from "../../../fixtures/dev-pass/src/check.js";
 import { mintPass } from "../../../fixtures/dev-pass/src/mint.js";
 import { makeDb } from "../src/db/client.js";
 import { push } from "../src/db/push.js";
@@ -25,7 +26,7 @@ let app: Server;
 let sent = 0;
 let alice: string;
 const { db, sql } = makeDb(url);
-const rt = createRuntime({ db });
+const rt = createRuntime({ db, checkPass: checkDevPass });
 
 const create = async (title: string, requestId: string) => {
   const r = await callTool(rt.fetchHandler, {
