@@ -212,7 +212,7 @@ async function readPolicy(
 }
 
 /** Where the code of a job is. It is the job's own copy: the project may point elsewhere by now. */
-function sourceOf(job: Job, repoPath: string): CodeSource {
+async function sourceOf(sql: Sql, job: Job, repoPath: string): Promise<CodeSource> {
   const which = {
     // The missing tools come from the same version of the code as the ones that are there.
     ref: (job.retriedBy && job.commitSha) || job.sourceRef,
@@ -220,7 +220,17 @@ function sourceOf(job: Job, repoPath: string): CodeSource {
   };
   if (job.sourceKind === "local-git") return { kind: "local-git", repoPath, ...which };
   if (job.sourceKind === "github" && job.sourceRepo && job.sourceRepoId) {
-    return { kind: "github", repository: job.sourceRepo, repositoryId: job.sourceRepoId, ...which };
+    // It is read for the developer whose project it is, as they are known on GitHub now.
+    const [owner] = await sql`
+      SELECT c.github_user_id FROM "project" p JOIN "github_connection" c ON c.developer_id = p.owner_id
+      WHERE p.slug = ${job.projectSlug}`;
+    return {
+      kind: "github",
+      repository: job.sourceRepo,
+      repositoryId: job.sourceRepoId,
+      githubUserId: owner?.github_user_id ?? null,
+      ...which,
+    };
   }
   throw new Error("this analysis does not say where its code is");
 }
@@ -257,7 +267,7 @@ export async function runOneJob(
   let code: Awaited<ReturnType<typeof fetchCode>> | undefined;
   try {
     await saveProgress(sql, job.id, { step: "fetching code" });
-    code = await fetchCode(sourceOf(job, opts.repoPath), opts.github);
+    code = await fetchCode(await sourceOf(sql, job, opts.repoPath), opts.github);
     await sql`UPDATE "job" SET commit_sha = ${code.commitSha} WHERE id = ${job.id}`;
 
     const stop = watch.exceeded();

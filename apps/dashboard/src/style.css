@@ -1392,6 +1392,16 @@ dialog.wide {
   color: var(--accent);
   text-decoration: underline;
 }
+.githubAccount {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+.githubAccount a {
+  color: var(--accent);
+  text-decoration: underline;
+}
 .buttons {
   display: flex;
   flex-wrap: wrap;

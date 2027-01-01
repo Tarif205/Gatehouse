@@ -31,8 +31,8 @@ import {
   type FindGithub,
   githubFromEnv,
   githubState,
-  mayUseGithub,
 } from "./github-source.js";
+import { githubRoutes, readConnection } from "./github-connection.js";
 import { notSecrets, notSecretsSchema } from "./not-secrets.js";
 import {
   changeSettings,
@@ -80,6 +80,7 @@ export function createAccessApi(sql: Sql, signIn: SignIn, github: FindGithub = g
       if (await authRoutes(req, res, url, sql, signIn)) return;
 
       const me = await readSession(sql, readCookie(req, SESSION_COOKIE));
+      if (await githubRoutes(req, res, url, { sql, me, website: signIn.website, find: github })) return;
       if (!me) return json(res, 401, { error: "Sign in first." });
       if (parts[0] !== "projects") return json(res, 404, { error: "not found" });
 
@@ -122,7 +123,7 @@ export function createAccessApi(sql: Sql, signIn: SignIn, github: FindGithub = g
 
       // The one repository a project's code is read from. Developers only, like everything here.
       if (parts[2] === "github" && req.method === "GET" && !parts[3]) {
-        return json(res, 200, await githubState(github, mayUseGithub(me.username)));
+        return json(res, 200, await githubState(github, await readConnection(sql, me.id)));
       }
       if (parts[2] === "github" && req.method === "POST" && parts[3] === "connect") {
         const parsed = connectSchema.safeParse(await readBody("by"));
@@ -132,7 +133,7 @@ export function createAccessApi(sql: Sql, signIn: SignIn, github: FindGithub = g
           projectSlug,
           parsed.data,
           github,
-          mayUseGithub(me.username),
+          await readConnection(sql, me.id),
         );
         return result.ok ? json(res, 200, result) : json(res, 409, { error: result.reason });
       }

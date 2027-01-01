@@ -7,7 +7,8 @@
  *
  * What keeps the access small:
  *   - every pass is asked for ONE repository and for reading its code, and is checked to be that
- *   - a pass that only lists repositories cannot read code
+ *   - code is read only while the developer it is for is an admin of the repository, on GitHub, now
+ *   - a developer's own sign-in at GitHub is used once, to see who they are, and then ended
  *   - a pass is handed back when the work is done. GitHub ends it after an hour in any case
  *   - the app's key and the passes are in no message, no record and no command line
  */
@@ -17,7 +18,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 /** Something a developer has to know or do. The message is meant for them. */
 export class GithubProblem extends Error {}
 
-export type GithubApp = { id: string; key: KeyObject };
+/** `secret` proves to GitHub that it is this app that a developer comes back to. */
+export type GithubApp = { id: string; key: KeyObject; secret?: string };
 export type Repository = { id: string; fullName: string; defaultBranch: string; private: boolean };
 
 /** The app from `.env`. Undefined when none is set up; a half or broken setting says so. */
@@ -30,7 +32,7 @@ export function appFromEnv(env: NodeJS.ProcessEnv = process.env): GithubApp | un
       `${id ? "GITHUB_APP_PRIVATE_KEY" : "GITHUB_APP_ID"} is empty in .env. The README says how to set up the GitHub App.`,
     );
   }
-  return makeApp(id, key);
+  return { ...makeApp(id, key), secret: env.GITHUB_APP_CLIENT_SECRET?.trim() || undefined };
 }
 
 /** The key as GitHub's .pem file has it, or that file in base64, which fits on one line of `.env`. */
@@ -47,7 +49,9 @@ export function makeApp(id: string, key: string): GithubApp {
 }
 
 type Json = Record<string, unknown>;
-type Call = { method?: string; body?: Json; accept?: string };
+type Call = { method?: string; body?: Json; accept?: string; refused?: string };
+/** Asks for the number of a commit and nothing else, as plain text. */
+const SHA = "application/vnd.github.sha";
 type Answer = { status: number; body: unknown };
 /** The outside world, replaced in tests. */
 export type GithubPlaces = { api?: string; web?: string; waitMs?: number };
@@ -66,6 +70,9 @@ const asRepository = (r: Json): Repository => ({
   defaultBranch: String(r.default_branch),
   private: r.private === true,
 });
+
+/** Who came back from GitHub, and the repositories there that are theirs to connect. */
+export type GithubUser = { id: string; login: string; repositories: Repository[] };
 
 export type OpenRepository = Repository & {
   /** As GitHub gives it, in kilobytes, with its whole history. */
@@ -93,23 +100,25 @@ export function connectGithub(app: GithubApp, places: GithubPlaces = {}) {
     return `${text}.${sign("RSA-SHA256", Buffer.from(text), app.key).toString("base64url")}`;
   };
 
-  async function call(
-    pass: string,
-    path: string,
-    { method = "GET", body, accept }: Call = {},
+  const call = (pass: string, path: string, o?: Call) => ask(`Bearer ${pass}`, api + path, o);
+  async function ask(
+    authorization: string | undefined,
+    address: string,
+    { method = "GET", body, accept, refused }: Call = {},
   ): Promise<Answer> {
     for (let tried = 1; ; tried++) {
       let res: Response | undefined;
       let text = "";
       try {
-        res = await fetch(api + path, {
+        res = await fetch(address, {
           method,
           signal: AbortSignal.timeout(15_000),
           headers: {
-            authorization: `Bearer ${pass}`,
+            ...(authorization && { authorization }),
             accept: accept ?? "application/vnd.github+json",
             "x-github-api-version": "2022-11-28",
             "user-agent": "gatehouse",
+            ...(body && { "content-type": "application/json" }),
           },
           body: body && JSON.stringify(body),
         });
@@ -127,10 +136,11 @@ export function connectGithub(app: GithubApp, places: GithubPlaces = {}) {
       }
       if (res.status === 401) {
         throw new GithubProblem(
-          "GitHub does not accept the GitHub App's number and key. Check GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY in .env.",
+          refused ??
+            "GitHub does not accept the GitHub App's number and key. Check GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY in .env.",
         );
       }
-      if (accept) return { status: res.status, body: text };
+      if (accept === SHA) return { status: res.status, body: text };
       let read: unknown;
       try {
         read = JSON.parse(text);
@@ -168,7 +178,7 @@ export function connectGithub(app: GithubApp, places: GithubPlaces = {}) {
   }
 
   /** What the app is called, where to give it access, and whether it may only read. */
-  async function about(): Promise<{ name: string; accessUrl: string }> {
+  async function about(): Promise<{ name: string; accessUrl: string; clientId: string }> {
     const { status, body } = await call(ourselves(), "/app");
     const a = body as Json;
     if (status !== 200) throw new GithubProblem("GitHub does not know this GitHub App.");
@@ -177,31 +187,124 @@ export function connectGithub(app: GithubApp, places: GithubPlaces = {}) {
         'This GitHub App may not do exactly what is needed. In its settings on GitHub, set "Contents" to "Read-only" and leave everything else at "No access" (GitHub sets "Metadata" to "Read-only" by itself).',
       );
     }
-    return { name: String(a.name), accessUrl: `${a.html_url}/installations/new` };
+    return {
+      name: String(a.name),
+      accessUrl: `${a.html_url}/installations/new`,
+      clientId: String(a.client_id),
+    };
   }
 
-  /** Every repository the owner gave the app access to. The passes used here cannot read code. */
-  async function repositories(): Promise<Repository[]> {
-    const { body } = await call(ourselves(), "/app/installations?per_page=100");
-    const found: Repository[] = [];
-    for (const i of Array.isArray(body) ? (body as Json[]) : []) {
-      if (i.suspended_at) continue;
-      const given = await passFor(i.id, { metadata: "read" });
-      if (!given) continue;
-      try {
-        found.push(...(await visible(given.pass)).map(asRepository));
-      } finally {
-        await given.close();
-      }
+  const ourSecret = () => {
+    if (app.secret) return app.secret;
+    throw new GithubProblem("GITHUB_APP_CLIENT_SECRET is empty in .env. Run: pnpm github:secret");
+  };
+  const asApp = (clientId: string, secret: string) =>
+    `Basic ${Buffer.from(`${clientId}:${secret}`).toString("base64")}`;
+
+  /** Whether GitHub knows this client secret. Asks about a sign-in that does not exist. */
+  async function accepts(secret: string): Promise<boolean> {
+    const { clientId } = await about();
+    const { status } = await ask(asApp(clientId, secret), `${api}/applications/${clientId}/token`, {
+      method: "POST",
+      body: { access_token: "none" },
+      refused: "GitHub does not accept this client secret.",
+    });
+    return status === 404 || status === 422;
+  }
+
+  /** Where a developer says at GitHub who they are. `login` is the account they used before. */
+  async function signInUrl(o: { redirect: string; state: string; challenge: string; login?: string }) {
+    ourSecret(); // not after they have been there and back
+    const url = new URL(`${web}/login/oauth/authorize`);
+    url.search = new URLSearchParams({
+      client_id: (await about()).clientId,
+      redirect_uri: o.redirect,
+      state: o.state,
+      code_challenge: o.challenge,
+      code_challenge_method: "S256",
+      allow_signup: "false",
+      ...(o.login ? { login: o.login } : { prompt: "select_account" }),
+    }).toString();
+    return url.href;
+  }
+
+  /**
+   * Who came back, and which repositories they may connect: the app was given access to them, and
+   * the person is an admin there. Their sign-in is used for these questions only, and then ended.
+   */
+  async function whoCameBack(o: { code: string; verifier: string; redirect: string }): Promise<GithubUser> {
+    const secret = ourSecret();
+    const { clientId } = await about();
+    const given = (
+      await ask(undefined, `${web}/login/oauth/access_token`, {
+        method: "POST",
+        accept: "application/json",
+        body: {
+          client_id: clientId,
+          client_secret: secret,
+          code: o.code,
+          code_verifier: o.verifier,
+          redirect_uri: o.redirect,
+        },
+      })
+    ).body as Json | undefined;
+    const pass = given?.access_token;
+    if (typeof pass !== "string") {
+      const why = /^\w{1,60}$/.test(String(given?.error)) ? ` (${given?.error})` : "";
+      throw new GithubProblem(`GitHub did not accept this sign-in${why}.`);
     }
-    return found.sort((a, b) => a.fullName.localeCompare(b.fullName));
+    const refused = "GitHub ended this sign-in. Try again.";
+    /** Every page of a list. */
+    const all = async (path: string, name: string) => {
+      const found: Json[] = [];
+      for (let page = 1; page <= 20; page++) {
+        const { status, body } = await call(pass, `${path}?per_page=100&page=${page}`, { refused });
+        const some = (body as Json | undefined)?.[name];
+        if (status !== 200 || !Array.isArray(some)) break; // an installation can be gone meanwhile
+        found.push(...some);
+        if (some.length < 100) break;
+      }
+      return found;
+    };
+    try {
+      const me = (await call(pass, "/user", { refused })).body as Json | undefined;
+      if (!me?.id || typeof me.login !== "string") throw new GithubProblem(refused);
+      const repositories: Repository[] = [];
+      for (const i of await all("/user/installations", "installations")) {
+        if (i.suspended_at) continue;
+        const some = await all(`/user/installations/${i.id}/repositories`, "repositories");
+        repositories.push(
+          ...some.filter((r) => (r.permissions as Json | undefined)?.admin === true).map(asRepository),
+        );
+      }
+      repositories.sort((a, b) => a.fullName.localeCompare(b.fullName));
+      return { id: String(me.id), login: me.login, repositories };
+    } finally {
+      await ask(asApp(clientId, secret), `${api}/applications/${clientId}/token`, {
+        method: "DELETE",
+        body: { access_token: pass },
+      }).catch(() => {}); // it ends by itself after eight hours
+    }
+  }
+
+  /** Asked by the account's number: a name can be given to somebody else. */
+  async function isAdmin(pass: string, repository: string, userId: string): Promise<boolean> {
+    const who = (await call(pass, `/user/${userId}`)).body as Json | undefined;
+    if (typeof who?.login !== "string") return false;
+    const { status, body } = await call(
+      pass,
+      `/repos/${repository}/collaborators/${encodeURIComponent(who.login)}/permission`,
+    );
+    const said = body as { permission?: string; user?: Json } | undefined;
+    return status === 200 && said?.permission === "admin" && String(said.user?.id) === userId;
   }
 
   /**
    * Opens one repository to read it. It is known by its number: a name can be given to another
-   * repository later, and that one was never agreed to.
+   * repository later, and that one was never agreed to. `userId` is the developer it is read for, by
+   * their number on GitHub. Whoever is not an admin of it now gets nothing.
    */
-  async function open(id: string, fullName: string): Promise<OpenRepository> {
+  async function open(id: string, fullName: string, userId: string): Promise<OpenRepository> {
     const at = await call(ourselves(), `/repos/${fullName}/installation`);
     const installation = at.body as Json;
     if (at.status !== 200) throw NO_ACCESS(fullName);
@@ -216,6 +319,11 @@ export function connectGithub(app: GithubApp, places: GithubPlaces = {}) {
         );
       }
       const name = String(repo.full_name); // the name it has now
+      if (!(await isAdmin(given.pass, name, userId))) {
+        throw new GithubProblem(
+          `Your GitHub account is not an admin of ${name}, so Gatehouse does not read it. Ask an admin there, or connect another repository.`,
+        );
+      }
       return {
         ...asRepository(repo),
         sizeKb: Number(repo.size) || 0,
@@ -227,7 +335,7 @@ export function connectGithub(app: GithubApp, places: GithubPlaces = {}) {
             given.pass,
             `/repos/${name}/commits/${encodeURIComponent(ref)}`,
             {
-              accept: "application/vnd.github.sha",
+              accept: SHA,
             },
           );
           if (status !== 200 || typeof body !== "string" || !/^[0-9a-f]{40}$/.test(body)) {
@@ -247,5 +355,5 @@ export function connectGithub(app: GithubApp, places: GithubPlaces = {}) {
     }
   }
 
-  return { about, repositories, open };
+  return { about, open, signInUrl, whoCameBack, accepts, hasSecret: !!app.secret };
 }

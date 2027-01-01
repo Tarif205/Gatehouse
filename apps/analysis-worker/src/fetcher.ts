@@ -26,7 +26,15 @@ const run = promisify(execFile);
 
 export type CodeSource =
   | { kind: "local-git"; repoPath: string; ref: string; subpath?: string }
-  | { kind: "github"; repository: string; repositoryId: string; ref: string; subpath?: string };
+  | {
+      kind: "github";
+      repository: string;
+      repositoryId: string;
+      /** GitHub's number for the developer it is read for. Null when they connected no account. */
+      githubUserId: string | null;
+      ref: string;
+      subpath?: string;
+    };
 
 export type FetchedCode = {
   /** Where the read-only copy lives. Nothing here is ever executed. */
@@ -53,7 +61,16 @@ async function fetchFromGithub(
 ): Promise<FetchedCode> {
   const app = appFromEnv();
   if (!app) throw new GithubProblem("no GitHub App is set up in .env, so the code cannot be read");
-  const repo = await connectGithub(app, places).open(source.repositoryId, source.repository);
+  if (!source.githubUserId) {
+    throw new GithubProblem(
+      "nobody has shown yet that this repository is theirs. Connect GitHub on the Project settings page",
+    );
+  }
+  const repo = await connectGithub(app, places).open(
+    source.repositoryId,
+    source.repository,
+    source.githubUserId,
+  );
   let copy: Copy | undefined;
   try {
     if (repo.sizeKb > MOST_KB) {

@@ -1,15 +1,14 @@
 /**
  * Connecting one repository on GitHub to a project.
  *
- * The browser sends only the repository's number. Its name comes from GitHub, and only a repository
- * the owner gave the GitHub App access to can be chosen.
- *
- * The one GitHub App belongs to one developer, named in GITHUB_APP_DEVELOPER. Everybody else is told
- * so and sees none of its repositories, because Gatehouse cannot tell yet what they may see on GitHub.
+ * The browser sends only the repository's number. Its name comes from GitHub, and it has to be one
+ * that the GitHub App may read and that the developer is an admin of. Each developer sees only the
+ * repositories of the GitHub account they showed to be theirs (github-connection.ts).
  */
 import { appFromEnv, connectGithub, type Github, GithubProblem, type Repository } from "@packages/github";
 import { z } from "zod";
 import type { Sql } from "./db.js";
+import type { GithubConnection } from "./github-connection.js";
 
 /** Undefined when no GitHub App is set up. Replaced in tests. */
 export type FindGithub = () => Github | undefined;
@@ -51,27 +50,26 @@ export const disconnectSchema = z.strictObject({ by });
 
 export type GithubState =
   | { state: "none" }
-  /** There is one, and it is another developer's. */
-  | { state: "not-yours" }
+  /** There is one, without the secret that connecting an account needs. */
+  | { state: "no-secret" }
+  /** This developer has not shown yet which GitHub account is theirs. */
+  | { state: "not-connected" }
   | { state: "problem"; problem: string }
-  | { state: "ready"; name: string; accessUrl: string; repositories: Repository[] };
+  | { state: "ready"; login: string; name: string; accessUrl: string; repositories: Repository[] };
 
 const problemOf = (err: unknown): string => {
   if (err instanceof GithubProblem) return err.message;
   throw err;
 };
 
-/** Whether the GitHub App is this developer's. Nobody's, until a name is set. */
-export const mayUseGithub = (username: string, owner = process.env.GITHUB_APP_DEVELOPER) =>
-  !!owner && username === owner;
-
-export async function githubState(find: FindGithub, isTheirs: boolean): Promise<GithubState> {
-  if (!isTheirs) return { state: "not-yours" };
+export async function githubState(find: FindGithub, mine?: GithubConnection): Promise<GithubState> {
   try {
     const github = find();
     if (!github) return { state: "none" };
-    const about = await github.about();
-    return { state: "ready", ...about, repositories: await github.repositories() };
+    const { name, accessUrl } = await github.about();
+    if (!github.hasSecret) return { state: "no-secret" };
+    if (!mine) return { state: "not-connected" };
+    return { state: "ready", login: mine.login, name, accessUrl, repositories: mine.repositories };
   } catch (err) {
     return { state: "problem", problem: problemOf(err) };
   }
@@ -82,10 +80,10 @@ export async function connectRepository(
   slug: string,
   d: z.infer<typeof connectSchema>,
   find: FindGithub,
-  isTheirs: boolean,
+  mine: GithubConnection | undefined,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const no = (reason: string) => ({ ok: false as const, reason });
-  if (!isTheirs) return no("GitHub is connected for another developer. You cannot use it yet.");
+  if (!mine) return no("Connect your GitHub account first.");
   const [project] = await sql`select 1 from project where slug = ${slug}`;
   if (!project) return no("no such app");
   let name: string;
@@ -93,9 +91,9 @@ export async function connectRepository(
     const github = find();
     if (!github) return no("No GitHub App is set up yet.");
     await github.about(); // refuses an app that may do more than read
-    const chosen = (await github.repositories()).find((r) => r.id === d.repositoryId);
-    if (!chosen) return no("The GitHub App has no access to that repository.");
-    const repo = await github.open(chosen.id, chosen.fullName);
+    const chosen = mine.repositories.find((r) => r.id === d.repositoryId);
+    if (!chosen) return no("That is not one of the repositories you can connect.");
+    const repo = await github.open(chosen.id, chosen.fullName, mine.userId); // asks GitHub again
     try {
       const commit = await repo.commit(d.branch);
       if (d.folder && !(await repo.hasFolder(commit, d.folder))) {

@@ -9,7 +9,6 @@ import type { AddressInfo } from "node:net";
 import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { giveProjects } from "../../request-handler/src/give-projects.js";
-import { mayUseGithub } from "../../request-handler/src/github-source.js";
 import { makeSql, type Sql } from "../../request-handler/src/db.js";
 import { createAccessApi } from "../../request-handler/src/server.js";
 import { SESSION_COOKIE, SIGN_IN_COOKIE } from "../../request-handler/src/sessions.js";
@@ -33,7 +32,6 @@ let api: Server;
 let base: string;
 let sara: string;
 let omar: string;
-let asked = 0; // how often GitHub would have been asked
 
 const listen = async (server: Server) => {
   server.listen(0, "127.0.0.1");
@@ -53,10 +51,7 @@ beforeAll(async () => {
   await push();
   await seed();
   sql = makeSql();
-  api = createAccessApi(sql, noSignIn, () => {
-    asked++;
-    return undefined;
-  });
+  api = createAccessApi(sql, noSignIn, () => undefined);
   base = await listen(api);
 });
 beforeEach(async () => {
@@ -247,36 +242,6 @@ it("records keep the account, also where no screen shows the name right away", a
   expect(rows.map((r) => r.changed_by)).toEqual(["sara"]);
   await sql`delete from access_change where customer_id = 'sign-in-test'`;
   await sql`delete from access_setting where customer_id = 'sign-in-test'`;
-});
-
-describe("the one GitHub App", () => {
-  it("is only for the developer it belongs to, and for nobody until a name is set", async () => {
-    expect(mayUseGithub("sara", "sara")).toBe(true);
-    for (const owner of ["", "Sara", "omar", undefined]) {
-      delete process.env.GITHUB_APP_DEVELOPER;
-      expect(mayUseGithub("sara", owner)).toBe(false);
-    }
-  });
-
-  it("GitHub is not even asked for anybody else", async () => {
-    process.env.GITHUB_APP_DEVELOPER = "sara";
-    try {
-      await call("/projects/", { as: omar, body: { ...NEW, slug: "omars-shop" } });
-      asked = 0;
-      expect((await call("/projects/omars-shop/github", { as: omar })).body).toEqual({ state: "not-yours" });
-      const connect = { repositoryId: "1", branch: "main" };
-      const tried = await call("/projects/omars-shop/github/connect", { as: omar, body: connect });
-      expect(tried).toMatchObject({
-        status: 409,
-        body: { error: expect.stringContaining("another developer") },
-      });
-      expect(asked).toBe(0);
-      expect((await call("/projects/helpdesk/github", { as: sara })).body).toEqual({ state: "none" });
-      expect(asked).toBe(1);
-    } finally {
-      delete process.env.GITHUB_APP_DEVELOPER;
-    }
-  });
 });
 
 describe("the command that gives projects away", () => {

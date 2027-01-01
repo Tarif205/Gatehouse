@@ -124,7 +124,11 @@ you choose. You make it once, for all your projects.
 1. On GitHub, open **Settings → Developer settings → GitHub Apps → New GitHub App**
    (<https://github.com/settings/apps/new>).
 2. **GitHub App name**: anything nobody else uses, such as `gatehouse-yourname`. **Homepage URL**: any address, such as
-   `http://localhost:5173`.
+   `http://localhost:5173`. Then, exactly as here:
+   - **Callback URL**: `http://127.0.0.1:5173/auth/github/callback`
+   - **Setup URL** (under Post installation): `http://127.0.0.1:5173/auth/github/connect`, and tick **Redirect on
+     update**.
+   - Leave **Request user authorization (OAuth) during installation** unticked.
 3. Under **Webhook**, untick **Active**.
 4. Under **Permissions → Repository permissions**, set **Contents** to **Read-only**. GitHub sets **Metadata** to
    Read-only by itself. Leave everything else alone: Gatehouse refuses an app that may do more.
@@ -138,13 +142,23 @@ you choose. You make it once, for all your projects.
    pnpm github:key 123456 "C:\Users\you\Downloads\gatehouse-yourname.private-key.pem"
    ```
 
-8. Open the link that the command shows, choose **Only select repositories**, pick the repository, and click **Install**.
+8. On the same GitHub page, click **Generate a new client secret** and copy it. Then run `pnpm github:secret` and paste it.
+   It stays invisible, is checked with GitHub, and is written to `.env`.
 9. Stop and start Gatehouse and the worker again, and delete the `.pem` file.
 
-The app belongs to one developer: the one named in `GITHUB_APP_DEVELOPER` in `.env` (`sara`, after
-`pnpm accounts:setup`). Nobody else who signs in can see or use its repositories.
+Have you made the app before slice 19? Then add the two addresses of step 2 to it (**Edit** next to the app on
+<https://github.com/settings/apps>), and do step 8 and 9.
 
-Then open **Your projects**, make a new project, and choose the repository under **Project settings → Your code**.
+Then open **Your projects**, make a new project, and click **Connect GitHub** under **Project settings → Your code**. On
+GitHub you click **Authorize**. If the app has no repository of yours yet, click **Choose repositories on GitHub**, choose
+**Only select repositories**, pick one, and click **Install**. GitHub leads you back, and you pick the repository.
+
+- You see only repositories where you are an **admin**. GitHub is asked that again before each analysis.
+- Every developer connects their own GitHub account. Nobody sees or uses the repositories of another.
+- Gatehouse keeps the number and name of your account and that list. It keeps no password and no pass: the one from
+  GitHub is used once and ended.
+- While the app is on **Only on this account**, only you can install it. That is right until Gatehouse is online.
+
 Each project reads one repository. Before the code of another one is sent to an AI service, you are asked again.
 
 To take the permission away, open **Settings → Applications** on GitHub and uninstall the app, or remove the repository.
