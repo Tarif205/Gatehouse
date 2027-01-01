@@ -1,0 +1,30 @@
+{
+  "realm": "helpdesk",
+  "displayName": "HelpDesk customers",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "users": [
+    {
+      "username": "alice",
+      "firstName": "Alice",
+      "lastName": "Moreau",
+      "email": "alice@helpdesk.example",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "${ALICE_PASSWORD}", "temporary": false }]
+    },
+    {
+      "username": "bob",
+      "firstName": "Bob",
+      "lastName": "Lindgren",
+      "email": "bob@helpdesk.example",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "${BOB_PASSWORD}", "temporary": false }]
+    }
+  ]
+}

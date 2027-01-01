@@ -543,6 +543,27 @@ CREATE TABLE IF NOT EXISTS "kept_wording" (
   "created_at" timestamp NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS "kept_wording_proposal_idx" ON "kept_wording" ("proposal_id","created_at");
+
+-- The developers who signed in. "subject" is the sign-in service's own number for an account.
+CREATE TABLE IF NOT EXISTS "developer" (
+  "id" text PRIMARY KEY,
+  "issuer" text NOT NULL,
+  "subject" text NOT NULL,
+  "username" text NOT NULL,
+  "name" text NOT NULL,
+  "created_at" timestamp NOT NULL DEFAULT now(),
+  UNIQUE ("issuer","subject")
+);
+-- Who is signed in now. The hash of what the browser holds, never that itself.
+CREATE TABLE IF NOT EXISTS "developer_session" (
+  "token_hash" text PRIMARY KEY,
+  "developer_id" text NOT NULL REFERENCES "developer"("id") ON DELETE CASCADE,
+  "id_token" text NOT NULL,
+  "expires_at" timestamp NOT NULL
+);
+-- Whose project it is. Null for one from before there was a sign-in: then nobody sees it.
+ALTER TABLE "project" ADD COLUMN IF NOT EXISTS "owner_id" text REFERENCES "developer"("id");
+CREATE INDEX IF NOT EXISTS "project_owner_idx" ON "project" ("owner_id");
 `;
 export async function push(url = process.env.DATABASE_URL) {
   if (!url) throw new Error("DATABASE_URL is not set");

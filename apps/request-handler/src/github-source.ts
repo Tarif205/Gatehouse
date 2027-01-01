@@ -4,8 +4,8 @@
  * The browser sends only the repository's number. Its name comes from GitHub, and only a repository
  * the owner gave the GitHub App access to can be chosen.
  *
- * There is no developer sign-in yet, so everybody who can open this website sees every repository
- * the app may read. That is the same person today. It must change before anybody else gets in.
+ * The one GitHub App belongs to one developer, named in GITHUB_APP_DEVELOPER. Everybody else is told
+ * so and sees none of its repositories, because Gatehouse cannot tell yet what they may see on GitHub.
  */
 import { appFromEnv, connectGithub, type Github, GithubProblem, type Repository } from "@packages/github";
 import { z } from "zod";
@@ -51,6 +51,8 @@ export const disconnectSchema = z.strictObject({ by });
 
 export type GithubState =
   | { state: "none" }
+  /** There is one, and it is another developer's. */
+  | { state: "not-yours" }
   | { state: "problem"; problem: string }
   | { state: "ready"; name: string; accessUrl: string; repositories: Repository[] };
 
@@ -59,7 +61,12 @@ const problemOf = (err: unknown): string => {
   throw err;
 };
 
-export async function githubState(find: FindGithub): Promise<GithubState> {
+/** Whether the GitHub App is this developer's. Nobody's, until a name is set. */
+export const mayUseGithub = (username: string, owner = process.env.GITHUB_APP_DEVELOPER) =>
+  !!owner && username === owner;
+
+export async function githubState(find: FindGithub, isTheirs: boolean): Promise<GithubState> {
+  if (!isTheirs) return { state: "not-yours" };
   try {
     const github = find();
     if (!github) return { state: "none" };
@@ -75,8 +82,10 @@ export async function connectRepository(
   slug: string,
   d: z.infer<typeof connectSchema>,
   find: FindGithub,
+  isTheirs: boolean,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const no = (reason: string) => ({ ok: false as const, reason });
+  if (!isTheirs) return no("GitHub is connected for another developer. You cannot use it yet.");
   const [project] = await sql`select 1 from project where slug = ${slug}`;
   if (!project) return no("no such app");
   let name: string;

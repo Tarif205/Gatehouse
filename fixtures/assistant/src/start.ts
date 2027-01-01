@@ -2,7 +2,8 @@
  * DEV-ONLY. Starts everything the demo needs, with one command:   pnpm start:demo
  *
  * Database tables, the HelpDesk app, the tool runtime, the developer API, the analysis worker,
- * the demo assistants and the dashboard. It deletes nothing. A program that already runs is left
+ * the demo assistants and the dashboard. Signing in needs Keycloak as well, which runs in Docker and is
+ * made once with `pnpm accounts:setup`. It deletes nothing. A program that already runs is left
  * alone, and Ctrl+C stops only what was started here.
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -10,6 +11,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import postgres from "postgres";
+import { isUp } from "./setup-accounts.js";
 
 if (process.env.NODE_ENV === "production") {
   throw new Error("The demo must never run in production.");
@@ -94,6 +96,8 @@ async function main() {
   ].filter((name) => !process.env[name]);
   if (missing.length > 0)
     fail(`These are empty in .env: ${missing.join(", ")}. .env.example says how to fill them.`);
+  if (["GATEHOUSE_URL", "DEVELOPER_SIGN_IN_URL", "DEVELOPER_SIGN_IN_SECRET"].some((n) => !process.env[n]))
+    fail("The accounts for signing in are not made yet. Run this once: pnpm accounts:setup");
 
   const step = (file: string) =>
     execFileSync(process.execPath, [TSX, file], {
@@ -120,8 +124,18 @@ async function main() {
       source_subpath = coalesce(source_subpath, 'fixtures/helpdesk'),
       source_policy = coalesce(source_policy, 'Customers may create tickets and see only their own.')
     where slug = 'helpdesk'`;
+  const [{ unowned } = { unowned: 0 }] =
+    await sql`select count(*)::int as unowned from project where owner_id is null`;
   const [worker] = await sql`select 1 from worker where seen_at > now() - interval '15 seconds'`;
   await sql.end();
+
+  if (!(await inUse(8422)))
+    fail("Keycloak is not running, so nobody could sign in. Run: docker start gatehouse-keycloak-1");
+  if (!(await isUp())) console.log("keycloak   is starting, which can take a minute ...");
+  for (let i = 0; !(await isUp()); i++) {
+    if (i > 120) fail("Keycloak does not answer. See: docker logs gatehouse-keycloak-1");
+    await sleep(1000);
+  }
 
   const { d: _private, ...publicKey } = JSON.parse(process.env.IDENTITY_SIGNING_JWK as string);
   const app = (file: string) => [TSX, file];
@@ -138,13 +152,7 @@ async function main() {
       },
     ],
     ["runtime", 8420, "apps/tool-runtime", app("src/server.ts"), { TOOL_RUNTIME_PORT: "8420" }],
-    [
-      "api",
-      8421,
-      "apps/request-handler",
-      app("src/server.ts"),
-      { REQUEST_HANDLER_PORT: "8421", ALLOW_UNAUTHENTICATED_ACCESS_API: "yes-local-only" },
-    ],
+    ["api", 8421, "apps/request-handler", app("src/server.ts"), { REQUEST_HANDLER_PORT: "8421" }],
     [
       "assistant",
       4003,
@@ -168,9 +176,14 @@ async function main() {
     }
   }
   console.log(`
-Ready. Open http://127.0.0.1:5173/customers, click "Example data" at the top and choose HelpDesk.
+Ready. Open http://127.0.0.1:5173/login and sign in as sara. Her password is SARA_PASSWORD in .env.
 Ctrl+C stops what was started here.
 `);
+  if (unowned > 0) {
+    console.log(`${unowned} project(s) have no owner, so nobody sees them. Sign in once as sara, then run this in
+another terminal and reload the page:   pnpm projects:give sara
+`);
+  }
 }
 
 process.on("SIGINT", stopGently);

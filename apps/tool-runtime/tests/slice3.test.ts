@@ -29,6 +29,10 @@ import {
   startHelpDesk,
   startRequestHandler,
 } from "./helpers.js";
+import { signedInFetch } from "../../request-handler/tests/signed-in.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 let helpdesk: ChildProcess;
 let handler: ChildProcess;
@@ -323,8 +327,8 @@ describe("slice 3 - Sara sets who may use a tool", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ customerId: "alice", toolName: "create_ticket", allowed: false }),
     });
-    expect(res.status).toBe(422); // no changedBy, so the request is refused
-    const { access } = (await sara.list("helpdesk")) as { access: { allowed: boolean }[] };
-    expect(access.every((a) => a.allowed === true || a.allowed === false)).toBe(true);
+    expect(res.status).toBe(200); // no name was sent: it is the one who signed in
+    const { changes } = (await sara.changes("helpdesk")) as { changes: { changed_by: string }[] };
+    expect(changes[0]?.changed_by).toBe("sara");
   });
 });

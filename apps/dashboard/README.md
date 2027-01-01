@@ -30,10 +30,10 @@ Start the local database and use an existing development project. On a **fresh**
 `pnpm db:push` creates the schema and `pnpm seed` resets the HelpDesk fixture.
 The test suite also resets fixture data. Keep it separate from development sessions.
 
-The developer API has no sign-in. Only on a trusted, isolated development machine,
-set `ALLOW_UNAUTHENTICATED_ACCESS_API` to `yes-local-only` in the API process and
-run `pnpm dev:access` on port 8421. Click **Example data** and choose a project under
-**Your projects**. Your entered name is self-reported. Changes write to PostgreSQL.
+Every page except the front page needs a sign-in, and so does the developer API. Run
+`pnpm accounts:setup` once (see the main README), then `pnpm dev:access` on port 8421, and
+sign in at http://127.0.0.1:5173/login. You see only your own projects. What you change is
+recorded under your account, and written to PostgreSQL.
 The displayed endpoint assumes the default runtime on port 8420. Start it separately
 with `pnpm dev:runtime` when needed.
 
@@ -42,5 +42,5 @@ local action records. Tools are published on the Proposed tools page.
 Use the existing developer API for individual draft permission changes.
 
 Run `pnpm --filter @apps/dashboard build` for a static build. The development server proxies
-/projects/ to the request handler. A production host would need authentication and a
+/projects/ and /auth/ to the request handler. A production host would need authentication and a
 same-origin API before serving real data.

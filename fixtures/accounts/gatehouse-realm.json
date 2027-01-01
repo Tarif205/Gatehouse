@@ -1,0 +1,50 @@
+{
+  "realm": "gatehouse",
+  "displayName": "Gatehouse developers",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "clients": [
+    {
+      "clientId": "gatehouse-website",
+      "name": "Gatehouse website",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "${DEVELOPER_SIGN_IN_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://127.0.0.1:5173/auth/callback"],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:5173/login"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "sara",
+      "firstName": "Sara",
+      "lastName": "Chen",
+      "email": "sara@gatehouse.example",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "${SARA_PASSWORD}", "temporary": false }]
+    },
+    {
+      "username": "omar",
+      "firstName": "Omar",
+      "lastName": "Haddad",
+      "email": "omar@gatehouse.example",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "${OMAR_PASSWORD}", "temporary": false }]
+    }
+  ]
+}

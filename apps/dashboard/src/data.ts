@@ -105,6 +105,8 @@ export function liveTools(data: Snapshot): Tool[] {
   const live = data.versions.find((v) => v.status === "live");
   return live ? data.tools.filter((t) => t.version_id === live.id) : [];
 }
+export const NO_ANSWER =
+  "Gatehouse does not answer. Start it with pnpm start:demo, or pnpm dev:access, and check PostgreSQL.";
 export const api = (slug: string, path: string, body?: object) =>
   request("/projects/" + encodeURIComponent(slug) + "/" + path, body);
 /** To the local API. With a body it is a POST. */
@@ -115,8 +117,9 @@ export async function request(path: string, body?: object) {
       ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
       : {},
   );
-  if (r.status >= 500)
-    throw Error("Local API unavailable. Start pnpm dev:access on port 8421 and check PostgreSQL.");
+  if (r.status >= 500) throw Error(NO_ANSWER);
+  // Said where it happened, and not by leaving the page: what was typed there would be lost.
+  if (r.status === 401) throw Error("You are not signed in any more. Reload this page to sign in again.");
   const data = await r.json();
   if (!r.ok) throw Error(data.error || "Request failed");
   return data;

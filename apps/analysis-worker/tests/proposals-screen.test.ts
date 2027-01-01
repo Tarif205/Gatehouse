@@ -22,10 +22,14 @@ import type { Analysis } from "../../request-handler/src/analyses.js";
 import { makeSql } from "../../request-handler/src/db.js";
 import { saveRun } from "../../request-handler/src/save-run.js";
 import { createAccessApi } from "../../request-handler/src/server.js";
+import { noSignIn, signedInFetch } from "../../request-handler/tests/signed-in.js";
 import { seed } from "../../tool-runtime/src/db/seed-helpdesk.js";
 import { runOneJob } from "../src/analyse.js";
 import { connect } from "../src/db.js";
 import { agree, RECORDED, recordedModel } from "./recorded-model.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 const APPS = join(import.meta.dirname, "..", "..");
 let sql: ReturnType<typeof connect>;
@@ -41,7 +45,7 @@ beforeAll(async () => {
   await seed();
   await agree(sql);
   apiSql = makeSql();
-  api = createAccessApi(apiSql).listen(0, "127.0.0.1");
+  api = createAccessApi(apiSql, noSignIn).listen(0, "127.0.0.1");
   await new Promise((r) => api.once("listening", r));
   folder = await mkdtemp(join(tmpdir(), "gatehouse-saved-"));
 });

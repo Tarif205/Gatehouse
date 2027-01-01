@@ -53,6 +53,9 @@ export async function setAccess(
     await lockAccess(tx, projectSlug);
     const versionId = onVersionId ?? (await liveVersionId(tx, projectSlug));
     if (!versionId) return { ok: false as const, reason: "that app has no live version" };
+    // The number of a version is in the address, so it can be one of somebody else's project.
+    const [own] = await tx`select 1 from version where id = ${versionId} and project_slug = ${projectSlug}`;
+    if (!own) return { ok: false as const, reason: "no such version for this app" };
 
     // Access may only be set for a tool the live version actually has, so a typo cannot
     // silently create a setting that never matches anything.
@@ -107,8 +110,8 @@ export async function listAccess(sql: Sql, projectSlug: string, onVersionId?: st
   const versionId = onVersionId ?? (await liveVersionId(sql, projectSlug));
   if (!versionId) return [];
   return await sql`
-    select customer_id, tool_name, allowed from access_setting
-    where version_id = ${versionId} order by customer_id, tool_name`;
+    select a.customer_id, a.tool_name, a.allowed from access_setting a join version v on v.id = a.version_id
+    where a.version_id = ${versionId} and v.project_slug = ${projectSlug} order by a.customer_id, a.tool_name`;
 }
 
 /** The history: who changed what, newest first. */

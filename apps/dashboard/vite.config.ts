@@ -21,7 +21,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     cors: false,
-    // The second is the demo assistants of the Customer demo page. It exists only locally.
-    proxy: { "/projects/": local(8421), "/demo/": local(4003) },
+    // The last is the demo assistants of the Customer demo page. It exists only locally.
+    proxy: { "/projects/": local(8421), "/auth/": local(8421), "/demo/": local(4003) },
   },
 });

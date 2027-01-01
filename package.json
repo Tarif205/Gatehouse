@@ -12,6 +12,8 @@
     "test:worker": "pnpm --filter @apps/analysis-worker test",
     "check": "biome check .",
     "start:demo": "pnpm --filter @fixtures/assistant start:demo",
+    "accounts:setup": "pnpm --filter @fixtures/assistant accounts:setup",
+    "projects:give": "pnpm --filter @apps/request-handler projects:give",
     "github:key": "tsx packages/github/src/save-key.ts",
     "samples": "pnpm --filter @fixtures/assistant samples",
     "dev:worker": "pnpm --filter @apps/analysis-worker dev",

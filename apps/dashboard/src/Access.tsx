@@ -81,9 +81,7 @@ export function Access({
               group={open.group}
               usedBy={data.tools.filter((t) => open.group && t.groups.includes(open.group.id))}
               save={(body) => save("access/groups", body)}
-              remove={(by) =>
-                save(`access/groups/${encodeURIComponent(open.group?.id ?? "")}/delete`, { by })
-              }
+              remove={() => save(`access/groups/${encodeURIComponent(open.group?.id ?? "")}/delete`, {})}
             />
           )
         )}
@@ -248,18 +246,6 @@ export function AccessView({
   );
 }
 
-const actor = (form: FormData) => {
-  const by = String(form.get("actor") ?? "").trim();
-  if (!by) throw Error("Enter your name for the record.");
-  return by;
-};
-const YourName = () => (
-  <label>
-    Your name
-    <input name="actor" required maxLength={100} placeholder="Recorded with the change" />
-  </label>
-);
-
 /** The four choices for one tool, and who is denied whatever is chosen. */
 export function ChooseWho({
   tool: t,
@@ -268,7 +254,7 @@ export function ChooseWho({
 }: {
   tool: ToolAccess;
   groups: Group[];
-  save: (body: { to: AccessState; was: AccessState; by: string; reason?: string }) => Promise<void>;
+  save: (body: { to: AccessState; was: AccessState; reason?: string }) => Promise<void>;
 }) {
   const [choice, setChoice] = useState<Choice>(t.choice);
   const [picked, setPicked] = useState(t.groups.filter((id) => groups.some((g) => g.id === id)));
@@ -278,7 +264,6 @@ export function ChooseWho({
       await save({
         to: state(choice, text("customers"), picked, text("denied")),
         was: { choice: t.choice, customers: t.customers, groups: t.groups, denied: t.denied },
-        by: actor(form),
         reason: text("reason").trim() || undefined,
       });
     },
@@ -361,7 +346,6 @@ export function ChooseWho({
         test passes, such as alice and bob.
       </small>
       <div className="pair">
-        <YourName />
         <label>
           Reason (optional)
           <input name="reason" maxLength={500} />
@@ -385,18 +369,16 @@ export function GroupForm({
   group?: Group;
   usedBy: ToolAccess[];
   save: (body: object) => Promise<void>;
-  remove: (by: string) => Promise<void>;
+  remove: () => Promise<void>;
 }) {
   const send = useMutation({
     mutationFn: async ({ form, del }: { form: FormData; del: boolean }) => {
-      const by = actor(form);
-      if (del) return await remove(by);
+      if (del) return await remove();
       await save({
         ...(g && { id: g.id, was: g.members }),
         kind: form.get("kind"),
         name: form.get("name"),
         members: ids(String(form.get("members") ?? "")),
-        by,
       });
     },
   });
@@ -435,7 +417,6 @@ export function GroupForm({
         Customer IDs in it, one on each line
         <textarea name="members" rows={4} defaultValue={g?.members.join("\n")} spellCheck={false} />
       </label>
-      <YourName />
       {send.isError && <p role="alert">{send.error.message}</p>}
       <div className="toolbar">
         <button className="primary" value="save" disabled={send.isPending}>

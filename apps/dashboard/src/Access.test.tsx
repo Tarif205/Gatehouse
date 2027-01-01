@@ -90,7 +90,7 @@ describe("choosing", () => {
     expect(html.match(/checked=""/g)).toHaveLength(1);
     expect(html).toMatch(/<input[^>]*checked=""[^>]*value="nobody"/);
     expect(html).toContain("Denied always wins");
-    expect(html).toMatch(/<input[^>]*required=""[^>]*name="actor"/);
+    expect(html).not.toContain("Your name"); // it comes from the sign-in
   });
 
   it("shows only the field that belongs to the choice", () => {

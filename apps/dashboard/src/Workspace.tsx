@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowRight, BookOpen, Headphones, Pause, Play, Terminal, ArrowUpRight } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { ArrowRight, Headphones, LogIn, LogOut, Pause, Play, Terminal } from "lucide-react";
 import { Projects } from "./Projects";
+import { type Me, problemText, signIn } from "./session";
 
 export function Signal({ compact = false }: { compact?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -74,7 +75,8 @@ export function Signal({ compact = false }: { compact?: boolean }) {
     </div>
   );
 }
-export function Workspace({ open }: { open: (slug: string, made?: boolean) => void }) {
+/** The first page: to sign in, and after that to choose a project. */
+function Entry({ children }: { children: ReactNode }) {
   return (
     <div className="workspace">
       <div className="portal">
@@ -100,26 +102,57 @@ export function Workspace({ open }: { open: (slug: string, made?: boolean) => vo
           <div className="eyebrow">
             <Terminal size={16} /> Workspace access
           </div>
-          <h2>Welcome back</h2>
-          <p>Open one of your projects, or create a new one.</p>
-          <Projects open={open} />
-          <small>
-            There is no sign-in yet. Projects are saved in the database on this computer, so use it only on a
-            computer you trust.
-          </small>
-          <div className="divide">or look around first</div>
-          <button className="secondary" onClick={() => open("")}>
-            <Headphones size={18} />
-            Open the example
-            <ArrowRight size={18} />
-          </button>
-          <small>Made-up data. Changes are gone when you reload.</small>
-          <a href="/guide">
-            <BookOpen size={16} />
-            Developer guide <ArrowUpRight size={14} />
-          </a>
+          {children}
         </div>
       </div>
     </div>
+  );
+}
+
+export function SignInPage({ search, problem }: { search: string; problem?: string }) {
+  const why = problem ?? problemText(search);
+  return (
+    <Entry>
+      <h2>Sign in</h2>
+      <p>For developers who connect their app to Gatehouse. You see only your own projects.</p>
+      {why && <p role="alert">{why}</p>}
+      <button className="primary" onClick={signIn}>
+        <LogIn size={18} />
+        Sign in
+        <ArrowRight size={18} />
+      </button>
+      <small>
+        The next page asks for your password. Gatehouse never sees it. Customers of an app cannot sign in
+        here.
+      </small>
+    </Entry>
+  );
+}
+
+export function Workspace({
+  me,
+  open,
+  leave,
+}: {
+  me: Me;
+  open: (slug: string, made?: boolean) => void;
+  leave: () => void;
+}) {
+  return (
+    <Entry>
+      <h2>Welcome, {me.name}</h2>
+      <p>Open one of your projects, or create a new one.</p>
+      <Projects open={open} />
+      <div className="divide">or look around first</div>
+      <button className="secondary" onClick={() => open("")}>
+        <Headphones size={18} />
+        Open the example
+        <ArrowRight size={18} />
+      </button>
+      <small>Made-up data. Changes are gone when you reload.</small>
+      <button className="text" onClick={leave}>
+        <LogOut size={16} /> Sign out
+      </button>
+    </Entry>
   );
 }

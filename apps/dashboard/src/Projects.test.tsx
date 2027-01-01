@@ -71,11 +71,12 @@ describe("the list of projects", () => {
       "no projects yet",
     );
   });
-  it("the form for a new one asks for everything, and says who sees it", () => {
+  it("the form for a new one asks for everything except a name, and says who sees it", () => {
     const html = show(<Projects open={() => {}} creating />);
-    for (const name of ["name", "slug", "address", "contact", "policy", "by"]) {
+    for (const name of ["name", "slug", "address", "contact", "policy"]) {
       expect(html).toContain(`name="${name}"`);
     }
+    expect(html).not.toContain('name="by"');
     expect(html).toContain("It cannot be changed later");
     expect(html).toContain("The AI service reads this");
     expect(html).toContain("Create project");

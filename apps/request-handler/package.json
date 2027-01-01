@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "tsx --env-file-if-exists=../../.env src/server.ts",
+    "projects:give": "tsx --env-file-if-exists=../../.env src/give-projects.ts",
     "save-run": "tsx --env-file-if-exists=../../.env src/save-run.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@packages/github": "workspace:*",
     "@packages/shared": "workspace:*",
+    "openid-client": "^6.9.1",
     "postgres": "^3.4.5",
     "zod": "^4.2.0"
   },

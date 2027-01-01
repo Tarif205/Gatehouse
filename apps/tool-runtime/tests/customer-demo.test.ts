@@ -29,6 +29,10 @@ import {
   startHelpDesk,
   startRequestHandler,
 } from "./helpers.js";
+import { signedInAs, signedInFetch } from "../../request-handler/tests/signed-in.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 let helpdesk: ChildProcess;
 let handler: ChildProcess;
@@ -166,6 +170,29 @@ describe("a tool the person picked", () => {
       422,
     );
     expect(await tickets()).toEqual([]);
+  });
+
+  it("5b. only for the developer whose project it is, so nothing is called for anybody else", async () => {
+    expect((await fetch(`${url}/demo/state?app=helpdesk`)).status).toBe(200); // now it has an owner
+    const sql = rt.sql as unknown as Parameters<typeof signedInAs>[0];
+    const other = await signedInAs(sql, "omar", "http://demo-test");
+    for (const [cookie, status] of [
+      ["", 401],
+      [other, 404],
+    ] as const) {
+      const as = { headers: { "content-type": "application/json", cookie } };
+      const state = await globalThis.fetch(`${url}/demo/state?app=helpdesk`, as);
+      expect(state.status).toBe(status);
+      const body = { app: "helpdesk", customer: "alice", tool: "create_ticket", args: { title: "x" } };
+      const made = await globalThis.fetch(`${url}/demo/call`, {
+        ...as,
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      expect(made.status).toBe(status);
+    }
+    expect(await tickets()).toEqual([]);
+    await rt.sql`delete from developer where issuer = 'http://demo-test'`;
   });
 
   it("6. says plainly that the runtime is not running, or that there is no AI", async () => {

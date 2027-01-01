@@ -138,10 +138,7 @@ export function ConfirmPublish({
     fate.kind === "proposed" && fate.as === toolName ? "You did not tick it." : whatBecame(fate);
   const send = useMutation({
     mutationFn: async (form: FormData) => {
-      const publishedBy = String(form.get("actor") ?? "").trim();
-      if (!publishedBy) throw Error("Enter your name for the record.");
       await publish({
-        publishedBy,
         ticked: ticked.map(({ proposalId, tool }) => ({ proposalId, tool })),
         comparedWith: review.live?.id ?? null,
         confirmedChanges: changed.map((t) => t.tool.toolName).filter((name) => form.has(`changed:${name}`)),
@@ -215,10 +212,6 @@ export function ConfirmPublish({
       <label className="tick">
         <input type="checkbox" required />
         <span>I read these tools. They may go live.</span>
-      </label>
-      <label>
-        Your name
-        <input name="actor" required maxLength={100} placeholder="Recorded with the version" />
       </label>
       {send.isError && <p role="alert">{send.error.message}</p>}
       <div className="toolbar">

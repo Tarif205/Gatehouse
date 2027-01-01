@@ -34,7 +34,7 @@ export const shortName = (name: string) =>
     .slice(0, 40)
     .replace(/^-+|-+$/g, "");
 
-/** The projects on this computer, and the way to make another. */
+/** The signed-in developer's own projects, and the way to make another. */
 export function Projects({
   current,
   open,
@@ -199,10 +199,6 @@ export function ProjectForm({
           defaultValue={settings?.policy ?? ""}
         />
         <small>The AI service reads this when it suggests tools. Do not put passwords or keys here.</small>
-      </label>
-      <label>
-        Your name
-        <input name="by" required maxLength={100} placeholder="Recorded with the change" />
       </label>
       {send.isError && <p role="alert">{send.error.message}</p>}
       {send.isSuccess && settings && <p role="status">Saved.</p>}

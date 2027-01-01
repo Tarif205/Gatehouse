@@ -42,6 +42,10 @@ import {
   startHelpDesk,
   startRequestHandler,
 } from "./helpers.js";
+import { signedInFetch } from "../../request-handler/tests/signed-in.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 const API = `http://localhost:${REQUEST_HANDLER_PORT}/projects/helpdesk`;
 const SIGNED = { type: "signed_token", header: "X-Platform-Identity", audience: "helpdesk", ttlSeconds: 60 };
@@ -311,7 +315,7 @@ describe("what cannot be approved", () => {
 
   it("10. a proposal of another project, or one that became no tool, cannot be decided", async () => {
     const id = named("create_ticket").proposalId;
-    expect((await post(id, { decision: "reject", decidedBy: "sara" }, "someone-else")).status).toBe(409);
+    expect((await post(id, { decision: "reject", decidedBy: "sara" }, "someone-else")).status).toBe(404);
     await rt.sql`update proposal set capability_record_id = null where id = ${id}`;
     const { analyses } = (await (await fetch(`${API}/analyses`)).json()) as { analyses: Analysis[] };
     expect(analyses[0]?.proposals).toHaveLength(4);
@@ -320,10 +324,8 @@ describe("what cannot be approved", () => {
     );
   });
 
-  it("11. nothing extra is accepted, and every decision has a name on it", async () => {
+  it("11. nothing extra is accepted", async () => {
     expect((await approve("create_ticket", { status: "approved", apiPath: "/admin" })).status).toBe(422);
-    const t = named("create_ticket");
-    expect((await post(t.proposalId, { decision: "reject", decidedBy: " " })).status).toBe(422);
   });
 });
 
@@ -717,16 +719,15 @@ describe("the one Publish button", () => {
       expect(await rt.sql`select 1 from kept_wording where proposal_id = ${id}`).toHaveLength(0);
     });
 
-    it("28f. it takes a name, this app's tool, an undecided one, and the version that was on the screen", async () => {
+    it("28f. it takes this app's tool, an undecided one, and the version that was on the screen", async () => {
       await again();
-      expect((await keep({ keptBy: " " })).status).toBe(422);
       expect((await keep({ tool: {} })).status).toBe(422);
       expect(await keep({ comparedWith: "another" })).toMatchObject({
         status: 409,
         body: { error: expect.stringContaining("another version is live now") },
       });
       expect((await keep({}, "nothing")).status).toBe(409);
-      expect((await keep({}, undefined, "another-app")).status).toBe(409);
+      expect((await keep({}, undefined, "another-app")).status).toBe(404);
       await reject("show_my_tickets");
       expect(named("show_my_tickets").liveWording).toBeNull();
       expect((await keep()).status).toBe(409);
@@ -753,8 +754,8 @@ describe("the one Publish button", () => {
     });
   });
 
-  it("30. it takes a name, at least one tool of this analysis, and nothing it does not know", async () => {
-    for (const over of [{ publishedBy: " " }, { ticked: [] }, { force: true }]) {
+  it("30. it takes at least one tool of this analysis, and nothing it does not know", async () => {
+    for (const over of [{ ticked: [] }, { force: true }]) {
       expect((await button(["list_my_tickets"], over)).status).toBe(422);
     }
     const ticked = [{ proposalId: "of-another-analysis", tool: named("list_my_tickets").tool }];

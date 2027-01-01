@@ -51,10 +51,10 @@ it("with no repository allowed yet, leads to GitHub to choose one", () => {
   expect(html).not.toContain("<form");
 });
 
-it("offers the allowed repositories, one to choose, and asks for a name", () => {
+it("offers the allowed repositories, and one to choose", () => {
   const html = form(ready());
   expect(html).toContain('<option value="7">sara/shop (private)</option>');
-  for (const name of ["repositoryId", "branch", "folder", "by"]) expect(html).toContain(`name="${name}"`);
+  for (const name of ["repositoryId", "branch", "folder"]) expect(html).toContain(`name="${name}"`);
   expect(html).toContain(">Connect<");
   expect(html).not.toContain("Disconnect");
   expect(html).not.toContain("another repository");

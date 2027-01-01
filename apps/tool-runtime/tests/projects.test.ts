@@ -18,9 +18,13 @@ import { startAnalysis } from "../../request-handler/src/analysis-jobs.js";
 import { makeSql } from "../../request-handler/src/db.js";
 import { appAddress, type ProjectSettings } from "../../request-handler/src/projects.js";
 import { createAccessApi } from "../../request-handler/src/server.js";
+import { noSignIn, signedInFetch } from "../../request-handler/tests/signed-in.js";
 import { push } from "../src/db/push.js";
 import { seed } from "../src/db/seed-helpdesk.js";
 import { callTool, runtime } from "./helpers.js";
+
+/** As a signed-in developer. */
+const fetch = signedInFetch;
 
 const NEW = {
   name: "My Shop",
@@ -49,7 +53,7 @@ beforeAll(async () => {
   await seed();
   rt = runtime();
   sql = makeSql();
-  api = createAccessApi(sql).listen(0, "127.0.0.1");
+  api = createAccessApi(sql, noSignIn).listen(0, "127.0.0.1");
   await new Promise((r) => api.once("listening", r));
   base = `http://127.0.0.1:${(api.address() as AddressInfo).port}/projects`;
 });
@@ -94,6 +98,7 @@ describe("creating", () => {
       liveIdentity: null,
       issuer: "https://platform.local",
     });
+    await settings("helpdesk"); // now theirs as well, and the list is by name
     const { projects } = (await (await fetch(`${base}/`)).json()) as { projects: unknown[] };
     expect(projects).toEqual([
       { slug: "helpdesk", name: "HelpDesk", live: 1 },
@@ -181,7 +186,6 @@ describe("creating", () => {
     ["contact", "http://example.com/help", "email address or a link"],
     ["policy", "  ", "what customers may do"],
     ["policy", "a".repeat(2001), "under 2000"],
-    ["by", "", "Enter your name"],
   ])("refuses %s %j", async (field, value, why) => {
     const res = await post("", { ...NEW, [field]: value });
     expect(res).toMatchObject({ status: 422, error: expect.stringContaining(why) });
@@ -321,7 +325,6 @@ describe("how the app learns who the customer is", () => {
     ["two headers in one", { header: "X-A\r\nX-B" }, "letters, numbers and hyphens"],
     ["no header", { header: "" }, "letters, numbers and hyphens"],
     ["no app name", { audience: " " }, "the name of your app in the pass"],
-    ["no name", { by: "" }, "your name"],
     ["something extra", { ttlSeconds: 86400 }, ""],
   ])("refuses %s", async (_name, change, why) => {
     await post("", NEW);
