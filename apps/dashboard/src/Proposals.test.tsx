@@ -272,6 +272,7 @@ describe("deciding", () => {
     differences: [],
     liveWording: null,
     wordingKept: null,
+    sentElsewhere: [],
     addressInputs: [],
     customerInAddress: null,
     tool,
@@ -600,6 +601,14 @@ describe("deciding", () => {
     it("says when the code is the same, and leaves out what is empty", () => {
       expect(card()).not.toContain("The code is the same");
       expect(card({ live: { ...lives, sameCode: true } })).toContain("The code is the same");
+      expect(card({ live: { ...lives, sameCode: true } })).toContain("put it, or what you edited.");
+      const moved = named("moved", {
+        comparison: "unchanged",
+        differences: [{ ...difference, what: "Where inputs are sent" }],
+      });
+      expect(card({ live: { ...lives, sameCode: true }, tools: [moved] })).toContain(
+        "what you edited, or where Gatehouse sends an input now.",
+      );
       const quiet = card({
         tools: [all[3] as ReviewedTool],
         live: live(["same"], { same: { kind: "proposed", as: "same" } }),
@@ -649,6 +658,23 @@ describe("deciding", () => {
     }
     for (const text of ["page (string, required)", "src/a.ts", DEMO_LABEL])
       expect(show(true)).toContain(text);
+  });
+
+  it("says where the app looks for an input, only when that is not the usual place", () => {
+    const show = (sentElsewhere: ReviewedTool["sentElsewhere"]) =>
+      renderToStaticMarkup(
+        <Details proposal={proposal()} demo editable reviewed={reviewed({ sentElsewhere })} />,
+      );
+    expect(show([])).not.toContain("Where your app looks");
+    expect(show([{ name: "id", place: "query" }])).toContain(
+      "<dd>id in the address. Gatehouse sends it there.</dd>",
+    );
+    expect(
+      show([
+        { name: "why", place: "body" },
+        { name: "note", place: "body" },
+      ]),
+    ).toContain("why and note in the request’s body. Gatehouse sends them there.");
   });
 
   it("the form becomes the request, and a missing answer or broken JSON is a sentence", () => {

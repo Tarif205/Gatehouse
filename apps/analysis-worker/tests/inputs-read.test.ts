@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 import { type EvidenceFile, readSource } from "../src/analyse.js";
 import { draftCandidate, SYSTEM_PROMPT } from "../src/discovery-agent.js";
 import { type DraftRecord, draftForm } from "../src/draft-schema.js";
-import { inputNotes, inputsRead } from "../src/inputs-read.js";
+import { inputNotes, inputPlaces, inputsRead } from "../src/inputs-read.js";
 import { saysNo } from "../src/inputs-reader.js";
 import { draftAndValidate } from "../src/review.js";
 import { neededInputs, validateDraft } from "../src/validator.js";
@@ -239,26 +239,36 @@ describe("what the code reads", () => {
     expect(reads("return save(req.body.id);").unclear).toBe(false);
   });
 
-  it("4b. says so when the code looks for an input where Gatehouse does not send it", () => {
-    const told = (method: string, code: string) => {
+  it("4b. says where an input is sent that the code does not look for in the usual place", () => {
+    const read = (method: string, code: string) => {
       const text = `${HEAD}if (path === "/orders" && req.method === "${method}") {\n${code}\n}\n});`;
       const evidence = { file: "app.ts", line: 3, rawPath: "/orders" };
       const one = { method, path: "/orders", foundIn: "code", notInOpenApi: true, evidence } as const;
-      return inputNotes(inputsRead(one, [file("app.ts", text)]), { properties: { id: {} } }, "/orders");
+      return inputsRead(one, [file("app.ts", text)]);
     };
+    const told = (method: string, code: string) =>
+      inputNotes(read(method, code), { properties: { id: {} } }, "/orders");
+    const places = (method: string, code: string) => inputPlaces(read(method, code));
     const inAddress = "if (!req.query.id) return no();";
     const inBody = "if (!req.body.id) return no();";
     const where = { file: "app.ts", line: 4 };
-    expect(told("POST", inAddress)).toEqual([
+    for (const method of ["POST", "PUT", "PATCH"]) {
+      expect(places(method, inAddress)).toEqual({ id: "query" });
+      expect(told(method, inAddress)).toEqual([]);
+    }
+    expect(places("DELETE", inBody)).toEqual({ id: "body" });
+    expect(told("DELETE", inBody)).toEqual([]);
+    // Each by itself, also one that the app can do without.
+    expect(places("POST", `${inAddress}\n${inBody.replace(".id", ".note")}\nlist(req.query.size);`)).toEqual({
+      id: "query",
+      size: "query",
+    });
+    // No app can count on the body of a GET, so nothing is sent there.
+    expect(places("GET", inBody)).toBeNull();
+    expect(told("GET", inBody)).toEqual([
       {
         ...where,
-        message: `Your app takes "id" from the address. With POST, Gatehouse sends every input in the request's body, so this tool cannot work yet.`,
-      },
-    ]);
-    expect(told("DELETE", inBody)).toEqual([
-      {
-        ...where,
-        message: `Your app takes "id" from the request's body. With DELETE, Gatehouse sends every input in the address, so this tool cannot work yet.`,
+        message: `Your app takes "id" from the request's body. Gatehouse sends no body with a GET, because many servers drop it, so this tool cannot work yet.`,
       },
     ]);
     for (const [method, code] of [
@@ -266,17 +276,20 @@ describe("what the code reads", () => {
       ["DELETE", inAddress],
       ["POST", inBody],
       ["PATCH", inBody],
-    ] as const)
+    ] as const) {
       expect(told(method, code)).toEqual([]);
+      expect(places(method, code)).toBeNull();
+    }
     // It takes it from both, or it is who the customer is.
-    expect(told("POST", "if (!req.query.id) return no();\nsave(req.body.id);")).toEqual([]);
-    expect(told("POST", "if (!req.query.customerId) return no();")).toEqual([]);
+    expect(places("POST", "if (!req.query.id) return no();\nsave(req.body.id);")).toBeNull();
+    expect(places("DELETE", "if (!req.query.id) return no();\nsave(req.body.id);")).toBeNull();
+    expect(places("POST", "if (!req.query.customerId) return no();")).toBeNull();
   });
 
   it("4d. does not advise an input that would never arrive, and says so when a tool has it", () => {
     const evidence = { file: "app.ts", line: 3, rawPath: "/orders" };
-    const notes = (method: string, offered: object) => {
-      const text = `${HEAD}if (path === "/orders" && req.method === "${method}") {\nlist(req.query.size);\n}\n});`;
+    const notes = (method: string, offered: object, from = "query") => {
+      const text = `${HEAD}if (path === "/orders" && req.method === "${method}") {\nlist(req.${from}.size ?? 1);\n}\n});`;
       const one = { method, path: "/orders", foundIn: "code", notInOpenApi: true, evidence } as const;
       return inputNotes(inputsRead(one, [file("app.ts", text)]), { properties: offered }, "/orders").map(
         (n) => n.message,
@@ -284,9 +297,11 @@ describe("what the code reads", () => {
     };
     expect(notes("GET", {})).toEqual([expect.stringContaining('The code can also use "size"')]);
     expect(notes("GET", { size: {} })).toEqual([]);
-    expect(notes("POST", {})).toEqual([]);
-    expect(notes("POST", { size: {} })).toEqual([
-      'This tool asks for "size", but your app looks for it in another part of the request than where Gatehouse sends it. It never arrives, so take it out of the inputs.',
+    expect(notes("POST", {})).toEqual([expect.stringContaining('The code can also use "size"')]);
+    expect(notes("POST", { size: {} })).toEqual([]);
+    expect(notes("GET", {}, "body")).toEqual([]);
+    expect(notes("GET", { size: {} }, "body")).toEqual([
+      'This tool asks for "size", but your app looks for it in the body of a GET, which Gatehouse does not send. It never arrives, so take it out of the inputs.',
     ]);
   });
 
@@ -360,11 +375,9 @@ describe("what the code reads", () => {
       "item needed",
       "note optional",
     ]);
-    // Gatehouse sends all of them in the body, and "shop" belongs in the address.
-    expect(out.inputs.map((i) => i.isLost)).toEqual([true, undefined, undefined]);
-    expect(out.told?.map((t) => t.message)).toEqual([
-      expect.stringContaining('takes "shop" from the address'),
-    ]);
+    // The others go in the body, and "shop" belongs in the address.
+    expect(inputPlaces(out)).toEqual({ shop: "query" });
+    expect(out.told).toBeUndefined();
     expect(inputsRead(only, [file("openapi.json", "{")]).inputs).toEqual([]);
   });
 });

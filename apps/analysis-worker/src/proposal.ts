@@ -35,7 +35,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { addressesToAvoid, type NeededInput, pathParameters } from "@packages/shared";
+import { addressesToAvoid, type InputPlaces, type NeededInput, pathParameters } from "@packages/shared";
 import type { TransactionSql } from "postgres";
 import type { Sql } from "./db.js";
 import type { CandidateDraft } from "./discovery-agent.js";
@@ -52,6 +52,8 @@ export type CandidateOutcome = {
   /** What our own reading of the code says about the inputs. */
   needed?: NeededInput[];
   inputNotes?: InputNote[];
+  /** Where each input is sent that the code does not look for in the usual place. */
+  inputPlaces?: InputPlaces | null;
   /** Of the code with all its helpers, to see later whether it changed. Null when that cannot be known. */
   codeHash?: string | null;
 };
@@ -105,7 +107,8 @@ export async function earlierDraft(sql: Sql | TransactionSql, jobId: string) {
   };
 }
 
-const jsonOrNull = (tx: TransactionSql, value: string[] | null) => (value ? tx.json(value) : null);
+const jsonOrNull = (tx: TransactionSql, value: string[] | InputPlaces | null | undefined) =>
+  value ? tx.json(value) : null;
 
 export async function writeProposals(
   sql: Sql,
@@ -172,7 +175,16 @@ export async function writeProposals(
     }
 
     // ---- one proposal per candidate, whatever happened --------------------------------
-    for (const { candidate, reviewed, notShown = [], needed = [], inputNotes = [], codeHash } of outcomes) {
+    for (const outcomeOf of outcomes) {
+      const {
+        candidate,
+        reviewed,
+        notShown = [],
+        needed = [],
+        inputNotes = [],
+        inputPlaces,
+        codeHash,
+      } = outcomeOf;
       const id = randomUUID();
       const draft = reviewed.ok || reviewed.rejected ? reviewed.draft : undefined;
 
@@ -253,12 +265,12 @@ export async function writeProposals(
         const recordId = randomUUID();
         await tx`insert into capability_record (
           id, project_slug, version_id, tool_name, description, input_schema, connection_type,
-          api_method, api_path, other_addresses, identity_mechanism, effect, needs_confirmation, safe_to_repeat,
+          api_method, api_path, other_addresses, input_places, identity_mechanism, effect, needs_confirmation, safe_to_repeat,
           status
         ) values (
           ${recordId}, ${args.projectSlug}, ${versionId}, ${d.toolName}, ${d.description},
           ${tx.json(d.inputSchema as Record<string, never>)}, 'http', ${d.operation.method}, ${d.operation.path},
-          ${jsonOrNull(tx, toAvoid(d.operation))},
+          ${jsonOrNull(tx, toAvoid(d.operation))}, ${jsonOrNull(tx, inputPlaces)},
           ${tx.json({ type: "unset" })}, ${d.effect},
           ${cautious(d.needsConfirmation, true)}, ${cautious(d.safeToRepeat, false)}, 'proposed'
         )`;

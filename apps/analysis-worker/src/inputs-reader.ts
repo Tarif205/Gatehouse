@@ -14,8 +14,11 @@ import { type RouteCode, stops } from "./route-code.js";
 import type { From, Named } from "./shapes.js";
 import { contains, plain, takenFrom } from "./values.js";
 
-/** `isLost`: the app looks for it in the part of the request where Gatehouse does not send it. */
-export type InputRead = Omit<Named, "from"> & { isLost?: true };
+/**
+ * `sentIn`: the app looks for it in another place than the usual one for this method, so it is sent there.
+ * `isLost`: it is looked for where nothing can be sent, in the body of a GET.
+ */
+export type InputRead = Omit<Named, "from"> & { sentIn?: From; isLost?: true };
 export type Place = { file: string; line: number };
 export type InputsRead<Input = InputRead> = {
   inputs: Input[];
@@ -430,9 +433,6 @@ export class InputsReader {
     return uses.reduce(stronger, "expected");
   }
 }
-
-/** Where Gatehouse puts the inputs of a tool: for these in the address, and otherwise in the body. */
-export const sendsInAddress = (method: string) => /^(GET|DELETE)$/.test(method);
 
 export const isFallback = (n: ts.BinaryExpression) =>
   n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||

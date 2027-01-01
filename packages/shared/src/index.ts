@@ -5,4 +5,5 @@ export * from "./filled-address.js";
 export * from "./identity-input.js";
 export * from "./input-schema.js";
 export * from "./listen.js";
+export * from "./sent-inputs.js";
 export * from "./tool-rules.js";

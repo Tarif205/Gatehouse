@@ -25,6 +25,7 @@ export type ReviewedTool = {
   /** Who put those back last. */
   wordingKept: { by: string; at: string } | null;
   /** The parts of its address that are filled in for each call. */
+  sentElsewhere: { name: string; place: "query" | "body" }[];
   addressInputs: string[];
   /** The one of those that says who the customer is. Only the customer's pass can fill it in. */
   customerInAddress: string | null;

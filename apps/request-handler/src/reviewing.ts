@@ -14,14 +14,17 @@ import { randomUUID } from "node:crypto";
 import {
   customerInAddress,
   identityInputs,
+  type InputPlace,
   inputSchemaProblems,
   missingInputs,
   type NeededInput,
   notSuitable,
   pathParameters,
+  placeOf,
   type Risk,
   resolveIdentityMechanism,
   riskOf,
+  usualPlace,
 } from "@packages/shared";
 import type { TransactionSql } from "postgres";
 import { z } from "zod";
@@ -302,6 +305,8 @@ export type ReviewedTool = {
   liveWording: Wording | null;
   /** Who did that last. Null when nobody did. */
   wordingKept: { by: string; at: string } | null;
+  /** Its inputs that the app does not look for in the usual place, and where each is sent instead. */
+  sentElsewhere: { name: string; place: InputPlace }[];
   /** The parts of its address that are filled in for each call. */
   addressInputs: string[];
   /** The one of those that says who the customer is, so that only the pass can fill it in. */
@@ -340,6 +345,15 @@ function lockedFor(r: Row): Pick<ReviewedTool, "notSuitable" | "locks"> {
     inputsChecked: r.inputs_checked,
   });
   return { notSuitable: never, locks: never ? [never, ...others] : others };
+}
+/** Only inputs that the tool asks for. Those in the path are filled in there and go nowhere else. */
+function elsewhere(r: Row): ReviewedTool["sentElsewhere"] {
+  const names = Object.keys((stored(r.input_schema) as { properties?: object } | null)?.properties ?? {});
+  const inPath = pathParameters(r.api_path);
+  return names
+    .filter((name) => !inPath.includes(name))
+    .map((name) => ({ name, place: placeOf(name, r.api_method, r.input_places) }))
+    .filter(({ place }) => place !== usualPlace(r.api_method));
 }
 /** What approval would refuse until somebody opens the form. */
 const openQuestions = (r: Row): string[] => [
@@ -393,6 +407,7 @@ export async function readReview(
     inputSchema: stored(r.input_schema),
     needsConfirmation: r.needs_confirmation,
     safeToRepeat: r.safe_to_repeat,
+    inputPlaces: r.input_places,
     codeHash: r.code_hash ?? null,
     connectionType: r.connection_type,
   });
@@ -444,6 +459,7 @@ export async function readReview(
       }),
       comparison: compare(r),
       ...beside(r),
+      sentElsewhere: elsewhere(r),
       addressInputs: pathParameters(r.api_path),
       customerInAddress: customerInAddress(r.api_path).name,
       tool: {

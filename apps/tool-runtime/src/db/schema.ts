@@ -4,6 +4,7 @@
  * Every table carries its project, so one developer's data never mixes with another's
  * (blueprint section 12, "Keeping developers' projects apart").
  */
+import type { InputPlaces } from "@packages/shared";
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -77,6 +78,8 @@ export const capabilityRecords = pgTable(
      * Null: it was not worked out, so the tool cannot be used.
      */
     otherAddresses: jsonb("other_addresses").$type<string[]>(),
+    /** Where inputs are sent that the app does not look for in the usual place. Null: there are none. */
+    inputPlaces: jsonb("input_places").$type<InputPlaces>(),
     /** The part of the address that a developer lets the customer's pass fill in. Null: none. */
     customerInAddress: text("customer_in_address"),
     identityMechanism: jsonb("identity_mechanism").notNull(),

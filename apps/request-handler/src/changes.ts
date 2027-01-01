@@ -8,6 +8,7 @@
  * The list of routes comes from ordinary code, never from the AI.
  */
 import { isDeepStrictEqual } from "node:util";
+import { type InputPlaces, pathParameters, placeOf } from "@packages/shared";
 import type { TransactionSql } from "postgres";
 import type { Sql } from "./db.js";
 
@@ -21,6 +22,8 @@ export type Side = {
   inputSchema: unknown;
   needsConfirmation: boolean;
   safeToRepeat: boolean;
+  /** Where inputs are sent that the app does not look for in the usual place. */
+  inputPlaces?: InputPlaces | null;
 };
 export type Difference = { what: string; before: string; after: string };
 export type Fate =
@@ -46,6 +49,28 @@ function inputsInWords(schema: unknown): string {
     ([name, v]) => `${name} (${v?.type ?? "any"}${s.required?.includes(name) ? ", required" : ""})`,
   );
   return names.sort().join(", ") || "none";
+}
+
+/** Where each input is sent that is not a part of the path. */
+function placesOf({ method, path, inputSchema, inputPlaces }: Side): Map<string, string> {
+  const names = Object.keys((inputSchema as { properties?: object } | null)?.properties ?? {});
+  const inPath = pathParameters(path);
+  return new Map(
+    names
+      .filter((name) => !inPath.includes(name))
+      .map((name) => [
+        name,
+        placeOf(name, method, inputPlaces) === "query" ? "in the address" : "in the request’s body",
+      ]),
+  );
+}
+/** The inputs of both tools that are sent in another place now. */
+function movedInputs(live: Side, now: Side): { name: string; before: string; after: string }[] {
+  const is = placesOf(now);
+  return [...placesOf(live)].flatMap(([name, before]) => {
+    const after = is.get(name);
+    return after && after !== before ? [{ name, before, after }] : [];
+  });
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -114,6 +139,11 @@ export function differences(live: Side, now: Side): Difference[] {
   if (!found.some((d) => d.what === "Inputs") && !isDeepStrictEqual(was.takes, is.takes)) {
     found.push({ what: "Inputs", before: "the same names", after: "other limits" });
   }
+  const moved = movedInputs(live, now);
+  if (moved.length > 0) {
+    const say = (side: "before" | "after") => moved.map((m) => `${m.name}: ${m[side]}`).join(", ");
+    found.push({ what: "Where inputs are sent", before: say("before"), after: say("after") });
+  }
   const names = [...new Set([...was.words.keys(), ...is.words.keys()])].sort();
   const reworded = names.filter((n) => was.words.get(n) !== is.words.get(n));
   const list = ({ words }: typeof was) =>
@@ -141,7 +171,8 @@ export function keepable(live: WithCode, now: WithCode): Wording | null {
     live.connectionType === now.connectionType &&
     live.needsConfirmation === now.needsConfirmation &&
     live.safeToRepeat === now.safeToRepeat &&
-    isDeepStrictEqual(was.takes, is.takes);
+    isDeepStrictEqual(was.takes, is.takes) &&
+    movedInputs(live, now).length === 0;
   const isReworded =
     live.toolName !== now.toolName ||
     live.effect !== now.effect ||

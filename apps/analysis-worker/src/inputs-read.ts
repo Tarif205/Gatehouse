@@ -13,9 +13,9 @@
  * Known limits: a body read by a library that the route only configures, or taken apart in a loop,
  * shows no names. That is `unclear`, and the developer is told rather than the draft refused.
  */
-import { pathParameters } from "@packages/shared";
+import { canHaveBody, type InputPlaces, pathParameters, usualPlace } from "@packages/shared";
 import type { EvidenceFile } from "./analyse.js";
-import { InputsReader, type InputsRead, isIdentity, sendsInAddress, type Told } from "./inputs-reader.js";
+import { InputsReader, type InputsRead, isIdentity, type Told } from "./inputs-reader.js";
 import { NextInputs } from "./next-inputs.js";
 import { appRoute, routeCode } from "./route-code.js";
 import type { From, Named, Schema } from "./shapes.js";
@@ -77,7 +77,7 @@ export function inputNotes(
       notes.push({ message, file, line });
     }
     if (isOffered && isLost) {
-      const message = `This tool asks for "${name}", but your app looks for it in another part of the request than where Gatehouse sends it. It never arrives, so take it out of the inputs.`;
+      const message = `This tool asks for "${name}", but your app looks for it in the body of a GET, which Gatehouse does not send. It never arrives, so take it out of the inputs.`;
       notes.push({ message, file, line });
     }
   }
@@ -112,15 +112,12 @@ function withSchema(read: InputsRead<Named>, schema: Schema): InputsRead<Named> 
   return { ...read, inputs: [...inputs.values()], unclear };
 }
 
-/** What the app looks for where Gatehouse does not send it: that depends only on the method. */
-function lost(inputs: readonly Named[], method: string): Told[] {
+/** What the app looks for where nothing can be sent. */
+function lost(inputs: readonly Named[]): Told[] {
   const [first] = inputs;
   if (!first) return [];
   const names = inputs.map((i) => `"${i.name}"`).join(" and ");
-  const [there, here] = sendsInAddress(method)
-    ? ["request's body", "address"]
-    : ["address", "request's body"];
-  const message = `Your app takes ${names} from the ${there}. With ${method}, Gatehouse sends every input in the ${here}, so this tool cannot work yet.`;
+  const message = `Your app takes ${names} from the request's body. Gatehouse sends no body with a GET, because many servers drop it, so this tool cannot work yet.`;
   return [{ file: first.file, line: first.line, message }];
 }
 
@@ -142,21 +139,25 @@ export function inputsRead(candidate: Candidate, files: EvidenceFile[]): InputsR
   }
   // Who the customer is never becomes an input, even when the code reads it from one.
   const inputs = out.inputs.filter((i) => !isIdentity(i.name));
-  const sent: From = sendsInAddress(candidate.method) ? "query" : "body";
-  const isLost = ({ from }: Named) => from !== undefined && !from.includes(sent);
-  const told = [
-    ...(out.told ?? []),
-    ...lost(
-      inputs.filter((i) => i.need !== "optional" && isLost(i)),
-      candidate.method,
-    ),
-  ];
+  const usual = usualPlace(candidate.method);
+  /** Where else the app looks for it. Undefined when the usual place is right, or when nobody knows. */
+  const elsewhere = ({ from }: Named): From | undefined => (from?.includes(usual) ? undefined : from?.[0]);
+  const isLost = (i: Named) => elsewhere(i) === "body" && !canHaveBody(candidate.method);
+  const told = [...(out.told ?? []), ...lost(inputs.filter((i) => i.need !== "optional" && isLost(i)))];
   return {
     inputs: inputs.map((i) => {
       const { from: _, ...input } = i;
-      return { ...input, ...(isLost(i) && { isLost: true as const }) };
+      const sentIn = elsewhere(i);
+      if (isLost(i)) return { ...input, isLost: true as const };
+      return { ...input, ...(sentIn && { sentIn }) };
     }),
     ...(out.unclear && { unclear: out.unclear }),
     ...(told.length > 0 && { told }),
   };
+}
+
+/** What is kept with the tool, also for inputs that it does not ask for: a developer may still add those. */
+export function inputPlaces(read: InputsRead): InputPlaces | null {
+  const places = read.inputs.flatMap((i) => (i.sentIn ? [[i.name, i.sentIn] as const] : []));
+  return places.length > 0 ? Object.fromEntries(places) : null;
 }
