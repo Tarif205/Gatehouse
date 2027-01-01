@@ -270,11 +270,13 @@ export class NextMethods extends NextRequest {
     if (ts.isTryStatement(n)) {
       const tried = this.pass(n.tryBlock, way);
       const caught = !n.catchClause || this.pass(n.catchClause.block, way);
-      return (n.finallyBlock !== undefined && this.pass(n.finallyBlock, way)) || (tried && caught);
+      if (n.finallyBlock) this.pass(n.finallyBlock, way);
+      return tried && caught;
     }
     if (ts.isBreakStatement(n)) {
-      // One with a label may leave any of them.
-      for (const l of n.label ? way.left : way.left.slice(-1)) l.isLeft = true;
+      // With a name it may leave more than this one. What is behind those is always taken as done.
+      const last = way.left.at(-1);
+      if (last) last.isLeft = true;
       return true;
     }
     const isEnd = ts.isReturnStatement(n) || ts.isThrowStatement(n);
@@ -345,9 +347,10 @@ export class NextMethods extends NextRequest {
       return { answers, unclear: named.length > 0 ? "others" : "unread" };
     }
     const method = this.likely(other, named.includes("GET"));
-    if (!method || said.words.has(method))
-      return { answers, unclear: named.length > 0 ? "others" : "unsaid" };
-    return { answers: [...answers, { method, isGuess: true }] };
+    if (!method || own.includes(method)) return { answers, unclear: named.length > 0 ? "others" : "unsaid" };
+    // One that the code names without showing what it does for it is not dropped in silence.
+    const isLost = METHODS.some((m) => m !== method && said.words.has(m) && !own.includes(m));
+    return { answers: [...answers, { method, isGuess: true }], ...(isLost && { unclear: "others" }) };
   }
   /** A statement that sends an answer. One that leaves it to another function of ours does not count by itself. */
   private isReply(n: ts.Node): boolean {
@@ -414,6 +417,7 @@ export class NextMethods extends NextRequest {
       return visit(to.node.body) ?? false;
     }
     const name = (calledMember(n) ?? n.expression).getText();
+    if (name === "send") return !/^\w*res(ponse)?\b/i.test(n.expression.getText()); // or is it a mail?
     const isSent = /\bmethod\s*:\s*["'`](post|put|patch|delete)/i.test(n.getText());
     return (isSent && /^(fetch|request)/i.test(name)) || !(READS.test(name) || HARMLESS.test(name));
   }
@@ -439,13 +443,14 @@ export class NextMethods extends NextRequest {
       if (METHODS.includes(name)) add([name], fn, from); // export default function POST(req, res)
       const look = (n: ts.Node) => {
         if (ts.isCallExpression(n) && n.arguments.some((a) => this.isRequest(a))) {
-          const words = n.arguments.flatMap((a) => (ts.isStringLiteralLike(a) ? [] : this.verbsIn(a, from)));
-          if (words.length === 1) add(words, n, from);
+          // A word by itself may be for anything, such as `log(req, "GET")`.
+          for (const a of n.arguments) if (!ts.isStringLiteralLike(a)) add(this.verbsIn(a, from), n, from);
         }
         n.forEachChild(look);
       };
       if (fn.body) look(fn.body);
     }
+    // A list of several is often only what a browser may ask for.
     return out.length === 1 ? out : [];
   }
   /** `"GET"`, `["GET", "POST"]` and `{ methods: ["GET"] }` */
@@ -493,6 +498,6 @@ function isRefusal(n: ts.Node): boolean {
 
 /** What only reads or works something out, by the name of what is called. */
 const READS =
-  /^(get|find|fetch|list|read|load|select|search|count|query|is|has|can|check|verify|validate|parse|safeParse|stringify|serialize|format|to|from|calculate|compute|auth|authenticate|authorize|require|ensure|assert|use|with)(?![a-z])/;
+  /^(get|find|fetch|list|read|load|select|search|count|query|is|has|can|check|verify|validate|parse|safeParse|stringify|serialize|format|to|from|calculate|compute|auth|authenticate|authorize|require|ensure|assert|with)(?![a-z])/;
 const HARMLESS =
-  /^(json|status|send|end|setHeader|redirect|rewrite|next|map|filter|flatMap|reduce|some|every|forEach|find|includes|indexOf|startsWith|endsWith|match|matchAll|test|split|join|slice|substring|trim|replace|replaceAll|concat|sort|reverse|keys|values|entries|max|min|round|floor|ceil|then|catch|finally|log|info|warn|error|debug|all|allSettled|where|orderBy|limit|offset|leftJoin|innerJoin|eq|and|or|desc|asc|cors|cookies|headers|String|Number|Boolean|Array|Object|parseInt|parseFloat|object|string|number|optional|clone)$/;
+  /^(json|status|end|setHeader|redirect|rewrite|next|map|filter|flatMap|reduce|some|every|forEach|find|includes|indexOf|startsWith|endsWith|match|matchAll|test|split|join|slice|substring|trim|replace|replaceAll|concat|sort|reverse|keys|values|entries|max|min|round|floor|ceil|then|catch|finally|log|info|warn|error|debug|all|allSettled|where|orderBy|limit|offset|leftJoin|innerJoin|eq|and|or|desc|asc|cors|cookies|headers|String|Number|Boolean|Array|Object|parseInt|parseFloat|object|string|number|optional|clone)$/;

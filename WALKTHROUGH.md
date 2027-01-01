@@ -54,8 +54,8 @@ Ordinary code builds the list from two places: the app's own API description and
 HelpDesk's description mentions only two of its four operations, and one of the missing two has a security
 problem.
 
-Express, Fastify and NestJS apps are read too, also when their routes are split over many files. A route that cannot be read for
-certain is never guessed: the Found in code page names the file and line. If no route is understood at all, the analysis
+Express, Fastify, NestJS and Next.js apps are read too, also when their routes are split over many files. A route that cannot
+be read for certain is never guessed: the Found in code page names the file and line. If no route is understood at all, the analysis
 stops **before** the AI, says which framework it saw, and suggests adding an `openapi.json` file.
 
 ### Step 3: The AI fills in a form, one operation at a time
@@ -294,7 +294,7 @@ A value that would leave the address, or turn it into the address of another ope
 contacted.
 
 If no route was read, nothing broke, so it is not called a failure. The analysis shows **Not supported yet**, for example
-"this looks like a Next.js app", or **No routes found**. The AI was not asked anything. An analysis that a possible secret
+"this looks like a Koa app", or **No routes found**. The AI was not asked anything. An analysis that a possible secret
 stopped shows **Stopped: possible secret**.
 
 ### Customer demo (`/customers`)

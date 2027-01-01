@@ -93,7 +93,7 @@ type Place = {
 };
 /** What is in front of every address. `by`: a setting can change it. */
 type Start = { text?: string; by?: string; file?: Parsed; at?: ts.Node };
-/** The addresses that `middleware.ts` runs for. Undefined when that could not be read. */
+/** The addresses that `middleware.ts` runs for. Undefined when it runs for all of them, or may do so. */
 type Matchers = string[] | undefined;
 /** What a file exports under a name: where its own line says so, and the lines that lead to what it is. */
 type Export = { file: Parsed; node: ts.Node; name?: string; at: ts.Node; lines: Step[]; isLost?: boolean };
@@ -322,16 +322,13 @@ class Reader extends NextMethods {
         steps.push({ file: config.file, call: pieceOf(config.node), args: [], isAlone: true, ...how });
       this.trace(handlers);
       const { near } = this.course(handlers, this.saidIn(handlers), "");
-      p.checks.push({ steps, to: config ? this.matchers(config) : ["/:path*"], near });
+      p.checks.push({ steps, to: config && this.matchers(config), near });
     }
   }
   private matchers(config: Export): Matchers {
     const whole = this.settle({ file: config.file, node: config.node, name: "config" });
     const to = whole && this.member(whole, "matcher");
-    if (!to)
-      return whole && ts.isObjectLiteralExpression(whole.node) && !this.has(whole, "matcher")
-        ? ["/:path*"]
-        : undefined;
+    if (!to) return undefined;
     const one = (raw: ts.Expression, file: Parsed): string | undefined => {
       const v = this.value(raw, file);
       // { source: "/api/:path*", has: [...] }: it may be met, and that is all we need to know.
@@ -351,8 +348,7 @@ class Reader extends NextMethods {
       if (!isUnder(p.dir, file.path)) continue;
       const visit = (n: ts.Node): boolean | undefined => {
         if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
-          const from = this.origin(n.expression, file);
-          if (from?.from === "next" && (from.name === undefined || from.name === "default")) {
+          if (this.origin(n.expression, file)?.from === "next") {
             p.missing.push({ name: posix.basename(file.path), why: OWN_SERVER, file, at: n });
             return true;
           }

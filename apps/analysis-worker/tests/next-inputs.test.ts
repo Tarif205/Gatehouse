@@ -89,6 +89,11 @@ describe("the body", () => {
     const text = `export async function POST(r, { params }) {\n  const input = await r.json();\n  const other = await fetch(url);\n  const body = await other.json();\n  save(input.id, body.total);\n}`;
     expect(asks({ "app/api/a/route.ts": text }, "POST")).toBe("id");
   });
+  it("in a function that one call makes the route of, whatever that gives besides", () => {
+    const text =
+      "export const { POST } = serve(async (request) => {\n  save((await request.json()).id);\n});";
+    expect(asks({ "app/api/a/route.ts": text }, "POST")).toBe("id");
+  });
   it("in what a route is wrapped in, and what that hands on", () => {
     const more = `const withBody = (fn) => async (request) => { const body = await request.json(); if (!body.key) return bad(400); return fn({ request, body }); };`;
     const text = `${more}\nexport const POST = withBody(async ({ body }) => { save(body.id); });`;

@@ -68,8 +68,8 @@ To see the whole demo with one command, then open `http://127.0.0.1:5173/custome
 pnpm start:demo               # tables, all programs below, the demo assistants and the dashboard
 ```
 
-To try an analysis on something other than HelpDesk, add four small sample apps (Express, Fastify, NestJS, and Next.js, which
-cannot be read yet) to the local database. They appear under **Your projects**:
+To try an analysis on something other than HelpDesk, add five small sample apps (Express, Fastify, NestJS, Next.js, and Koa,
+which cannot be read yet) to the local database. They appear under **Your projects**:
 
 ```bash
 pnpm samples                  # adds what is missing, changes nothing else

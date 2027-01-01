@@ -4,7 +4,7 @@
  * What these tests prove:
  *   - an address is the one that Next itself would answer to, and what has none says why
  *   - a `matcher` counts for the same addresses as in Next. The table was made with the library that Next
- *     uses for it, path-to-regexp 6.3.0, and compared with that for 9,000 other matchers
+ *     uses for it, path-to-regexp 6.3.0, and compared with that for thousands of other matchers
  *   - a pattern that is written badly on purpose takes no time, and one we do not follow may always be met
  */
 import { describe, expect, it } from "vitest";
@@ -96,21 +96,49 @@ describe("the addresses a matcher is for", () => {
     ["/([a-z]{2})/x", "0000000100"],
     ["/api\\/health", "0010000000"],
     ["/:file.png", "0000000001"],
+    ["/:path", "0100000001"],
+    ["/([a-z]+)", "0100000000"],
+    ["/([a-z]?)", "1000000000"],
+    ["/([a-z]{2,})", "0100000000"],
+    ["/((?=api).*)", "0111111000"],
+    ["/api/(health\\)?)", "0010000000"],
+    ["/api/orders.:ext?", "0001000000"],
+    ["/api{/orders}?", "0101000000"],
+    // The start of an address is never in the middle of it, whatever {id} is.
+    ["/api/orders/(^new)", "0000000000"],
+    // One order may have a number that is longer, so these may run for it.
+    ["/api/orders/((?!.{1,3}$).*)", "0000011000"],
+    ["/api/orders/((?!.$).*)", "0000111000"],
   ])("%s", (matcher, expected) => {
     const got = AT.split(" ").map((a) => (mayRunFor(matcher, a) ? "1" : "0"));
     expect(got.join("")).toBe(expected);
   });
   it.each([
     ["it looks back", "/(?<=x)y"],
+    ["it looks back in the middle", "/((?<=x)y)"],
     ["a group has a name", "/(?<id>a)"],
+    ["a group in the middle has a name", "/((?<id>a)b)"],
     ["a class of letters we do not know", "/(\\p{L}+)"],
+    ["a sign we do not know", "/api/(\\bx)"],
     ["a name is missing", "/:"],
     ["brackets that are never closed", "/((?!api).*"],
-    ["a brace that is never closed", "/api{/:id"],
+    ["brackets that end in a list of letters", "/((a[)]))"],
+    ["brackets that end too early", "/([(])x)"],
+    ["a brace that is never closed", "/api{/:id(\\d+)"],
     ["nothing to repeat", "/(*)"],
     ["more times than we count", "/(a{1000})"],
   ])("one that we do not follow may be met: %s", (_why, matcher) => {
     expect(mayRunFor(matcher, "/api/orders")).toBe(true);
+  });
+  it("an address with a slash at its end is the same one", () => {
+    expect(mayRunFor("/api/orders", "/api/orders/")).toBe(true);
+    expect(mayRunFor("/api/orders/:id", "/api/orders/{id}/")).toBe(true);
+    expect(mayRunFor("/api/orders/:id", "/api/orders/")).toBe(false);
+  });
+  it("a pattern inside of itself many times is worked out once for each place", () => {
+    const from = Date.now();
+    expect(mayRunFor("/((?:(?:(?:(?:a*)*)*)*)*b)", `/${"a".repeat(60)}`)).toBe(false);
+    expect(Date.now() - from).toBeLessThan(1000);
   });
   it("a pattern that never ends in a browser's own engine ends here", () => {
     const long = `/${"a".repeat(900)}`;

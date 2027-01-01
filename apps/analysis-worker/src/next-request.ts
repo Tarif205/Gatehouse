@@ -157,10 +157,8 @@ export class NextRequest extends Shapes {
     const d = ts.isIdentifier(n) ? this.lookup(n.text, n)?.node : undefined;
     if (d && ts.isBindingElement(d)) return this.requests.has(d.parent.parent) ? takenFrom(d) : undefined;
     if (!d || !ts.isVariableDeclaration(d) || !d.initializer) return undefined;
-    const from = d.initializer;
-    if (ts.isIdentifier(d.name)) return this.once(d, () => this.partOfRequest(from));
     const e = givenByName(d, (n as ts.Identifier).text);
-    return e && this.isRequest(from) ? takenFrom(e) : undefined;
+    return e && this.isRequest(d.initializer) ? takenFrom(e) : undefined;
   }
 }
 
