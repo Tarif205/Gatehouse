@@ -4,7 +4,7 @@
 A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27).
 Alice and Bob use the published tools on a demo page (§28). The work now follows the 17-slice plan in §29. No budget for paid services until funding: do not plan or run anything paid.**
 
-**The newest state is always in the last section. That is §48 now: slice 20, customers sign in for the MCP link, 1 Jan 2027.**
+**The newest state is always in the last section. That is §49 now: where the product stands after slice 20, the later items in order, and the launch list, 1 Jan 2027.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -220,9 +220,9 @@ State these in any demo. None is an oversight.
 
 | Not built | Where it belongs |
 |---|---|
-| Real sign-in at the app's own login — **passes are minted by a dev fixture** | B3, then its own slice |
+| Real sign-in at the app's own login — **passes are minted by a dev fixture** | B3, then its own slice. **Built 1 Jan 2027 (§48)** |
 | **Developer sign-in for the access API** — it trusts its caller and refuses to start without `ALLOW_UNAUTHENTICATED_ACCESS_API=yes-local-only` | with the request handler proper. **Built 1 Jan 2027 (§46); the switch is gone** |
-| CIMD / client registration | with the sign-in service |
+| CIMD / client registration | with the sign-in service. **Built 1 Jan 2027 (§48)** |
 | Managed secret vault — one env var behind `vault.ts` | B2 |
 | Storing trimmed inputs in the action record (section 11). No inputs are stored at all, only a keyed hash. *Corrected 25 Dec: this row used to say a fingerprint was stored, but until §15 the "fingerprint" was the raw inputs as JSON* | its own piece of work, if anyone needs to read them |
 | **Anything that creates a draft version.** The analysis worker is what will; until then a draft has to be written directly, as `slice5.test.ts` does | slice 7 |
@@ -2614,3 +2614,87 @@ Keycloak, and any assistant other than Claude Code.
 **Next, in the order the owner approved:** (1) send each input where the app looks for it, which is the most important, (2) the
 address-prefix field, (3) code from another package of the same repository, (4) option B for apps without a standard login.
 Not started. Each needs the owner's go.
+
+---
+
+## 49. Where the product stands, what comes later, and the launch list, 1 Jan 2027
+
+**Slices 1 to 20 are built and merged.** The owner tried slice 20: Alice signed in through the real Claude Code and created a
+ticket, and Bob was told he has no access. So a tool called by Claude Code itself, "not tried" in §48, works. This section
+replaces the "Next" lists of §46 and §48.
+
+### What works end to end, on one computer
+
+1. A developer signs in and sees only their own projects.
+2. They create a project and connect a GitHub repository where they are an admin. Gatehouse can only read it.
+3. They agree once before any code goes to the AI service. Gatehouse looks for secrets first and stops if it finds one.
+4. Gatehouse finds the routes without AI (Express, Fastify, NestJS, Next.js, and simple Node servers). It sends the AI only the
+   code each route uses. The AI suggests tools, and our own checks test its answers.
+5. The developer reads, edits, ticks and publishes. Publishing makes a version, and they can go back to the one before.
+6. They choose who may use each tool: nobody, named customers, groups, or everybody who is signed in.
+7. A customer adds the MCP link to their AI assistant, clicks Allow, and signs in at the app's own login page.
+8. Every call passes the five checks in order. The app gets a signed pass that says who the customer is. A risky action asks
+   for a yes first. An action that may have happened is not done twice. Every call is recorded.
+
+**Not proven yet:** the quality test with the planned AI model (it costs money and waits for funding), a login other than
+Keycloak, and an assistant other than Claude Code. NestJS and Next.js were read from real projects; the quality of the free
+model's suggestions for them was not measured. Nothing is online.
+
+### Later items, in order. None is started, and each needs the owner's go
+
+1. **Send each input where the app looks for it** (§45). Today a `POST` whose input is in the address, or a `GET` or `DELETE`
+   whose input is in the body, gives a tool that cannot work. It says so.
+2. **A. Live analysis view** (added 1 Jan 2027, details below). A mockup first, then STOP for the owner.
+3. **B. Sign in with GitHub** for developers, with Keycloak's GitHub login (added 1 Jan 2027, details below). Explain the safety
+   trade-offs first.
+4. **The start of all addresses,** such as `/api`. Look in the startup code first, and ask only if it is not found.
+5. **Code from another package of the same repository.**
+6. **Option B, the "Connect" page,** with code that we provide, for apps that have only their own user name and password. (Not the
+   same as item B above.)
+
+Also decided, without a place in the order yet:
+- Overrule "Not suitable as a tool" for one route, with a name and a reason. Never for a route that takes a password (§40).
+- A warning when a customer ID has never made a call. An ID is never changed automatically (§41).
+- Delete or archive a project, with a confirmation. Action records are never deleted early (§34).
+
+**A. Live analysis view, as the owner asked for it.** It replaces the plain progress bar: developers watch Gatehouse read their
+code, and trust it.
+- **Three panels that move together.** Left: the file tree, each file with its status: reading now, read, scanned for
+  secrets only, skipped (the reason on hover), never opened (`.env`, always). Middle: the real code with line numbers, and the
+  exact lines that go to the AI highlighted, also helper code from other files. Right: what happens in plain words, such as
+  "Found GET /todos/:id. Before it runs: the sign-in check in auth.js line 3. Sending these 34 lines to the AI…", then the AI's
+  answer and the result of our checks.
+- **Tool cards** fill in as answers arrive. A click on a problem jumps to the exact line.
+- **A summary at the end:** files read, lines sent to the AI and the percentage of the code, secrets blocked and never sent, AI
+  requests used, tools suggested, tools that need a fix, the time, and a clear "What left your computer".
+- **Replay** of the recorded run at a readable speed, with pause and a jump to any file or tool. Labelled as a replay of the
+  real run.
+- **Each tool keeps an "Exact code sent to the AI" view,** with file names and line numbers.
+- **Rules:** every highlight and message is a real event, no fake progress. Never show the value of a secret. Built into our own
+  pipeline: no LangChain, LangGraph, LangSmith, outside tracing or paid service. No extra AI requests. Works on a phone, respects
+  "reduce motion", and stays fast on a large repository. The recording is saved with the analysis.
+- **To settle with the mockup:** replay and "Exact code sent" need parts of the developer's code to be stored. The owner's rule is that
+  no copy of a developer's code is left on disk (§45). Say what is stored, for how long, and who can see it, before building.
+
+**B. Sign in with GitHub, as the owner asked for it.** On the developer login page, like Vercel or VS Code. User name and
+password stay as an option. Explain the trade-offs before building, for example what happens if somebody's GitHub account is
+taken over, and how a GitHub account is joined to an existing one.
+
+### Launch list: needed before Gatehouse goes online
+
+Added by the owner on 1 Jan 2027:
+- [ ] **A limit on how often somebody can ask to sign in,** and introduce an assistant (§48).
+
+From the decisions and known limits already in this file:
+- [ ] Choose the cloud provider and region (B2, §5).
+- [ ] `https://` everywhere, with the real addresses for the website, the customers' sign-in and the MCP links (§46, §48).
+- [ ] Keycloak in its production mode, without the made-up accounts Sara, Omar, Alice and Bob (§46).
+- [ ] A real vault for keys and secrets, in place of `.env` (§4, B2).
+- [ ] Changing a key without losing what is protected with the old one (§21).
+- [ ] Backups of the database, and a try at restoring one (§46).
+- [ ] The GitHub App: new return addresses, and open to other accounts than the owner's (§47).
+- [ ] The AI service: a limit for each developer, because all share one free plan today (§46).
+- [ ] The quality test with the planned AI model. Needs funding.
+- [ ] A review of the safety by somebody who did not build it. None has happened (§1).
+
+**Next:** nothing is started. The first item is "send each input where the app looks for it", when the owner says so.
