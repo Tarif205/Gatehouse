@@ -8,7 +8,7 @@
  * Nothing here knows what a ticket is. Method, path and identity all come from the record.
  */
 
-import { fillAddress, type IdentityMechanism } from "@packages/shared";
+import { fillAddress, type IdentityMechanism, splitInputs } from "@packages/shared";
 import { request } from "undici";
 import { mintIdentityToken } from "./identity-token.js";
 import type { LiveTool, Project } from "./tool-loader.js";
@@ -122,7 +122,6 @@ export async function callApp(args: {
 
   const headers: Record<string, string> = {
     authorization: `Bearer ${appKey}`,
-    "content-type": "application/json",
   };
   // Blueprint 13.1 layer 3. Sent whether or not the app honours it; the record says
   // whether we may RELY on it, and only that decides whether a re-send is safe.
@@ -135,7 +134,6 @@ export async function callApp(args: {
     return { kind: "identity_unavailable", detail: applied.detail };
   }
 
-  const hasBody = record.apiMethod !== "GET" && record.apiMethod !== "DELETE";
   // Check 4 has refused what cannot be filled in. Asked again, so that nothing is sent without it.
   const filled = fillAddress(record.apiPath, inputs, record.otherAddresses, {
     name: record.customerInAddress,
@@ -150,12 +148,15 @@ export async function callApp(args: {
   } catch {
     return { kind: "unavailable", detail: "the app's address is not a valid URL" };
   }
-  if (!hasBody) for (const [k, v] of Object.entries(filled.rest)) url.searchParams.set(k, String(v));
+  const { query, body } = splitInputs(record.apiMethod, filled.rest, record.inputPlaces);
+  for (const [k, v] of query) url.searchParams.set(k, String(v));
+  // Only with a body: some apps refuse a call that says it has JSON and has none.
+  if (body) headers["content-type"] = "application/json";
 
   // One limit for the whole answer, not one per chunk, and the request outlives it: giving up
   // on the customer's behalf is not the same as no longer wanting to know.
   const limit = appCallTimeoutMs();
-  const answer = send(url, record, headers, hasBody ? JSON.stringify(filled.rest) : undefined, limit);
+  const answer = send(url, record, headers, body && JSON.stringify(body), limit);
   let timer: NodeJS.Timeout | undefined;
   const gaveUp = new Promise<AppCallResult>((done) => {
     timer = setTimeout(

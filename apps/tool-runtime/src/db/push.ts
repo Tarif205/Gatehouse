@@ -447,6 +447,9 @@ ALTER TABLE "source_index" ADD COLUMN IF NOT EXISTS "route_notes" jsonb NOT NULL
 -- For a tool whose address has a part to fill in: the app's other addresses that a value must not
 -- turn it into. Null for tools from before this, which then have to be analyzed again.
 ALTER TABLE "capability_record" ADD COLUMN IF NOT EXISTS "other_addresses" jsonb;
+-- Where an input is sent that the app's code does not look for in the usual place, such as
+-- {"id": "query"} for a POST. Null for the others, and for tools from before this.
+ALTER TABLE "capability_record" ADD COLUMN IF NOT EXISTS "input_places" jsonb;
 
 -- Projects made on the website. Whom a customer can ask, and who entered or changed what.
 ALTER TABLE "project" ADD COLUMN IF NOT EXISTS "owner_contact" text;

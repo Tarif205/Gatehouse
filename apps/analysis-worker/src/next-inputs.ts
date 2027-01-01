@@ -10,6 +10,7 @@
  *
  * By parsing only. Nothing is imported or run.
  */
+import { canHaveBody, usualPlace } from "@packages/shared";
 import ts from "typescript";
 import {
   type Code,
@@ -18,7 +19,6 @@ import {
   isCall,
   isFallback,
   saysNo,
-  sendsInAddress,
   type Use,
   where,
 } from "./inputs-reader.js";
@@ -248,7 +248,7 @@ export class NextInputs extends InputsReader {
   }
   /** Where the inputs for this method are, when nothing else says so. */
   private get usual(): From {
-    return sendsInAddress(this.method) ? "query" : "body";
+    return usualPlace(this.method);
   }
 
   private kindOfCall(n: ts.CallExpression): Kind | undefined {
@@ -574,7 +574,7 @@ export class NextInputs extends InputsReader {
     const from = kind === "text" ? "body" : kind === "search" ? "query" : asPart(kind);
     return from ? [from] : [];
   }
-  /** In `{ ...req.query, ...req.body }` a name may come from both, so it does from where we send it. */
+  /** In `{ ...req.query, ...req.body }` a name may come from both, so it does from the usual place. */
   private eitherOf(all: readonly From[]): From | undefined {
     return all.includes(this.usual) ? this.usual : all[0];
   }
@@ -608,7 +608,7 @@ export class NextInputs extends InputsReader {
   protected override notSeen(): ts.Node | undefined {
     const isOpen = (from: From) => !this.checks.some((c) => c.whole.includes(from));
     // Without a body in the request, nothing in it can be missed.
-    const body = sendsInAddress(this.method) ? undefined : this.lost.get("body");
+    const body = canHaveBody(this.method) ? this.lost.get("body") : undefined;
     return (body && isOpen("body") && body) || (isOpen("query") ? this.lost.get("query") : undefined);
   }
   protected override told() {

@@ -4,7 +4,7 @@
  *
  * An AI puts the same code into other words each time, and another name or effect counts as another
  * tool. This is only for that case. It is offered when nothing else is different: the address, the
- * name, type and limits of every input and which are required, both answers about risk, and the code
+ * name, type and limits of every input, which are required and where each is sent, both answers about risk, and the code
  * itself (`keepable` in changes.ts). The page asks the same function as this does, and everything is
  * looked at again here.
  *

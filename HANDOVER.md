@@ -4,7 +4,7 @@
 A developer can now approve, edit, reject and publish proposals (§26), and start an analysis from the website (§27).
 Alice and Bob use the published tools on a demo page (§28). The work now follows the 17-slice plan in §29. No budget for paid services until funding: do not plan or run anything paid.**
 
-**The newest state is always in the last section. That is §49 now: where the product stands after slice 20, the later items in order, and the launch list, 1 Jan 2027.**
+**The newest state is always in the last section. That is §50 now: each input is sent where the app looks for it, 1 Jan 2027. §49 has where the product stands, the later items in order, and the launch list.**
 
 A fresh session should be able to continue from this file alone, without reading any
 earlier conversation. If something here is wrong or missing, that is a defect in this
@@ -2424,7 +2424,7 @@ So this update does not take the button "Keep the live wording" away from any of
 **Known limits:**
 - **An app that takes inputs from the address of a `POST`, `PUT` or `PATCH`, or from the body of a `GET` or `DELETE`, has tools that
   cannot work yet.** They say so. To fix it, Gatehouse would have to remember for each input where it is sent. That changes
-  how a call is made, so it is for the owner to decide.
+  how a call is made, so it is for the owner to decide. *(Built on 1 Jan 2027, see §50. Only the body of a `GET` is still not sent.)*
 - Not read, and reported: one file for many addresses (`[...slug]`), routes in `.jsx` files, tRPC, GraphQL, Hono, next-connect,
   and Server Actions, which only the app's own pages can call.
 - Not read, and **not** reported: `rewrites` and `redirects` in `next.config`. The routes themselves are listed.
@@ -2640,9 +2640,11 @@ replaces the "Next" lists of §46 and §48.
 Keycloak, and an assistant other than Claude Code. NestJS and Next.js were read from real projects; the quality of the free
 model's suggestions for them was not measured. Nothing is online.
 
-### Later items, in order. None is started, and each needs the owner's go
+### Later items, in order. Each needs the owner's go
 
-1. **Send each input where the app looks for it** (§45). Today a `POST` whose input is in the address, or a `GET` or `DELETE`
+*(The order of 7, 8 and 9 was decided by the owner on 1 Jan 2027. Before that they had no place.)*
+
+1. **Send each input where the app looks for it** (§45). **Built, see §50.** Before that a `POST` whose input is in the address, or a `GET` or `DELETE`
    whose input is in the body, gives a tool that cannot work. It says so.
 2. **A. Live analysis view** (added 1 Jan 2027, details below). A mockup first, then STOP for the owner.
 3. **B. Sign in with GitHub** for developers, with Keycloak's GitHub login (added 1 Jan 2027, details below). Explain the safety
@@ -2651,11 +2653,9 @@ model's suggestions for them was not measured. Nothing is online.
 5. **Code from another package of the same repository.**
 6. **Option B, the "Connect" page,** with code that we provide, for apps that have only their own user name and password. (Not the
    same as item B above.)
-
-Also decided, without a place in the order yet:
-- Overrule "Not suitable as a tool" for one route, with a name and a reason. Never for a route that takes a password (§40).
-- A warning when a customer ID has never made a call. An ID is never changed automatically (§41).
-- Delete or archive a project, with a confirmation. Action records are never deleted early (§34).
+7. **Delete or archive a project,** with a confirmation. Action records are never deleted early (§34).
+8. **Overrule "Not suitable as a tool" for one route,** with a name and a reason. Never for a route that takes a password (§40).
+9. **Warn about a customer ID that has never made a call.** An ID is never changed automatically (§41).
 
 **A. Live analysis view, as the owner asked for it.** It replaces the plain progress bar: developers watch Gatehouse read their
 code, and trust it.
@@ -2675,6 +2675,9 @@ code, and trust it.
   "reduce motion", and stays fast on a large repository. The recording is saved with the analysis.
 - **To settle with the mockup:** replay and "Exact code sent" need parts of the developer's code to be stored. The owner's rule is that
   no copy of a developer's code is left on disk (§45). Say what is stored, for how long, and who can see it, before building.
+- **What the owner prefers there (added 1 Jan 2027):** store only references, never the code itself: the file, the line numbers and
+  the commit. The lines are fetched fresh from GitHub, or from the local folder, at the recorded commit when the developer opens
+  them. If the access to GitHub was taken away, say "code no longer available". If this cannot work, say so with the mockup.
 
 **B. Sign in with GitHub, as the owner asked for it.** On the developer login page, like Vercel or VS Code. User name and
 password stay as an option. Explain the trade-offs before building, for example what happens if somebody's GitHub account is
@@ -2684,6 +2687,9 @@ taken over, and how a GitHub account is joined to an existing one.
 
 Added by the owner on 1 Jan 2027:
 - [ ] **A limit on how often somebody can ask to sign in,** and introduce an assistant (§48).
+- [ ] **A general rate limit on the whole API,** not only on signing in.
+- [ ] **Legal basics:** terms of service, a privacy policy, and how we treat developers' code and customer data.
+- [ ] **Monitoring, with alerts.**
 
 From the decisions and known limits already in this file:
 - [ ] Choose the cloud provider and region (B2, §5).
@@ -2697,4 +2703,48 @@ From the decisions and known limits already in this file:
 - [ ] The quality test with the planned AI model. Needs funding.
 - [ ] A review of the safety by somebody who did not build it. None has happened (§1).
 
-**Next:** nothing is started. The first item is "send each input where the app looks for it", when the owner says so.
+**Next:** see the end of §50.
+
+---
+
+## 50. Each input is sent where the app looks for it, 1 Jan 2027
+
+Item 1 of the later items in §49. Until now the method alone decided: everything in the address for a `GET` or `DELETE`, and
+everything in the body for the others. So an app that takes `?id=7` from the address of a `POST` had a tool that could not work.
+
+**What it does now:**
+- Our own reading of the code, which already knew where an input is looked for, is kept with the tool: `capability_record.input_places`,
+  such as `{"id": "query"}`. **The AI does not decide it,** and neither an assistant nor the edit form can change it.
+- Only inputs that do not go to the usual place are in it. It is null for all other tools, and those are called as before.
+- One tool can have both: `id` in the address and `reason` in the body of the same `POST`.
+- One function decides where an input goes (`packages/shared/src/sent-inputs.ts`), for the call, the review page and the comparison.
+- The page says it at the tool: "Where your app looks: id in the address. Gatehouse sends it there."
+- In the comparison with the live version it is a difference of its own, "Where inputs are sent". Customers keep their access,
+  because it does not change what the tool does. "Keep the live wording" is not offered then: the owner's rule is that everything
+  but the words is the same. The saved marks of the code were not touched.
+- The notes "this tool cannot work yet" and "it never arrives" are gone where it works now.
+
+**Not changed:** the five checks, who the customer is, the parts of a path, protection against repeats, and the action records.
+
+**Found on the way, with a real Fastify 5:** every `DELETE` was refused with "Body cannot be empty when content-type is set to
+'application/json'", because Gatehouse said that it sends JSON and then sent nothing. The header goes along only with a body now. This
+one helps tools that are live already, without another analysis.
+
+**Verified:** 2,956 tests pass (697 runtime, 2,136 worker, 123 dashboard), typecheck clean. 39 rules were broken on purpose. Four were not
+noticed at first: three have a test now, and one did nothing and was taken out.
+With real Express 5 and Fastify 5 servers, read by our reader and called by our caller: a `POST` with an input in the address and a
+`DELETE` with one in the body failed before and work now. In a real browser on a copy of the database, as Sara, on a computer
+and at phone width: the tool's window and the comparison. No errors.
+**Not done:** a run with the real AI, because it has no part in this. The public projects of §45 were not read again. NestJS and Next.js were
+tested with code that is read, not with running servers.
+
+**Known limits:**
+- **Tools from before this have to be analyzed and published again.** Until then they are called as they were.
+- The body of a `GET` is never sent, because many servers drop it or refuse the call. Such a tool still says that it cannot work.
+  Forms and files still cannot either.
+- An input that the code takes from both places is sent only in the usual one.
+- Where the code hands the body of a `DELETE` on whole, to where we cannot see into, the tool says "compare the inputs", and what the code
+  does not name goes in the address.
+- A list in the address is sent as `a,b`, as before. An app that wants `x=a&x=b` does not get that.
+
+**Next:** item 2 of §49, the live analysis view. A mockup first, then STOP for the owner. Not started.

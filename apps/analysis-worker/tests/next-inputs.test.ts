@@ -11,7 +11,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type EvidenceFile, readSource } from "../src/analyse.js";
-import { inputNotes, inputsRead } from "../src/inputs-read.js";
+import { inputNotes, inputPlaces, inputsRead } from "../src/inputs-read.js";
 import { nextApp } from "../src/next.js";
 import type { Candidate } from "../src/work-list.js";
 
@@ -810,7 +810,7 @@ describe("data that is handed on whole", () => {
         method,
       );
     expect(whole("GET")).toBe("");
-    expect(whole("DELETE")).toBe("");
+    expect(whole("DELETE")).toBe("+"); // one is sent when the code reads it
     expect(whole("PUT")).toBe("+");
   });
   it("the query too", () => {
@@ -936,36 +936,41 @@ describe("what the developer is told at the tool", () => {
       ),
     ).toEqual([]);
   });
-  const INSTEAD = {
-    POST: `Your app takes "id" from the address. With POST, Gatehouse sends every input in the request's body, so this tool cannot work yet.`,
-    DELETE: `Your app takes "id" from the request's body. With DELETE, Gatehouse sends every input in the address, so this tool cannot work yet.`,
-  };
-  it("an input that the code looks for where Gatehouse does not send it never arrives", () => {
+  const places = (files: Files, method: string) => inputPlaces(readOf(files, method));
+  it("an input is sent where the code looks for it", () => {
     const query =
       "const id = request.nextUrl.searchParams.get('id');\nif (!id) return Response.json({ error: 'id' }, { status: 400 });\nsave(id);";
     const body = "const { id } = await request.json();\nsave(id);";
-    expect(told(route(query), "POST")).toEqual([`6: ${INSTEAD.POST}`]);
-    expect(told(route(body, { method: "DELETE" }), "DELETE")).toEqual([`6: ${INSTEAD.DELETE}`]);
-    expect(told(route(query, { method: "DELETE" }), "DELETE")).toEqual([]);
-    expect(told(route(body), "POST")).toEqual([]);
+    expect(places(route(query), "POST")).toEqual({ id: "query" });
+    expect(places(route(body, { method: "DELETE" }), "DELETE")).toEqual({ id: "body" });
+    expect(places(route(query, { method: "DELETE" }), "DELETE")).toBeNull();
+    expect(places(route(body), "POST")).toBeNull();
+    for (const [code, method] of [
+      [query, "POST"],
+      [body, "DELETE"],
+    ] as const)
+      expect(told(route(code, { method }), method)).toEqual([]);
   });
-  it("all of them at once, and not one that the code takes from either", () => {
+  it("all of them at once, and in the usual place when the code takes it from either", () => {
     const query =
       "const { id, kind, size } = Object.fromEntries(request.nextUrl.searchParams);\nif (!id || !kind) return bad(400);\nconst { size: n } = await request.json();\nsave(id, kind, size, n);";
-    expect(told(route(query), "POST")).toEqual([
-      expect.stringContaining('Your app takes "id" and "kind" from the address.'),
-    ]);
+    expect(places(route(query), "POST")).toEqual({ id: "query", kind: "query" });
   });
-  it("but what the code manages without is no reason to say so", () => {
+  it("a body that is handed on whole is unclear for a DELETE too, and a GET has none", () => {
+    const code = "const body = await request.json();\nawait remove(body);";
+    expect(readOf(route(code, { method: "DELETE" }), "DELETE").unclear).toMatchObject({ line: 7 });
+    expect(readOf(route(code, { method: "GET" }), "GET").unclear).toBeUndefined();
+  });
+  it("also one that the code manages without", () => {
     const body =
       "const q = request.nextUrl.searchParams.get('id');\nconst { note } = await request.json();\nsave(q ?? 1, note);";
-    expect(told(route(body), "POST")).toEqual([]);
+    expect(places(route(body), "POST")).toEqual({ id: "query" });
   });
   it("and neither is who the customer is, which is no input at all", () => {
     const files = pages(
       "if (!req.query.customerId) return res.status(400).end();\nsave(req.query.customerId, req.body.id);",
     );
-    expect(told(files, "POST")).toEqual([]);
+    expect(places(files, "POST")).toBeNull();
     expect(asks(files, "POST")).toBe("id");
   });
   it("reaches the developer with the tool", () => {

@@ -16,7 +16,7 @@ import { expressApp } from "./express.js";
 import { fastifyApp } from "./fastify.js";
 import { type CodeSource, fetchCode } from "./fetcher.js";
 import { unreadFrameworks, whyNoRoutes } from "./frameworks.js";
-import { inputNotes, inputsRead } from "./inputs-read.js";
+import { inputNotes, inputPlaces, inputsRead } from "./inputs-read.js";
 import { finishJob, type Job, type Limits, LimitWatch, saveProgress, stillRunning } from "./job-runner.js";
 import type { ChosenModel, ProviderName } from "./model.js";
 import { nestApp } from "./nest.js";
@@ -387,15 +387,15 @@ export async function runOneJob(
       });
       const code = routeCode(candidate, read.files);
       const draft = reviewed.ok || reviewed.rejected ? reviewed.draft : undefined;
+      const inputs = inputsRead(candidate, read.files);
       outcomes.push({
         candidate,
         reviewed,
         notShown: code.ok ? code.notShown : [],
         needed: neededInputs(candidate, read.files),
         codeHash: codeHash(candidate, read.files),
-        inputNotes: draft
-          ? inputNotes(inputsRead(candidate, read.files), draft.inputSchema, candidate.path)
-          : [],
+        inputNotes: draft ? inputNotes(inputs, draft.inputSchema, candidate.path) : [],
+        inputPlaces: inputPlaces(inputs),
       });
       if (reviewed.ok && !reviewed.draft.notACustomerAction) taken.add(reviewed.draft.toolName);
       // No break on a spent budget, deliberately. draftAndValidate returns before calling the

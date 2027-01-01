@@ -414,6 +414,16 @@ function Tick({
   );
 }
 
+/** In words: where the app's code looks for inputs that do not go to the usual place. */
+function whereSent(all: ReviewedTool["sentElsewhere"]): string {
+  const say = (place: "query" | "body", words: string) => {
+    const names = all.filter((i) => i.place === place).map((i) => i.name);
+    return names.length > 0 ? `${names.join(" and ")} ${words}` : "";
+  };
+  const found = [say("query", "in the address"), say("body", "in the request’s body")].filter(Boolean);
+  return `${found.join(", ")}. Gatehouse sends ${all.length > 1 ? "them" : "it"} there.`;
+}
+
 export function Details({
   proposal: p,
   demo,
@@ -500,6 +510,12 @@ export function Details({
                     .map((f) => `${f.name} (${f.type}${f.required ? ", required" : ""})`)
                     .join(", ")}
           </dd>
+          {reviewed && reviewed.sentElsewhere.length > 0 && (
+            <>
+              <dt>Where your app looks</dt>
+              <dd>{whereSent(reviewed.sentElsewhere)}</dd>
+            </>
+          )}
         </dl>
       )}
       {p.evidence.length > 0 && (

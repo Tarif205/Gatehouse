@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
 import { type EvidenceFile, readSource } from "../src/analyse.js";
 import { address, fastifyApp } from "../src/fastify.js";
 import { unreadFrameworks, whyNoRoutes } from "../src/frameworks.js";
-import { inputsRead } from "../src/inputs-read.js";
+import { inputPlaces, inputsRead } from "../src/inputs-read.js";
 import { codeHash, MAX_CODE, routeCode } from "../src/route-code.js";
 import type { Candidate } from "../src/work-list.js";
 
@@ -822,26 +822,22 @@ app.get("/a", { ...all, preHandler: [] }, h);`;
       b: "needed",
     });
   });
-  it("one that asks for something where Gatehouse does not send it is said, and only there", () => {
-    const told = (method: string, part: string) => {
+  it("one that asks for something in another place than the usual one is sent there, and only then", () => {
+    const places = (method: string, part: string) => {
       const schema = `{ ${part}: { required: ["orderId"], properties: { orderId: {}, why: {} } } }`;
       const code = `${APP}app.${method.toLowerCase()}("/a", { schema: ${schema} }, async () => 1);`;
-      return codeOf(code, "/a", method).inputs.told?.map((t) => t.message);
+      return inputPlaces(codeOf(code, "/a", method).inputs);
     };
-    expect(told("POST", "querystring")).toEqual([
-      'Your app takes "orderId" from the address. With POST, Gatehouse sends every input in the request\'s body, so this tool cannot work yet.',
-    ]);
-    expect(told("DELETE", "body")).toEqual([
-      expect.stringContaining("from the request's body. With DELETE,"),
-    ]);
-    expect(told("POST", "body")).toBeUndefined();
-    expect(told("GET", "querystring")).toBeUndefined();
+    expect(places("POST", "querystring")).toEqual({ orderId: "query", why: "query" });
+    expect(places("DELETE", "body")).toEqual({ orderId: "body", why: "body" });
+    expect(places("POST", "body")).toBeNull();
+    expect(places("GET", "querystring")).toBeNull();
     // What a handler also takes from where it is sent does arrive.
     const both = `${APP}app.post("/a", { schema: { querystring: { required: ["orderId"], properties: { orderId: {} } } } }, async (request) => save(request.body.orderId));`;
     expect(codeOf(both, "/a", "POST").inputs).toMatchObject({
       inputs: [{ name: "orderId", need: "needed" }],
     });
-    expect(codeOf(both, "/a", "POST").inputs.told).toBeUndefined();
+    expect(inputPlaces(codeOf(both, "/a", "POST").inputs)).toBeNull();
   });
   it("without a schema for the body, data that is handed on whole is still unclear", () => {
     expect(inputs(`{ querystring: { properties: {} } }`).unclear).toBe(true);

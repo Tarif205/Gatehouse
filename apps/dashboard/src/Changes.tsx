@@ -77,6 +77,8 @@ export function Changes({ review, keep }: { review: Review; keep?: Keep }) {
   const missing = live.tools.filter(
     (t) => t.fate.kind !== "proposed" && !tools.some((x) => x.tool.toolName === t.toolName),
   );
+  // Older tools were made before Gatehouse looked at that.
+  const isSentElsewhere = tools.some((t) => t.differences.some((d) => d.what === "Where inputs are sent"));
   const gone = missing.filter((t) => t.fate.kind === "gone");
   const open = missing.filter((t) => t.fate.kind !== "gone");
   const keeping = (t: ReviewedTool) =>
@@ -88,7 +90,9 @@ export function Changes({ review, keep }: { review: Review; keep?: Keep }) {
       <p>
         Nothing changes for your customers until you publish.
         {live.sameCode &&
-          " The code is the same as when that version was analyzed, so what differs here is only how the AI put it, or what you edited."}
+          ` The code is the same as when that version was analyzed, so what differs here is only how the AI put it, ${
+            isSentElsewhere ? "what you edited, or where Gatehouse sends an input now" : "or what you edited"
+          }.`}
       </p>
       {changed.length > 0 && (
         <div className="entry">

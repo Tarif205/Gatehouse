@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type EvidenceFile, readSource } from "../src/analyse.js";
 import { unreadFrameworks, whyNoRoutes } from "../src/frameworks.js";
-import { inputsRead } from "../src/inputs-read.js";
+import { inputPlaces, inputsRead } from "../src/inputs-read.js";
 import { nestApp } from "../src/nest.js";
 import { asPattern, type Listed, mayRunFor, nestAddress } from "../src/nest-address.js";
 import { codeHash, MAX_CODE, routeCode } from "../src/route-code.js";
@@ -1753,20 +1753,17 @@ describe("what a route asks for", () => {
   ])("in the address: %s", (_name, args, more, is) => {
     expect(inputs(args, { ...more, method: "Get" })).toBe(is);
   });
-  it("one that is looked for where Gatehouse does not send it is said", () => {
-    const told = (verb: string, args: string) => {
+  it("one that is looked for in another place than the usual one is sent there", () => {
+    const places = (verb: string, args: string) => {
       const code = `class C { @IsInt() id: number; @IsOptional() more: string; }\n@UsePipes(new ValidationPipe()) @Controller("a") class A { @${verb}() a(${args}) { return 1; } }`;
-      return codeOf(app(code), "/a", verb.toUpperCase()).inputs.told?.map((t) => t.message);
+      return inputPlaces(codeOf(app(code), "/a", verb.toUpperCase()).inputs);
     };
-    expect(told("Post", "@Query() x: C")).toEqual([
-      'Your app takes "id" from the address. With POST, Gatehouse sends every input in the request\'s body, so this tool cannot work yet.',
-    ]);
-    expect(told("Post", '@Query("no", ParseIntPipe) no: number')).toEqual([
-      expect.stringContaining('takes "no" from'),
-    ]);
-    expect(told("Delete", "@Body() x: C")).toEqual([expect.stringContaining("With DELETE, Gatehouse sends")]);
-    expect(told("Post", "@Body() x: C")).toBeUndefined();
-    expect(told("Get", "@Query() x: C")).toBeUndefined();
+    expect(places("Post", "@Query() x: C")).toEqual({ id: "query", more: "query" });
+    expect(places("Post", '@Query("no", ParseIntPipe) no: number')).toEqual({ no: "query" });
+    expect(places("Post", '@Query("no", ParseIntPipe) no: number, @Body() x: C')).toEqual({ no: "query" });
+    expect(places("Delete", "@Body() x: C")).toEqual({ id: "body", more: "body" });
+    expect(places("Post", "@Body() x: C")).toBeNull();
+    expect(places("Get", "@Query() x: C")).toBeNull();
   });
   it("who the customer is never is one, and other parameters are none", () => {
     expect(inputs(`@Param("id") id, @Headers("x") h, @Body("userId") u: string, @Body("a") a: string`)).toBe(
