@@ -823,9 +823,9 @@ describe("when nothing is understood", () => {
   it.each([
     ["the framework", { "package.json": pkg("hono") }, "Not supported yet – this looks like a Hono app."],
     [
-      "Next.js, also when Express is in it",
-      { "package.json": pkg("express", "next") },
-      "this looks like a Next.js app.",
+      "Koa, also when Express is in it",
+      { "package.json": pkg("express", "koa") },
+      "this looks like a Koa app.",
     ],
     [
       "GraphQL, also in an app that is read",
@@ -834,8 +834,8 @@ describe("when nothing is understood", () => {
     ],
     [
       "two of them",
-      { "a/package.json": pkg("next"), "b/package.json": pkg("koa") },
-      "looks like a Next.js and Koa app.",
+      { "a/package.json": pkg("hono"), "b/package.json": pkg("koa") },
+      "looks like a Koa and Hono app.",
     ],
     [
       "the language",
@@ -979,12 +979,12 @@ describe("the sample apps, from the button to the answer", () => {
     expect(analysis?.notRead).toMatchObject([{ file: "src/products/products.controller.ts", line: 11 }]);
   });
 
-  it("Next.js: nothing is sent, and the reason is on the analysis", async () => {
-    const { analysis, sent } = await analyse("next-shop");
+  it("Koa: nothing is sent, and the reason is on the analysis", async () => {
+    const { analysis, sent } = await analyse("koa-shop");
     expect(sent).toEqual([]);
     expect(analysis).toMatchObject({ status: "not_supported", proposals: [], modelId: null, found: [] });
-    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a Next.js app.");
+    expect(analysis?.failureReason).toContain("Not supported yet – this looks like a Koa app.");
     // Kept with it too, so that it is also said when an openapi.json gives some of the routes.
-    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("Next.js") }]);
+    expect(analysis?.notRead).toMatchObject([{ message: expect.stringContaining("Koa") }]);
   });
 });

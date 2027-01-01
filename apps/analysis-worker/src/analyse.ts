@@ -20,6 +20,7 @@ import { inputNotes, inputsRead } from "./inputs-read.js";
 import { finishJob, type Job, type Limits, LimitWatch, saveProgress, stillRunning } from "./job-runner.js";
 import type { ChosenModel, ProviderName } from "./model.js";
 import { nestApp } from "./nest.js";
+import { nextApp } from "./next.js";
 import { type CandidateOutcome, earlierDraft, type WriteResult, writeProposals } from "./proposal.js";
 import { type CodeRoute, type OpenApiOperation, readOpenApi, routesInSource } from "./reader.js";
 import { type ScanOutcome, type Secret, scanText } from "./redact.js";
@@ -151,6 +152,7 @@ export async function readSource(
     expressApp(files),
     fastifyApp(files),
     nestApp(files),
+    nextApp(files),
   ];
   for (const { method, path, rawPath, file, line } of apps.flatMap((a) => a.routes)) {
     routes.push({ method, path, rawPath, file, line });

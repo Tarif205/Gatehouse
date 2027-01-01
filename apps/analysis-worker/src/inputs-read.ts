@@ -100,6 +100,7 @@ class Reader {
   private each(visit: (n: ts.Node, file: Parsed) => unknown) {
     for (const { file, ranges } of this.code.picked) {
       const walk = (n: ts.Node) => {
+        if (this.code.never.has(n)) return;
         const [from, to] = [n.getStart(file.sf), n.end];
         if (!ranges.some(([a, b]) => from < b && to > a)) return;
         if (ranges.some(([a, b]) => a <= from && to <= b)) visit(n, file);
@@ -275,10 +276,9 @@ class Reader {
   private lookInCall(n: ts.CallExpression, file: Parsed) {
     // url.searchParams.get("status")
     const [first] = n.arguments;
-    if (calledName(n) === "get" && first && ts.isStringLiteralLike(first)) {
-      if (/searchParams$/.test((n.expression as ts.PropertyAccessExpression).expression.getText())) {
-        this.addQuery(first.text, n);
-      }
+    const on = ts.isPropertyAccessExpression(n.expression) ? n.expression.expression : undefined;
+    if (on && calledName(n) === "get" && first && ts.isStringLiteralLike(first)) {
+      if (/searchParams$/.test(on.getText())) this.addQuery(first.text, n);
     }
     // Handed on whole, to something that is neither a parser nor a function we can see into.
     if (/^parse(Async)?$/.test(calledName(n))) return;

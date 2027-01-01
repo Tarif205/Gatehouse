@@ -70,7 +70,7 @@ function otherLanguage(files: readonly EvidenceFile[]): string | undefined {
   return most && most[0] !== "ours" ? most[0] : undefined;
 }
 
-const CAN_READ = ["Express", "Fastify", "NestJS"];
+const CAN_READ = ["Express", "Fastify", "NestJS", "Next.js"];
 
 /** Said beside the tools that were found: a framework whose routes are not among them. */
 export function unreadFrameworks(files: readonly EvidenceFile[]): RouteNote[] {

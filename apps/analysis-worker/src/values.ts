@@ -12,6 +12,7 @@ import {
   type Found,
   type Imported,
   importedAs,
+  isOverload,
   Modules,
   type Parsed,
   parse,
@@ -35,6 +36,8 @@ export type Step = {
   isAlone?: true;
   /** It hardly ever is a check, so it comes after everything the route calls. */
   isLast?: true;
+  /** It may be a check, but what it uses for that comes after everything the route uses. */
+  isApart?: true;
   /** What the framework calls on it by itself: `validate`. */
   asks?: readonly string[];
   /** What makes the app or router that it is about, the parameter that stands for one, or what it is in. */
@@ -61,6 +64,9 @@ export type Linked = {
 export type Links = (file: Parsed, code: ts.Node) => Linked;
 /** `before` is what runs before it: that is where a sign-in check usually is. */
 export type AppRoute = CodeRoute & { route: Step[]; before: Step[] };
+/** Words in the code of what runs before a route that is about who is asking. One without them comes last. */
+export const ABOUT_PERSON =
+  /auth|user|customer|member|account|session|cookie|token|jwt|forbid|\b40[13]\b|permission|role|tenant|api-?key|login|sign-?in|guard|verif|access/i;
 /**
  * For a parameter of a function that sets up a part of the app, the calls that give it a value:
  * `checkOwner` in `module.exports = ({ checkOwner }) => { ... }` is only known where that is called.
@@ -70,7 +76,7 @@ export type Handed = ReadonlyMap<ts.Node, readonly { step: Step; value: ts.Node 
 export const VERBS = new Set(["get", "post", "put", "patch", "delete"]);
 export const IS_CODE = /\.(ts|tsx|js|mjs|cjs)$/i;
 /** Apps made in tests are not the app. */
-const IS_TEST = /(^|\/)(__tests__|__mocks__|tests?|specs?|e2e)\/|\.(test|spec)\.\w+$/i;
+export const IS_TEST = /(^|\/)(__tests__|__mocks__|tests?|specs?|e2e)\/|\.(test|spec)\.\w+$/i;
 
 /** Whether a piece of code is in another one, or is that one. */
 export const contains = (outer: ts.Node, inner: ts.Node | undefined) =>
@@ -89,6 +95,8 @@ export type AnyFunction = ts.FunctionLikeDeclaration;
 /** Something a function is given: a whole parameter, or `app` in `({ app }) => ...`. */
 export const isGiven = (n: ts.Node): n is ts.ParameterDeclaration | ts.BindingElement =>
   ts.isParameter(n) || (ts.isBindingElement(n) && ts.isParameter(n.parent.parent));
+export const constructorOf = (c: ts.ClassLikeDeclaration) =>
+  c.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && !isOverload(m));
 /** What a property is called, with or without quotes. */
 export const nameOf = (n: ts.PropertyName) => n.getText().replace(/^["']|["']$/g, "");
 /** The `check` of `{ check, db }`, or the whole when it has no such part. */
@@ -235,7 +243,7 @@ export class Values {
     });
     if (known.length === 0) return [];
     const fn = this.value(call.expression, file);
-    const run = fn && ts.isClassLike(fn.node) ? fn.node.members.find(ts.isConstructorDeclaration) : fn?.node;
+    const run = fn && ts.isClassLike(fn.node) ? constructorOf(fn.node) : fn?.node;
     if (!run || !isFunction(run)) return known.map(({ it }) => ({ it }));
     return known.map(({ it, i, key }) => {
       const whole = run.parameters[i];
@@ -366,7 +374,7 @@ export class Values {
       return from && { file, node: from };
     }
     if (!ts.isClassLike(node)) return undefined;
-    const m = node.members.find((x) => x.name?.getText(file.sf) === name);
+    const m = node.members.find((x) => x.name?.getText(file.sf) === name && !isOverload(x));
     if (m && ts.isGetAccessor(m)) {
       const [first] = returned(m);
       return first && this.value(first, file);
@@ -375,9 +383,7 @@ export class Values {
     const from = assigned(node, `this.${name}`);
     if (from) return this.value(from, file);
     // constructor(private app: Express)
-    const p = node.members
-      .find(ts.isConstructorDeclaration)
-      ?.parameters.find((x) => x.name.getText() === name);
+    const p = constructorOf(node)?.parameters.find((x) => x.name.getText() === name);
     return p && { file, node: p };
   }
 

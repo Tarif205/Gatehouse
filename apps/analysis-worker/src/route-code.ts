@@ -21,6 +21,7 @@ import { type FastifyRoute, fastifyApp } from "./fastify.js";
 import { declared, type Parsed, parse, unwrap } from "./modules.js";
 import { type NestRoute, nestApp } from "./nest.js";
 import { CALLED_BY_NEST, KNOWN_TO_ALL } from "./nest-links.js";
+import { type NextRoute, nextApp } from "./next.js";
 import { lineOf, type NotShown, Picker, type Range, startOf } from "./picker.js";
 import { pathsIn } from "./reader.js";
 import { type AppRoute, contains, type Links } from "./values.js";
@@ -44,6 +45,8 @@ export type RouteCode =
       /** The same code as syntax trees, for our own checks, and what is known about it. Never sent. */
       picked: { file: Parsed; ranges: readonly Range[] }[];
       links: Links;
+      /** What is in there and was left out, because it is never done for this operation. */
+      never: ReadonlySet<ts.Node>;
     }
   | { ok: false; reason: string };
 
@@ -159,8 +162,15 @@ function pickRoute(picker: Picker, file: Parsed, route: ts.Statement, candidate:
   }
 }
 
+type Route = AppRoute | FastifyRoute | NestRoute | NextRoute;
+/** Packages that nearly every Next.js app uses. A line that imports from them says nothing about this one. */
+const KNOWN_TO_NEXT = /^(next(\/.*)?|react(\/.*)?|zod)$/;
+/** What a function is called that says who may do something. Next.js has no place of its own for one. */
+const LIKE_CHECK =
+  /^(can|may|check|verify|assert|ensure|require|authori[sz]e|authenticate|protect|guard|enforce|deny|forbid|throwIf)(?![a-z])|^(is|has)[A-Z]\w*(Admin|Member|Role|Team|User|Right|Scope)|[Aa]uth(?!or)|[Ss]ession|[Pp]ermission|[Aa]ccess|[Aa]llowed|[Oo]wner|[Cc]urrentUser/;
+
 /** The route, and every check on the way to it from the app. */
-function pickFromApp(picker: Picker, route: AppRoute | FastifyRoute | NestRoute) {
+function pickFromApp(picker: Picker, route: Route) {
   for (const step of route.route) picker.takeStep(step);
   for (const step of route.before) {
     if (step.isLast) picker.takeLater(step);
@@ -256,15 +266,13 @@ function maskLine(line: string, keep: Uint8Array): string {
 }
 
 /** The route in the code, when it is one of an app whose framework we know. */
-export function appRoute(
-  candidate: Candidate,
-  files: EvidenceFile[],
-): AppRoute | FastifyRoute | NestRoute | undefined {
+export function appRoute(candidate: Candidate, files: EvidenceFile[]): Route | undefined {
   const { evidence, method } = candidate;
   if (!evidence) return undefined;
-  const here = [...expressApp(files).routes, ...fastifyApp(files).routes, ...nestApp(files).routes].filter(
-    (r) => r.file === evidence.file && r.line === evidence.line && r.method === method,
-  );
+  const apps = [expressApp(files), fastifyApp(files), nestApp(files), nextApp(files)];
+  const here = apps
+    .flatMap((a): readonly Route[] => a.routes)
+    .filter((r) => r.file === evidence.file && r.line === evidence.line && r.method === method);
   // One line may be two routes: a router or a plugin that is used in two places.
   const bare = (path: string) => path.replace(/\{[^}]*\}/g, "{}");
   return here.find((r) => bare(r.path) === bare(candidate.path)) ?? here[0];
@@ -292,6 +300,11 @@ function pick(
     picker.isExact = true;
     picker.isKnown = (name) => KNOWN_TO_ALL.test(name);
     for (const name of CALLED_BY_NEST) picker.asks(name);
+  } else if (route && "never" in route) {
+    picker.never = route.never;
+    picker.near = route.near;
+    picker.isCheck = (name) => LIKE_CHECK.test(name);
+    picker.isKnown = (name) => KNOWN_TO_NEXT.test(name);
   } else if (missing) picker.links = fastify.links;
   if (route) pickFromApp(picker, route);
   else if (candidate.evidence) {
@@ -335,6 +348,7 @@ export function routeCode(candidate: Candidate, files: EvidenceFile[]): RouteCod
     shown.set(p.path, r.lines);
     return { path: p.path, text: r.text };
   });
-  const picked = [...picker.ranges].map(([file, ranges]) => ({ file, ranges }));
-  return { ok: true, files: out, shown, notShown: picker.notShown, picked, links: picker.links };
+  const picked = [...picker.whole].map(([file, ranges]) => ({ file, ranges }));
+  const { notShown, links, never } = picker;
+  return { ok: true, files: out, shown, notShown, picked, links, never };
 }
